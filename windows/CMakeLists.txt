@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.24)
-set(COKACREMOTE_VERSION "2.0.0" CACHE STRING "Release version (e.g. 1.0.2 or v1.0.2)")
+set(COKACREMOTE_VERSION "1.1.0" CACHE STRING "Release version (e.g. 1.0.2 or v1.0.2)")
 string(REGEX REPLACE "^[vV]" "" _tv_ver "${COKACREMOTE_VERSION}")
 if(_tv_ver MATCHES "^([0-9]+\\.[0-9]+\\.[0-9]+)")
   set(TV_NUMERIC_VERSION "${CMAKE_MATCH_1}")
 else()
-  set(TV_NUMERIC_VERSION "2.0.0")
+  set(TV_NUMERIC_VERSION "1.1.0")
 endif()
 project(CokacRemoteWindows VERSION ${TV_NUMERIC_VERSION} LANGUAGES C CXX RC)
 function(tv_add_version_rc target desc internal orig)
@@ -154,6 +154,8 @@ add_library(host STATIC
   host/VirtualDisplay.cpp
   host/VirtualDisplayPackage.cpp
 )
+add_subdirectory(../shared/auth password_auth)
+target_link_libraries(host PUBLIC password_auth)
 target_link_libraries(host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi cfgmgr32 newdev windowscodecs powrprof)
 
 add_executable(CokacRemote WIN32
@@ -183,7 +185,7 @@ target_include_directories(CokacRemote PRIVATE host panel installer ../shared)
 target_link_libraries(CokacRemote PRIVATE host comctl32 d2d1 dwrite uiautomationcore userenv)
 
 add_executable(cokacremote-cli host/cli/CliMain.c)
-tv_add_version_rc(cokacremote-cli "CokacRemote CLI" "cokacremote" "tailremote.com")
+tv_add_version_rc(cokacremote-cli "CokacRemote CLI" "cokacremote" "cokacremote.com")
 target_compile_definitions(cokacremote-cli PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 target_compile_options(cokacremote-cli PRIVATE /GS- /utf-8)
 target_link_options(cokacremote-cli PRIVATE /NODEFAULTLIB /ENTRY:mainCRTStartup /SUBSYSTEM:CONSOLE)
@@ -217,6 +219,9 @@ if(COKACREMOTE_BUILD_TESTS)
   set_target_properties(test_media_clock PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
   target_compile_options(test_media_clock PRIVATE /W4 /WX)
   add_test(NAME test_media_clock COMMAND test_media_clock)
+  add_executable(test_password_auth ../tests/password_auth.c)
+  target_link_libraries(test_password_auth PRIVATE password_auth)
+  add_test(NAME test_password_auth COMMAND test_password_auth)
 
   add_executable(test_json tests/test_json.cpp host/json/Json.cpp)
   target_include_directories(test_json PRIVATE host host/json)

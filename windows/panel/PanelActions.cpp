@@ -545,6 +545,10 @@ void activate(int id) {
         }
         return;
     }
+    case FooterPassword: {
+        openPasswordPopover();
+        return;
+    }
     case FooterVersion: {
         const bool isInFlight = dialogs.updateApplyBusy || model.updateState == "downloading" ||
                                 model.updateState == "verifying" || model.updateState == "installing";

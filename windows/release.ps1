@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet('x64')][string]$Architecture='x64',
-    [string]$Version='2.0.0',
+    [string]$Version='1.1.0',
     [string]$Cache=(Join-Path $env:LOCALAPPDATA 'CokacRemoteBuild'),
     [string]$OutputDir=(Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'),
     [string]$SignThumbprint=$env:SIGN_THUMBPRINT,
@@ -65,7 +65,7 @@ $stage=Join-Path ([System.IO.Path]::GetTempPath()) ("CokacRemote-stage-" + [Syst
 $bundle=Join-Path $stage 'CokacRemote'
 New-Item -ItemType Directory -Force $bundle | Out-Null
 try {
-    $required=@('CokacRemote.exe','tailremote.com')
+    $required=@('CokacRemote.exe','cokacremote.com')
     foreach($name in $required){
         $src=Join-Path $out $name
         if(!(Test-Path -LiteralPath $src)){ throw "Missing required release file: $src" }
@@ -106,7 +106,7 @@ try {
         & $pythonExe @pythonArgs $minifyScript (Join-Path $bundle 'Web')
         if ($LASTEXITCODE -ne 0) { throw 'Web asset minification failed' }
     }
-    foreach($doc in @('LICENSE','THIRD_PARTY_LICENSES.md')){
+    foreach($doc in @('LICENSE','NOTICE.md','THIRD_PARTY_LICENSES.md')){
         $src=Join-Path $root $doc
         if(Test-Path -LiteralPath $src){ Copy-Item -LiteralPath $src -Destination $bundle -Force }
     }
