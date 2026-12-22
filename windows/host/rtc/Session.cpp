@@ -328,6 +328,15 @@ bool Session::answer(const std::string& offer, const std::vector<std::string>& h
         tailrtc_set_prefer_h265_main10(transport_, wantMain10 ? 1 : 0);
         const bool tailscaleOnly = !direct && !allLoopback;
         tailrtc_set_tailscale_only(transport_, tailscaleOnly ? 1 : 0);
+        if (tailscaleOnly) {
+            // Tie the media socket to the Tailscale interface, so that nothing arriving on
+            // another network reaches it at all. No session is offered without it.
+            const int bound = tailrtc_bind_to_tailscale_interface(transport_, ipPtrs, 1);
+            if (bound != 0) {
+                errOut = "Media could not be limited to the Tailscale network (rc=" + std::to_string(bound) + ").";
+                return false;
+            }
+        }
         tailrtc_set_bitrate_limits(transport_, 300000u, static_cast<uint32_t>(std::max(300000, maxBitrate_)));
 
         int rc = tailrtc_handle_offer(transport_, offer.c_str(), ipPtrs, ipCount,

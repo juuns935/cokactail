@@ -28,6 +28,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  tailrtc-windows:
+    name: TailRTC unit tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Cache Mbed TLS (Windows x64)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-win-x64-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.ps1', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/cng_alt/**') }}
+
+      - name: Build
+        shell: pwsh
+        run: |
+          ./tailrtc/scripts/build_mbedtls_min.ps1 -Architecture x64
+          cmake -S tailrtc -B "$env:RUNNER_TEMP/tailrtc" -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
+          cmake --build "$env:RUNNER_TEMP/tailrtc" --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+
+      # The runner has no Tailscale, so give it an address of Tailscale's range to bind to.
+      - name: Test
+        shell: pwsh
+        run: |
+          $nic = (Get-NetAdapter | Where-Object Status -eq 'Up' | Select-Object -First 1).ifIndex
+          New-NetIPAddress -InterfaceIndex $nic -IPAddress 100.64.0.77 -PrefixLength 32 -SkipAsSource $true | Out-Null
+          Start-Sleep 5
+          $env:TAILRTC_TEST_TAILSCALE_IP = '100.64.0.77'
+          ctest --test-dir "$env:RUNNER_TEMP/tailrtc" -C Release --output-on-failure -j 4
+          if ($LASTEXITCODE -ne 0) { throw 'TailRTC tests failed' }
+
   build-windows:
     name: Build Windows x64
     runs-on: windows-latest

@@ -118,12 +118,17 @@ void tailrtc_set_tailscale_only(tailrtc_t *rtc, int enabled);
  * packets by their source address, which a host on another network can forge.
  * Call before tailrtc_handle_offer().
  *
+ * Windows has no such option for what a socket receives. There the socket is instead
+ * bound to the address itself: with the strong host model, which is the default, Windows
+ * delivers to it only what arrives on the interface that has the address, and sends from
+ * it only through that interface. A socket has one address, so give exactly one there.
+ *
  * Returns 0 on success. On failure the socket is left as it was and the caller
  * should not go on to offer a session:
  *   -1 bad arguments
  *   -2 not available on this platform
  *   -3 an address is not a Tailscale address, or no interface has it
- *   -4 the addresses belong to different interfaces
+ *   -4 the addresses belong to different interfaces (Windows: more than one was given)
  *   -5 the operating system refused
  */
 int tailrtc_bind_to_tailscale_interface(tailrtc_t *rtc,

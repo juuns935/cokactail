@@ -526,6 +526,50 @@ int tailrtc_bind_to_tailscale_interface(tailrtc_t *rtc,
         return -5;
     }
     return 0;
+#elif defined(_WIN32)
+    if (host_ip_count != 1) {
+        return -4;
+    }
+    struct sockaddr_storage local;
+    memset(&local, 0, sizeof(local));
+    int local_len;
+    int family;
+    if (inet_pton(AF_INET, host_ips[0], &((struct sockaddr_in *)&local)->sin_addr) == 1) {
+        family = AF_INET;
+        local_len = (int)sizeof(struct sockaddr_in);
+    } else if (inet_pton(AF_INET6, host_ips[0], &((struct sockaddr_in6 *)&local)->sin6_addr) == 1) {
+        family = AF_INET6;
+        local_len = (int)sizeof(struct sockaddr_in6);
+    } else {
+        return -3;
+    }
+    local.ss_family = (ADDRESS_FAMILY)family;
+    /* The socket made by tailrtc_create() is already bound to every address, which
+     * cannot be changed, so a new one takes its place. */
+    SOCKET bound = socket(family, SOCK_DGRAM, 0);
+    if (bound == INVALID_SOCKET) {
+        return -5;
+    }
+    if (bind(bound, (struct sockaddr *)&local, local_len) != 0) {
+        int err = WSAGetLastError();
+        closesocket(bound);
+        return err == WSAEADDRNOTAVAIL ? -3 : -5;
+    }
+    if (getsockname(bound, (struct sockaddr *)&local, &local_len) != 0) {
+        closesocket(bound);
+        return -5;
+    }
+    set_nonblocking(bound);
+    disable_udp_connreset(bound);
+    int buf_sz = 1024 * 1024;
+    (void)tailrtc_setsockopt(bound, SOL_SOCKET, SO_SNDBUF, &buf_sz, sizeof(buf_sz));
+    (void)tailrtc_setsockopt(bound, SOL_SOCKET, SO_RCVBUF, &buf_sz, sizeof(buf_sz));
+    tailrtc_sock_close(rtc->sock);
+    rtc->sock = bound;
+    rtc->is_dual_stack = family == AF_INET6;
+    rtc->local_port = ntohs(family == AF_INET6 ? ((struct sockaddr_in6 *)&local)->sin6_port
+                                               : ((struct sockaddr_in *)&local)->sin_port);
+    return 0;
 #else
     return -2;
 #endif
