@@ -3,6 +3,10 @@
 All notable changes are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## CokacRemote 1.3.3 (2026-12-23)
+
+- **Caps Lock switches the input source on this Mac**: on a Mac set to "Use the Caps Lock key to switch to and from ABC", Caps Lock pressed on the connecting device did nothing here, because macOS makes that switch only for a real keyboard. The host now makes the switch itself, with macOS's "Select the previous input source" shortcut, or directly when that shortcut is turned off. With the setting off, Caps Lock is passed on as before.
+
 ## CokacRemote 1.3.2 (2026-12-20)
 
 - **Access log: nothing is deleted any more**: the log used to keep about 2 MB and drop older lines to make room. A full file is now set aside under a name that carries the time (`access.log.20261220-213005-123`) and kept until you remove it, and `cokacremote log` reads back through those files. The same holds for the login window's log.
