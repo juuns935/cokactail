@@ -595,6 +595,33 @@ final class BinaryInputTests: XCTestCase {
     }
 
     @MainActor
+    func testCapsLockSwitchesInputSourceOncePerPress() throws {
+        let control = try XCTUnwrap(InputSourceSwitcher.shortcut(key: 49, modifiers: 0x0004_0000))
+        XCTAssertNil(InputSourceSwitcher.shortcut(key: 49, modifiers: 0))
+        XCTAssertNil(InputSourceSwitcher.shortcut(key: 0xFFFF, modifiers: 0x0004_0000))
+
+        func post(_ action: InputSourceSwitcher.Action) -> [CGEvent] {
+            var posted: [CGEvent] = []
+            let session = PlatformInputSession(bounds: .zero, capsLockAction: { action }) { posted.append($0) }
+            for _ in 0..<2 {
+                for key in ["down", "up"] {
+                    session.handleDirect(Data("{\"type\":\"key\",\"action\":\"\(key)\",\"code\":\"CapsLock\",\"modifiers\":16}".utf8))
+                }
+            }
+            return posted
+        }
+
+        let pressed = post(.press(control))
+        XCTAssertEqual(pressed.map(\.type), [.keyDown, .keyUp, .keyDown, .keyUp])
+        XCTAssertTrue(pressed.allSatisfy { $0.getIntegerValueField(.keyboardEventKeycode) == 49 && $0.flags.contains(.maskControl) })
+        XCTAssertTrue(post(.done).isEmpty)
+        // Not a switching key on this Mac: posted as Caps Lock, as before.
+        let plain = post(.none)
+        XCTAssertEqual(plain.count, 4)
+        XCTAssertTrue(plain.allSatisfy { $0.type == .flagsChanged && $0.getIntegerValueField(.keyboardEventKeycode) == 57 })
+    }
+
+    @MainActor
     func testSideMouseButtonsBinaryJsonDragReleaseAndPrivilegedMask() throws {
         var posted: [CGEvent] = []
         let session = PlatformInputSession(bounds: CGRect(x: 0, y: 0, width: 1001, height: 1001)) {

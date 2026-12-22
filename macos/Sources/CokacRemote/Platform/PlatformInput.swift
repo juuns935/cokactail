@@ -94,20 +94,24 @@ final class PlatformInputSession: NSObject {
     private var lastClickPoint: CGPoint = .zero
     private var lastClickCount: Int64 = 1
     private let postEvent: (CGEvent) -> Void
+    private let capsLockAction: () -> InputSourceSwitcher.Action
 
     init(display: CGDirectDisplayID) {
         self.display = display
         bounds = CGDisplayBounds(display)
         postEvent = { $0.post(tap: .cghidEventTap) }
+        capsLockAction = { InputSourceSwitcher.capsLockPressed() }
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(updateBounds),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
-    init(bounds: CGRect, postEvent: @escaping (CGEvent) -> Void) {
+    init(bounds: CGRect, capsLockAction: @escaping () -> InputSourceSwitcher.Action = { .none },
+         postEvent: @escaping (CGEvent) -> Void) {
         self.display = kCGNullDirectDisplay
         self.bounds = bounds
         self.postEvent = postEvent
+        self.capsLockAction = capsLockAction
         super.init()
     }
 
@@ -462,7 +466,31 @@ final class PlatformInputSession: NSObject {
         return event
     }
 
+    /// True if this Caps Lock press switched the input source, so it is not posted as a key.
+    private func switchedInputSource() -> Bool {
+        switch capsLockAction() {
+        case .none:
+            return false
+        case .press(let shortcut):
+            for down in [true, false] {
+                guard let event = CGEvent(keyboardEventSource: nil, virtualKey: shortcut.key, keyDown: down) else { continue }
+                event.flags = shortcut.flags
+                postEvent(event)
+            }
+            return true
+        case .done:
+            return true
+        }
+    }
+
     private func postKey(code: String, down: Bool, modifiers: Int, isRepeat: Bool) {
+        if code == "CapsLock" {
+            if down {
+                if isRepeat || switchedInputSource() { return }
+            } else if !keysDown.contains(Self.capsLockKeyCode) {
+                return // its press switched the input source
+            }
+        }
         guard let key = Self.keyCodes[code],
               let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else { return }
         if down {
@@ -526,6 +554,7 @@ final class PlatformInputSession: NSObject {
     }
 
     private static let fnKeyCode: CGKeyCode = 0x3F
+    private static let capsLockKeyCode: CGKeyCode = 0x39
     private static let modifierKeys: ClosedRange<CGKeyCode> = 0x36...0x3F
     private static let nativeKeyClassificationFlags: CGEventFlags = [
         .maskNumericPad,
