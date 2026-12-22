@@ -5,7 +5,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 
 ## CokacRemote 1.3.3 (2026-12-23)
 
-- **Caps Lock switches the input source on this Mac**: on a Mac set to "Use the Caps Lock key to switch to and from ABC", Caps Lock pressed on the connecting device did nothing here, because macOS makes that switch only for a real keyboard. The host now makes the switch itself, with macOS's "Select the previous input source" shortcut, or directly when that shortcut is turned off. With the setting off, Caps Lock is passed on as before.
+- **Caps Lock switches the input source on this Mac**: on a Mac set to "Use the Caps Lock key to switch to and from ABC", Caps Lock pressed on the connecting device did nothing here, because macOS makes that switch only for a real keyboard. The host now asks the app being typed in to switch, as the Input menu does. No key is pressed for it, so it does not depend on the `⌃Space` shortcut; that shortcut, if it is on, is used only when the app cannot be asked. With the setting off, Caps Lock is passed on as before.
 
 ## CokacRemote 1.3.2 (2026-12-20)
 
