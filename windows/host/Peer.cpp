@@ -27,6 +27,7 @@ JsonDoc requestOnConnection(const tv::http::Connection& connect, const std::wstr
     opts.headers = post ? origin.c_str() : nullptr;
     opts.secure = true;
     opts.maxBytes = 32768;
+    opts.deadlineMs = 5000; // One device must not be able to keep the peer list from loading.
     auto resp = connect.send(opts);
     if (!resp.transportOk || resp.truncated || resp.status != 200) return {};
     return JsonDoc::parse(resp.body);

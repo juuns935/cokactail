@@ -446,6 +446,15 @@ JsonDoc read() {
     return JsonDoc::parse("{}");
 }
 
+std::wstring directory() {
+    std::lock_guard lock(gSettingsMutex);
+    const auto path = resolveSettingsPath();
+    if (path.empty()) return {};
+    const auto parent = fs::parentPath(path);
+    if (isPathReparsePoint(parent) || !createPrivateDirectory(parent) || !ensurePrivateMachineDirAcl(parent, {})) return {};
+    return parent;
+}
+
 bool writeAtomicNoReparse(const std::wstring& path, std::string_view payload, const char* label, std::string* err) {
     std::wstring tmp;
     HANDLE f = INVALID_HANDLE_VALUE;

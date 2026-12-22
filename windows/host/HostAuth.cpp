@@ -246,6 +246,33 @@ DirectAuthResult attemptDirectTokenAuth(std::mutex& mutex, const DirectConfig& d
 }
 } // namespace
 
+// Writes a sign-in attempt or a sign-out to the access log: the outcome and the caller's
+// tailnet address, never what was typed. Attempts that did not sign in can be made without
+// limit by any device on the tailnet, so they are counted rather than written one by one.
+void recordSignIn(AccessLog* log, const std::string& path, const std::string& peer, int status, const tr_auth_reply& out) {
+    if (!log) return;
+    if (path == "/api/auth/logout") {
+        if (status == 200) log->record("logout", {{"peer", peer}});
+        return;
+    }
+    if (path != "/api/auth/password") return;
+    if (status == 200) {
+        log->record("login-ok", {{"peer", peer}});
+        return;
+    }
+    const auto doc = JsonDoc::parse(out.json);
+    const std::string code = doc.isObject() ? doc.root().str("code") : std::string{};
+    if (code == "password-invalid") {
+        log->recordRepeating("login-failed", {{"peer", peer}});
+    } else if (code == "password-wait") {
+        log->recordRepeating("login-blocked", {{"peer", peer}, {"retry-after", std::to_string(out.retry_after)}}, "retry-after");
+    } else if (code == "password-unset") {
+        log->recordRepeating("login-refused", {{"peer", peer}, {"reason", "no password is set on this host"}});
+    } else {
+        log->recordRepeating("login-error", {{"peer", peer}, {"status", std::to_string(status)}, {"code", code}});
+    }
+}
+
 void registerTailnetAuth(http::Server& server, HostState& state) {
     // TailHTTP calls pre-routing before reading the body. Only the password
     // endpoint needs its body to authorize, and it never reaches other routes.
@@ -265,6 +292,7 @@ void registerTailnetAuth(http::Server& server, HostState& state) {
                           "{\"authRequired\":true,\"code\":\"password-required\",\"error\":\"Password required.\"}");
         }
         if (!status) return false;
+        recordSignIn(state.accessLog.get(), r.path, peerIP(r), status, out);
         if (out.retry_after) res.set_header("Retry-After", std::to_string(out.retry_after));
         if (out.cookie[0]) res.set_header("Set-Cookie", out.cookie);
         res.set_header("Cache-Control", "no-store");

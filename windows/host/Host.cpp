@@ -108,6 +108,10 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     state.web = std::move(web);
     state.auth.reset(tr_auth_create(test ? "" : settings::read()["remotePassword"].str().c_str()));
     if (!state.auth) return false;
+    const auto logPath = test ? (options ? options->accessLogPath : std::wstring{}) : AccessLog::defaultPath();
+    if (!logPath.empty()) {
+        state.accessLog = std::make_unique<AccessLog>(logPath);
+    }
     state.directCfg = test ? DirectConfig{} : loadDirectConfig();
     state.directCfg.enabled = false; // Plain HTTP cannot carry the remote password.
     if (!test && state.directCfg.enabled && state.directCfg.token.empty()) {
@@ -435,7 +439,11 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             if (!settings::update([&](MutJsonVal root){ root.set("remotePassword", r.body); }))
                 return replyError(res, "Could not save password", 500);
             tr_auth_replace(state.auth.get(), r.body.c_str());
-            for (auto& [id, active] : sessions) closed.push_back(std::move(active.session));
+            if (state.accessLog) state.accessLog->record("password-changed");
+            for (auto& [id, active] : sessions) {
+                if (active.log) active.log->reason = "sign-in ended";
+                closed.push_back(std::move(active.session));
+            }
             sessions.clear();
         }
         replyEmpty(res);
@@ -502,6 +510,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         return false;
     }
     state.localHost = "127.0.0.1:" + std::to_string(state.port);
+    if (state.accessLog) state.accessLog->record("host-started", {{"version", updater::currentVersion()}});
     if (!test && directCfg.enabled) {
         std::lock_guard dlock(directServerMutex);
         if (!applyDirectConfigLocked(directCfg, false)) {
@@ -518,6 +527,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             Sleep(200);
             bool hasSessions = false;
             if (++ticks % 5 == 0) {
+                if (state.accessLog) state.accessLog->tick();
                 std::vector<std::shared_ptr<Session>> expired;
                 bool shouldRestore = false;
                 {
@@ -526,8 +536,9 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                         recordSessionDiagLocked(state, active.session->diagnostics());
                     }
                     for (auto it = sessions.begin(); it != sessions.end(); ) {
-                        if ((it->second.authId && !tr_auth_live(state.auth.get(), it->second.authId)) ||
-                            it->second.session->expired()) {
+                        const bool signedOut = it->second.authId && !tr_auth_live(state.auth.get(), it->second.authId);
+                        if (signedOut || it->second.session->expired()) {
+                            if (signedOut && it->second.log) it->second.log->reason = "sign-in ended";
                             expired.push_back(std::move(it->second.session));
                             it = sessions.erase(it);
                         } else {
@@ -623,6 +634,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     directMdns.stop();
     updaterMgr.setOnStateChanged(nullptr);
     sessions.clear();
+    if (state.accessLog) state.accessLog->flushRepeats();
     if (state.physicalModes) restoreModes();
     return true;
 }

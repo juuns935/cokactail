@@ -9,6 +9,7 @@ struct HostTestOptions {
     std::wstring webDirOverride;
     std::wstring transferDirectory;
     std::wstring localKeyPath;
+    std::wstring accessLogPath;
     std::function<void(int)> listening;
 };
 bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow = nullptr, const char* testOutput = nullptr,

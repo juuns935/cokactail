@@ -83,7 +83,9 @@ class HTTPContract(unittest.TestCase):
             (self.web / name).write_bytes(('fixture:' + name).encode())
         self.log = open(self.root / 'host.log', 'w')
         self.key_path = self.root / 'local.key'
-        self.proc = subprocess.Popen([str(EXE), str(self.web), str(self.files), str(self.key_path)],
+        self.access_log = self.root / 'Logs' / 'access.log'
+        self.proc = subprocess.Popen([str(EXE), str(self.web), str(self.files), str(self.key_path),
+                                      str(self.access_log)],
                                      stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=self.log, text=True)
         self.addCleanup(self.stop_host)
@@ -417,6 +419,15 @@ class HTTPContract(unittest.TestCase):
             else:
                 b=payload(128*1024+i); self.upload(f'concurrent-{i}.bin',b); self.assertEqual((self.files/f'concurrent-{i}.bin').read_bytes(),b)
         with concurrent.futures.ThreadPoolExecutor(max_workers=20) as pool: list(pool.map(run,range(20)))
+    def test_access_log_records_start_and_failed_offer(self):
+        displays = json.loads(self.request('/api/status')[2]).get('displays') or []
+        if displays:
+            offer = {'displayID': displays[0]['id'], 'fps': 60, 'sdp': 'not an sdp offer'}
+            self.assertEqual(self.post('/api/offer', json.dumps(offer).encode())[0], 400)
+        lines = self.access_log.read_text(encoding='utf-8').splitlines()
+        self.assertRegex(lines[0], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(Z|[+-]\d\d:\d\d) host-started version=\S+$')
+        if displays:
+            self.assertIn(' session-failed ', lines[1])
     def test_loopback_management_requires_local_key(self):
         wrong = '0' * 64
         for path, method, extra in [

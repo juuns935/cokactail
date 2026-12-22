@@ -21,6 +21,9 @@ bool restoreServiceUserAccess();
 // Holds a process-wide mutex across read -> mutate -> atomic temp-file replace.
 bool update(const std::function<void(MutJsonVal)>& mutate, std::string* err = nullptr);
 
+// The private folder that holds settings.json, made and locked down if needed; empty on failure.
+std::wstring directory();
+
 std::string generateLocalKey();
 bool isValidLocalKey(std::string_view key);
 std::wstring defaultLocalKeyPath();

@@ -1,4 +1,5 @@
 #pragma once
+#include "AccessLog.h"
 #include "DirectNetwork.h"
 #include "PasswordAuth.h"
 #include "rtc/Session.h"
@@ -12,6 +13,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -21,7 +23,7 @@
 namespace tv::host_detail {
 using Req = http::Request;
 using Res = http::Response;
-struct Active { std::string owner, clientId; std::vector<std::string> hostIPs; bool direct = false; std::shared_ptr<Session> session; uint64_t authId = 0; };
+struct Active { std::string owner, clientId; std::vector<std::string> hostIPs; bool direct = false; std::shared_ptr<Session> session; uint64_t authId = 0; std::unique_ptr<SessionLogEntry> log = nullptr; };
 using SessionMap = tv::FlatMap<std::string, Active>;
 struct AuthFailures {
     tv::FlatMap<std::string, std::vector<std::chrono::steady_clock::time_point>> byPeer;
@@ -51,6 +53,7 @@ struct HostState {
     Rtc rtc;
     Transfer transfer;
     updater::RemoteManager updaterMgr;
+    std::unique_ptr<AccessLog> accessLog; // Outlives `sessions`, whose entries write to it.
     SessionMap sessions;
     bool restorePending = false;
     std::optional<std::chrono::steady_clock::time_point> idleSince;
@@ -95,6 +98,7 @@ JsonDoc parseBody(const std::string& text);
 std::string peerIP(const Req& req);
 std::string directPeerIP(const Req& req);
 bool isDirectCookieValid(const Req& req, const std::string& token);
+void recordSignIn(AccessLog* log, const std::string& path, const std::string& peer, int status, const tr_auth_reply& out);
 void registerTailnetAuth(http::Server& server, HostState& state);
 void registerDirectAuth(http::Server& srv, HostState& state);
 void expireAuthFailures(HostState& state);

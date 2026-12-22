@@ -233,6 +233,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
                 state.lastSessionErrorCode.clear();
                 lastSessionErrorAtMs = GetTickCount64();
             }
+            // A connection that passed the password check but could not be started.
+            if (state.accessLog) state.accessLog->record("session-failed", {{"peer", owner}, {"error", msg}});
             return replyError(res, msg, 400);
         };
         if (!isDirect && !test && reverseActive(dns, offer.boolean("switchDirection",false))) {
@@ -277,9 +279,12 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
                 sessions.erase(key);
                 return replyError(res, "Authentication required.", 401);
             }
-            if (sessions.find(key) == sessions.end()) {
+            const auto started = sessions.find(key);
+            if (started == sessions.end()) {
                 return replyError(res, isDirect ? "Authentication required." : "Session closed", isDirect ? 401 : 404);
             }
+            if (state.accessLog)
+                started->second.log = std::make_unique<SessionLogEntry>(*state.accessLog, key, owner, dns, displayID);
             if (!clientId.empty()) {
                 for (auto it = sessions.begin(); it != sessions.end(); ) {
                     if (it->first != key && it->second.clientId != clientId) {

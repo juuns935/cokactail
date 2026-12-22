@@ -1,4 +1,5 @@
 #include "Cli.h"
+#include "AccessLog.h"
 #include "PasswordAuth.h"
 #include "CliInternal.h"
 #include "DirectNetwork.h"
@@ -90,6 +91,7 @@ void printHelp() {
         "  cokacremote url                     Print this device's HTTPS remote desktop URL\n"
         "  cokacremote update                  Check for updates and install if available\n"
         "  cokacremote password                Set or change the remote password\n"
+        "  cokacremote log [N]                 Show recent sign-ins and remote sessions\n"
         "  cokacremote direct off              Disable Direct Network listener\n"
         "  cokacremote direct rotate-token     Generate a new Direct Network passcode\n"
         "  cokacremote display add [--width W] [--height H] [--hidpi]\n"
@@ -189,6 +191,23 @@ std::optional<int> intFlag(const std::string& name, const std::vector<std::strin
         }
     }
     return std::nullopt;
+}
+
+// Prints the newest access log entries. Reads the file directly, so it works whether or
+// not the host is running.
+int runLog(const std::vector<std::string>& args) {
+    size_t count = 50;
+    if (args.size() > 2) {
+        const auto parsed = parseIntStrict(args[2]);
+        if (args.size() != 3 || !parsed || *parsed <= 0) return fail("Usage: cokacremote log [N]");
+        count = static_cast<size_t>(*parsed);
+    }
+    AccessLog log(AccessLog::defaultPath());
+    const auto lines = log.tail(count);
+    if (lines.empty()) std::fprintf(stdout, "No access log entries yet (%s).\n", utf8(log.path()).c_str());
+    for (const auto& line : lines) std::fprintf(stdout, "%s\n", line.c_str());
+    std::fflush(stdout);
+    return 0;
 }
 
 int runDirect(const std::vector<std::string>& args) {
@@ -435,7 +454,7 @@ bool isCliCommand(const std::vector<std::string>& args) {
     if (args.size() < 2) return false;
     const auto& cmd = args[1];
     return cmd == "start" || cmd == "stop" || cmd == "url" || cmd == "status" ||
-           cmd == "update" || cmd == "password" || cmd == "direct" || cmd == "display" || cmd == "wake" ||
+           cmd == "update" || cmd == "password" || cmd == "log" || cmd == "direct" || cmd == "display" || cmd == "wake" ||
            cmd == "help" || cmd == "--help" || cmd == "-h";
 }
 
@@ -464,6 +483,7 @@ int runCli(const std::vector<std::string>& args, bool attachConsole) {
         std::puts("Password saved. Existing remote sessions closed.");
         return 0;
     }
+    if (cmd == "log") return runLog(args);
     if (cmd == "direct") return runDirect(args);
     if (cmd == "display") return runDisplay(args);
     if (cmd == "wake") return runWake(args);

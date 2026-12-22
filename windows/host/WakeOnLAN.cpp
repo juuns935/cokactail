@@ -99,6 +99,7 @@ bool relayWakeHttp(const std::string& dns, std::string_view mac, std::string_vie
     opts.body = body;
     opts.secure = true;
     opts.maxBytes = 32768;
+    opts.deadlineMs = 8000;
     auto resp = tv::http::requestDirect(hostW.c_str(), 7443, opts, 2000, 2000, 3000, 5000);
     if (!resp.transportOk) {
         errOut = "Relay peer did not respond.";
