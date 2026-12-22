@@ -6,31 +6,17 @@ import Carbon
 /// event never causes it.
 @MainActor
 enum InputSourceSwitcher {
-    struct Shortcut: Equatable {
-        let key: CGKeyCode
-        let flags: CGEventFlags
-    }
-
-    enum Action: Equatable {
-        /// Caps Lock does not switch input sources here: post it as an ordinary key.
-        case none
-        case press(Shortcut)
-        case done
-    }
-
-    static func capsLockPressed() -> Action {
+    /// False if Caps Lock does not switch input sources here: it is then an ordinary key.
+    static func capsLockPressed() -> Bool {
         // The daemon and the login-window host run as root, without the user's settings.
-        guard getuid() != 0, capsLockSwitches else { return .none }
+        guard getuid() != 0, capsLockSwitches else { return false }
         guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
-              let target = sourceToSelect(from: current) else { return .none }
-        // What the Input menu does: the app being typed in makes the switch, and no key is
-        // pressed. The other ways are for when that request cannot be made.
-        if selectInFocusedApp(target) { return .done }
+              let target = sourceToSelect(from: current) else { return false }
+        // What the Input menu does: the app being typed in makes the switch.
+        if selectInFocusedApp(target) { return true }
+        // From a background app this can change the menu bar only, so it comes second.
         NSLog("CokacRemote: the focused app was not reached to switch the input source")
-        // Selecting a Korean, Chinese or Japanese source through TIS from a background app
-        // can change the menu bar only, so macOS's own shortcut comes before it.
-        if let shortcut = previousSourceShortcut() { return .press(shortcut) }
-        return TISSelectInputSource(target) == noErr ? .done : .none
+        return TISSelectInputSource(target) == noErr
     }
 
     /// The setting, or, where it was never written, on if there is a source to switch to.
@@ -39,38 +25,6 @@ enum InputSourceSwitcher {
             return value.boolValue
         }
         return enabledSources().contains { !isASCIICapable($0) }
-    }
-
-    // MARK: - "Select the previous input source" shortcut
-
-    private typealias IsEnabledFn = @convention(c) (UInt32) -> Bool
-    private typealias GetValueFn = @convention(c) (
-        UInt32, UnsafeMutablePointer<UInt16>, UnsafeMutablePointer<UInt16>, UnsafeMutablePointer<UInt64>
-    ) -> Int32
-    private static let previousSourceHotKey: UInt32 = 60
-
-    private static func symbol<T>(_ name: String, as type: T.Type) -> T? {
-        guard let pointer = dlsym(UnsafeMutableRawPointer(bitPattern: -2), name) else { return nil } // RTLD_DEFAULT
-        return unsafeBitCast(pointer, to: type)
-    }
-
-    private static func previousSourceShortcut() -> Shortcut? {
-        guard let isEnabled = symbol("CGSIsSymbolicHotKeyEnabled", as: IsEnabledFn.self),
-              let getValue = symbol("CGSGetSymbolicHotKeyValue", as: GetValueFn.self),
-              isEnabled(previousSourceHotKey) else { return nil }
-        var character: UInt16 = 0
-        var key: UInt16 = 0
-        var modifiers: UInt64 = 0 // room for either width of the private type
-        guard getValue(previousSourceHotKey, &character, &key, &modifiers) == 0 else { return nil }
-        return shortcut(key: key, modifiers: UInt32(truncatingIfNeeded: modifiers))
-    }
-
-    /// Nil for a shortcut without a key or without a modifier: posting that could type.
-    static func shortcut(key: UInt16, modifiers: UInt32) -> Shortcut? {
-        let flags = CGEventFlags(rawValue: UInt64(modifiers))
-            .intersection([.maskShift, .maskControl, .maskAlternate, .maskCommand, .maskSecondaryFn])
-        guard key < 128, !flags.isEmpty else { return nil }
-        return Shortcut(key: key, flags: flags)
     }
 
     // MARK: - Sources
@@ -111,6 +65,11 @@ enum InputSourceSwitcher {
     //
     // Adapted from macism's TSMUtils.swift (MIT, see THIRD_PARTY_LICENSES.md). The functions
     // are private and looked up at run time; without them the caller uses another way.
+
+    private static func symbol<T>(_ name: String, as type: T.Type) -> T? {
+        guard let pointer = dlsym(UnsafeMutableRawPointer(bitPattern: -2), name) else { return nil } // RTLD_DEFAULT
+        return unsafeBitCast(pointer, to: type)
+    }
 
     private typealias KeyFocusFn = @convention(c) (
         UnsafeMutablePointer<ProcessSerialNumber>, UnsafeMutablePointer<DarwinBoolean>
