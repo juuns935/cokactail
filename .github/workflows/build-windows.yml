@@ -54,8 +54,8 @@ jobs:
       - name: Test
         shell: pwsh
         run: |
-          $nic = (Get-NetAdapter | Where-Object Status -eq 'Up' | Select-Object -First 1).ifIndex
-          New-NetIPAddress -InterfaceIndex $nic -IPAddress 100.64.0.77 -PrefixLength 32 -SkipAsSource $true | Out-Null
+          netsh interface ipv4 add address "Loopback Pseudo-Interface 1" 100.64.0.77 255.255.255.255
+          if ($LASTEXITCODE -ne 0) { throw 'Could not add the test address' }
           Start-Sleep 5
           $env:TAILRTC_TEST_TAILSCALE_IP = '100.64.0.77'
           ctest --test-dir "$env:RUNNER_TEMP/tailrtc" -C Release --output-on-failure -j 4
