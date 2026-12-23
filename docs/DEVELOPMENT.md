@@ -18,6 +18,20 @@ This builds `CokacRemote.app`, installs it to `~/Applications/CokacRemote.app`, 
 
 Settings are persisted in `~/Library/Application Support/CokacRemote/settings.json`.
 
+#### Keep permissions across updates
+macOS remembers Screen Recording and Accessibility for the app's code signature. An ad hoc signature is tied to one exact build, so macOS asks again after each update, and `macos/build.sh` prints a warning. Sign every build with the same identity to keep the permissions:
+
+1. Use a `Developer ID Application` or `Apple Development` certificate, or create a self-signed one in Keychain Access: Certificate Assistant > Create a Certificate, type "Code Signing". It does not need to be trusted. Override the defaults to give it a long validity: a new self-signed certificate is a new identity, so replacing or losing it means approving the permissions again.
+2. Save its name in the git-ignored `scripts/signing.env`, or pass it as an environment variable:
+
+```sh
+SIGN_IDENTITY="CokacRemote Local Signing"
+```
+
+`scripts/make-dmg.sh` shares this file and accepts only a `Developer ID Application` certificate, so if you make releases, use that one for local builds too. Protect the private key: an app signed with it can take over CokacRemote's permissions.
+
+macOS asks one last time when you switch from an ad hoc build, or from a build with another signer. If the old entry is on but has no effect, remove it in System Settings and add the app again.
+
 ### Slim WebRTC Source Build (macOS Benchmark / Receiver Harness Only)
 The production build uses the in-tree C `tailrtc/` engine. If you want to run the macOS head-to-head `MediaTransport` benchmark against libwebrtc M158 as a reference receiver:
 

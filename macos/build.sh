@@ -90,6 +90,11 @@ if [[ "$configuration" == "release" ]]; then
     strip -N "$app/Contents/MacOS/CokacRemote"
 fi
 
+# macOS ties Screen Recording and Accessibility to the app's signer, so updates keep them
+# only when every build uses the same identity. Reuse the one saved for scripts/make-dmg.sh.
+if [[ -z "${SIGN_IDENTITY:-}" && -f ../scripts/signing.env ]]; then
+    source ../scripts/signing.env
+fi
 if [[ -n "${SIGN_IDENTITY:-}" ]]; then
     identity=$SIGN_IDENTITY
 else
@@ -122,6 +127,13 @@ else
 fi
 codesign "${sign_flags[@]}" "$app"
 codesign --verify --deep --strict "$app"
+if [[ "$identity" == "-" ]]; then
+    cat >&2 <<'EOT'
+WARNING: this build is ad hoc signed, so macOS sees it as a different app from every other build.
+Updating an installed CokacRemote with it makes macOS ask for Screen Recording and Accessibility
+again. To avoid that, set SIGN_IDENTITY; see "Keep permissions across updates" in docs/DEVELOPMENT.md.
+EOT
+fi
 # Finder tracks the bundle's modification time when refreshing its icon.
 touch "$app"
 printf '%s\n' "$app"
