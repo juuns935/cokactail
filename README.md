@@ -64,7 +64,7 @@ Before login only the screen, keyboard and mouse are available: no sound, clipbo
 
 ## Platform support
 
-CokacRemote supports **macOS only** (Apple Silicon, macOS 13.0 or later). That is the host: the Mac you connect to. The device you connect from can be anything with a browser and Tailscale, including Windows, Linux, iOS and Android.
+CokacRemote supports **macOS only** (Apple Silicon or [Intel source build](docs/DEVELOPMENT.md#macos), macOS 13.0 or later). That is the host: the Mac you connect to. The device you connect from can be anything with a browser and Tailscale, including Windows, Linux, iOS and Android.
 
 TailRemote, the project this is forked from, also has Windows and Linux hosts. Their sources were removed from this repository in 1.3.0; they are in upstream TailRemote, and in this repository's history up to the tag `cokacremote-v1.1.0`.
 

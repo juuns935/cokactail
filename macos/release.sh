@@ -36,8 +36,7 @@ version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Packagi
 dist="$PWD/dist"
 mkdir -p "$dist"
 
-../tailrtc/scripts/build_mbedtls_min.sh
-COKACREMOTE_UI_TEST=0 ./build.sh
+COKACREMOTE_BUILD_MBEDTLS=1 COKACREMOTE_UI_TEST=0 ./build.sh
 app="$PWD/.build/CokacRemote.app"
 base="CokacRemote-${version}-${arch}"
 zip_path="$dist/${base}.zip"

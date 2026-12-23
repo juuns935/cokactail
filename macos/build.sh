@@ -17,6 +17,18 @@ for arg in "$@"; do
 done
 sdk_version=$(xcrun --show-sdk-version)
 arch=${ARCH:-$(uname -m)}
+case "$arch" in
+    arm64|x86_64) ;;
+    *) echo "Unsupported macOS architecture: $arch" >&2; exit 2 ;;
+esac
+# Keep cross-compiled archives separate from the native SwiftPM dependencies.
+if [[ -z "${TAILRTC_MBEDTLS_PREFIX:-}" && "$arch" != "$(uname -m)" ]]; then
+    export TAILRTC_MBEDTLS_PREFIX="$PWD/../tailrtc/.deps/mbedtls-min-$arch"
+    COKACREMOTE_BUILD_MBEDTLS=1
+fi
+if [[ "${COKACREMOTE_BUILD_MBEDTLS:-0}" == 1 ]]; then
+    ARCH="$arch" bash ../tailrtc/scripts/build_mbedtls_min.sh
+fi
 build_flags=(
   -Xlinker -platform_version -Xlinker macos -Xlinker 13.0 -Xlinker "$sdk_version"
 )
@@ -80,6 +92,7 @@ cp Packaging/CokacRemote.icns "$app/Contents/Resources/"
 # Every copy of the app carries its license and notices (AGPL-3.0 sections 4 to 6).
 cp ../LICENSE ../NOTICE.md ../THIRD_PARTY_LICENSES.md "$app/Contents/Resources/"
 cp Packaging/com.cokacdir.cokacremote.daemon.plist "$app/Contents/Library/LaunchDaemons/"
+xcrun lipo -verify_arch "$arch" "$products/CokacRemote"
 cp "$products/CokacRemote" "$app/Contents/MacOS/"
 rsync -a --delete ../web/ "$app/Contents/Resources/Web/"
 

@@ -168,7 +168,7 @@ modified version of [TailRemote](https://github.com/LewisOrton/tailremote) by Le
 3. On another device signed in to the same Tailscale network, open the address shown in
    the hub window in a browser and enter the password.
 
-Requires macOS 13 or later on Apple Silicon ($ARCH), and Tailscale. The app is signed
+Requires macOS 13 or later on a Mac matching this build ($ARCH), and Tailscale. The app is signed
 with a Developer ID certificate and notarized by Apple.
 
 ## Platform support
