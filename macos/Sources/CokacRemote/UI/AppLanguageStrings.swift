@@ -22,6 +22,7 @@ extension AppLanguage {
             table["menu.password"] = korean ? "원격 접속 비밀번호 설정…" : "Set Remote Password…"
             table["alert.oldPartsTitle"] = korean ? "이전 버전의 구성 요소가 남아 있습니다" : "A part of an earlier version is still installed"
             table["alert.oldPartsBody"] = korean ? "이 버전에는 로그인 창 원격 접속이 없지만, 이전 버전이 설치한 파일을 지우지 못했습니다. Mac을 재시동한 뒤 CokacRemote를 다시 여세요. 이 메시지가 또 나오면 터미널에서 다음 명령을 실행하세요." : "This version has no remote access at the login window, but the files an earlier version installed for it could not be deleted. Restart the Mac and open CokacRemote again. If this message comes back, run this command in Terminal:"
+            table["alert.oldDaemonBody"] = korean ? "이전 버전의 원격 잠금 해제가 설치한 백그라운드 서비스를 제거하지 못했습니다. 이 서비스는 더 이상 쓰이지 않습니다. CokacRemote를 다시 열면 제거를 다시 시도합니다. 이 메시지가 또 나오면 시스템 설정 → 일반 → 로그인 항목에서 CokacRemote의 백그라운드 실행을 끄세요." : "The background service that Remote Unlock of an earlier version installed could not be removed. It is no longer used. CokacRemote tries again the next time it is opened. If this message comes back, turn off CokacRemote's background activity in System Settings → General → Login Items."
             table["hub.password"] = korean ? "원격 비밀번호 변경…" : "Change Remote Password…"
             table["hub.passwordUnset"] = korean ? "원격 비밀번호 설정…" : "Set Remote Password…"
             table["hub.passwordHelp"] = korean ? "원격 접속에 필요한 비밀번호입니다. 설정하기 전에는 원격 접속이 거부됩니다." : "Required for remote access. Until it is set, remote connections are refused."

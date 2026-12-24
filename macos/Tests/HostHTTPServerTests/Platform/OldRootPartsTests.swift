@@ -4,48 +4,75 @@ import XCTest
 @testable import CokacRemote
 
 final class OldRootPartsTests: XCTestCase {
-    /// What was done, on a Mac in the given state, and whether nothing is left.
-    private func run(registered: Bool, job: Bool, daemonAnswers: Bool = true,
-                     unregisterFails: Bool = false) -> (steps: [String], done: Bool) {
+    /// What was done on a Mac in the given state, and how it ended.
+    private func run(registered: Bool, files: [OldRootParts.Presence],
+                     answer: OldRootParts.Answer = .deleted, after: [OldRootParts.Presence]? = nil,
+                     unregisterFails: Bool = false) -> (steps: [String], outcome: OldRootParts.Outcome) {
         var steps: [String] = []
-        var job = job
-        let done = OldRootParts.remove(
+        var current = files
+        let outcome = OldRootParts.remove(
             daemonIsRegistered: { registered },
-            jobExists: { job },
+            filePresence: { current },
             askDaemon: {
                 steps.append("ask")
-                if daemonAnswers { job = false }
+                current = after ?? (answer == .deleted ? files.map { _ in .missing } : files)
+                return answer
             },
             unregisterDaemon: {
                 steps.append("unregister")
                 if unregisterFails { throw CocoaError(.featureUnsupported) }
             }
         )
-        return (steps, done)
+        return (steps, outcome)
     }
 
     func testNothingIsDoneOnAMacThatNeverHadThem() {
-        let result = run(registered: false, job: false)
+        let result = run(registered: false, files: [.missing, .missing, .missing])
         XCTAssertEqual(result.steps, [])
-        XCTAssertTrue(result.done)
+        XCTAssertEqual(result.outcome, .clean)
     }
 
     func testTheFilesGoBeforeTheDaemonThatDeletesThem() {
-        let result = run(registered: true, job: true)
+        let result = run(registered: true, files: [.present, .present, .present])
         XCTAssertEqual(result.steps, ["ask", "unregister"])
-        XCTAssertTrue(result.done)
-        XCTAssertEqual(run(registered: true, job: false).steps, ["unregister"])
+        XCTAssertEqual(result.outcome, .clean)
+        XCTAssertEqual(run(registered: true, files: [.missing, .missing, .missing]).steps, ["unregister"])
     }
 
-    func testTheDaemonStaysWhileTheFilesDo() {
-        let result = run(registered: true, job: true, daemonAnswers: false)
-        XCTAssertEqual(result.steps, ["ask"])
-        XCTAssertFalse(result.done)
-        XCTAssertFalse(run(registered: false, job: true).done)
+    func testTheDaemonStaysWhileAnyFileDoes() {
+        // The old daemon deleted the job, then failed on the others.
+        let partly = run(registered: true, files: [.present, .present, .present],
+                         answer: .failed, after: [.missing, .unreadable, .unreadable])
+        XCTAssertEqual(partly.steps, ["ask"])
+        XCTAssertEqual(partly.outcome, .filesLeft)
+        // The job was already gone at the start.
+        let rest = run(registered: true, files: [.missing, .present, .present], answer: .failed)
+        XCTAssertEqual(rest.steps, ["ask"])
+        XCTAssertEqual(rest.outcome, .filesLeft)
+        XCTAssertEqual(run(registered: true, files: [.present, .missing, .missing], answer: .unreachable).outcome, .filesLeft)
+        XCTAssertEqual(run(registered: false, files: [.missing, .present, .missing]).outcome, .filesLeft)
     }
 
-    func testAFailedUnregistrationIsNotReportedAsALeftoverJob() {
-        XCTAssertTrue(run(registered: true, job: false, unregisterFails: true).done)
+    func testAClosedFolderAloneIsNotALeftover() {
+        // The folder itself stays behind, and the user cannot look into it.
+        let closed: [OldRootParts.Presence] = [.missing, .unreadable, .unreadable]
+        XCTAssertEqual(run(registered: false, files: closed).outcome, .clean)
+        XCTAssertEqual(run(registered: true, files: closed, answer: .deleted, after: closed).outcome, .clean)
+        XCTAssertEqual(run(registered: true, files: closed, answer: .unreachable).steps, ["ask", "unregister"])
+    }
+
+    func testAFailedUnregistrationIsReported() {
+        guard case .daemonLeft = run(registered: true, files: [.missing], unregisterFails: true).outcome else {
+            return XCTFail("the daemon is still registered and nobody was told")
+        }
+    }
+
+    func testPresenceOfAFile() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("cr-old-\(UUID().uuidString)")
+        XCTAssertEqual(OldRootParts.presence(of: file.path), .missing)
+        try Data().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertEqual(OldRootParts.presence(of: file.path), .present)
     }
 
     func testFilesAndFoldersAreDeletedAndMissingOnesIgnored() throws {
@@ -92,12 +119,12 @@ final class OldRootPartsTests: XCTestCase {
             Darwin.close(client)
             answered.fulfill()
         }
-        OldRootParts.askDaemonToDeleteFiles(socketPath: path)
+        XCTAssertEqual(OldRootParts.askDaemonToDeleteFiles(socketPath: path), .deleted)
         wait(for: [answered], timeout: 5)
         let request = try XCTUnwrap(JSONSerialization.jsonObject(with: received) as? [String: String])
         XCTAssertEqual(request, ["action": "prelogin", "op": "disable"])
 
         // No daemon: returns at once.
-        OldRootParts.askDaemonToDeleteFiles(socketPath: path + ".none")
+        XCTAssertEqual(OldRootParts.askDaemonToDeleteFiles(socketPath: path + ".none"), .unreachable)
     }
 }

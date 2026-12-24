@@ -20,40 +20,57 @@ enum OldRootParts {
         "/Library/Application Support/CokacRemote/PreLogin.noindex",
     ]
 
+    enum Presence { case missing, present, unreadable }
+    /// `unreachable`: nothing listens. After a restart that is this program as the daemon,
+    /// which has already deleted the files.
+    enum Answer { case deleted, failed, unreachable }
+    enum Outcome: Equatable { case clean, filesLeft, daemonLeft(String) }
+
     /// Called when the app starts.
     static func removeInBackground() {
         DispatchQueue.global(qos: .utility).async {
             let daemon = SMAppService.daemon(plistName: plistName)
-            let done = remove(
+            let outcome = remove(
                 daemonIsRegistered: { daemon.status == .enabled || daemon.status == .requiresApproval },
-                jobExists: { FileManager.default.fileExists(atPath: loginWindowJob) },
+                filePresence: { files.map { presence(of: $0) } },
                 askDaemon: { askDaemonToDeleteFiles() },
                 unregisterDaemon: { try daemon.unregister() }
             )
-            if !done { DispatchQueue.main.async { MainActor.assumeIsolated { showLeftover() } } }
+            guard outcome != .clean else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { showLeftover(outcome) } }
         }
     }
 
-    /// The daemon goes last: without it nothing could delete the files. False if the login
-    /// window job is still there.
+    /// The daemon goes last: without it nothing could delete the files.
     static func remove(
         daemonIsRegistered: () -> Bool,
-        jobExists: () -> Bool,
-        askDaemon: () -> Void,
+        filePresence: () -> [Presence],
+        askDaemon: () -> Answer,
         unregisterDaemon: () throws -> Void
-    ) -> Bool {
+    ) -> Outcome {
         let registered = daemonIsRegistered()
-        if registered, jobExists() { askDaemon() }
-        guard !jobExists() else { return false }
-        if registered {
-            do {
-                try unregisterDaemon()
-            } catch {
-                // Tried again at the next start. By then the daemon does nothing.
-                NSLog("CokacRemote: the old daemon could not be unregistered: %@", error.localizedDescription)
-            }
+        // Any of the files counts, not only the job: the old daemon deletes the job first
+        // and may fail after that.
+        if registered, filePresence().contains(where: { $0 != .missing }), askDaemon() == .failed {
+            return .filesLeft
         }
-        return true
+        guard !filePresence().contains(.present) else { return .filesLeft }
+        guard registered else { return .clean }
+        do {
+            try unregisterDaemon()
+        } catch {
+            // Tried again at the next start.
+            NSLog("CokacRemote: the old daemon could not be unregistered: %@", error.localizedDescription)
+            if daemonIsRegistered() { return .daemonLeft(error.localizedDescription) }
+        }
+        return .clean
+    }
+
+    /// The folder of two of the files may be closed to the user: that is not "missing".
+    static func presence(of path: String) -> Presence {
+        var info = stat()
+        if lstat(path, &info) == 0 { return .present }
+        return errno == ENOENT || errno == ENOTDIR ? .missing : .unreadable
     }
 
     /// `--daemon`: runs as root until the app has unregistered it. Ending sooner would only
@@ -77,10 +94,10 @@ enum OldRootParts {
     }
 
     /// Sends the request of the old versions that turned the login window option off, and
-    /// waits for the answer. Whether it worked shows in the files.
-    static func askDaemonToDeleteFiles(socketPath: String = OldRootParts.socketPath) {
+    /// waits for the answer.
+    static func askDaemonToDeleteFiles(socketPath: String = OldRootParts.socketPath) -> Answer {
         let sock = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard sock >= 0 else { return }
+        guard sock >= 0 else { return .failed }
         defer { Darwin.close(sock) }
         var noSignal: Int32 = 1
         setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
@@ -91,7 +108,7 @@ enum OldRootParts {
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let capacity = MemoryLayout.size(ofValue: address.sun_path)
-        guard socketPath.utf8.count < capacity else { return }
+        guard socketPath.utf8.count < capacity else { return .failed }
         _ = withUnsafeMutablePointer(to: &address.sun_path.0) { target in
             socketPath.withCString { strncpy(target, $0, capacity - 1) }
         }
@@ -100,26 +117,46 @@ enum OldRootParts {
                 Darwin.connect(sock, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
-        guard connected == 0 else { return }
+        guard connected == 0 else { return .unreachable }
         let request = Array("{\"action\":\"prelogin\",\"op\":\"disable\"}\n".utf8)
-        guard Darwin.send(sock, request, request.count, 0) == request.count else { return }
-        var reply = [UInt8](repeating: 0, count: 1024)
-        while true {
-            let count = Darwin.read(sock, &reply, reply.count)
-            if count <= 0 || reply.prefix(count).contains(0x0A) { return }
+        guard Darwin.send(sock, request, request.count, 0) == request.count else { return .failed }
+        var reply = Data()
+        var chunk = [UInt8](repeating: 0, count: 1024)
+        while !reply.contains(0x0A), reply.count < 64 * 1024 {
+            let count = Darwin.read(sock, &chunk, chunk.count)
+            guard count > 0 else { return .failed }
+            reply.append(contentsOf: chunk.prefix(count))
         }
+        let line = reply.prefix { $0 != 0x0A }
+        let fields = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any]
+        return fields?["ok"] as? Bool == true ? .deleted : .failed
     }
 
     @MainActor
-    private static func showLeftover() {
+    private static func showLeftover(_ outcome: Outcome) {
         let command = "sudo rm -rf " + files.map { "\"\($0)\"" }.joined(separator: " ")
+        let summary: String
+        let rawError: String
+        let status: String
+        switch outcome {
+        case .clean:
+            return
+        case .filesLeft:
+            summary = AppLanguage.t("alert.oldPartsBody") + "\n\n" + command
+            rawError = "Files of the login window host are still there"
+            status = "command=\(command)"
+        case .daemonLeft(let error):
+            summary = AppLanguage.t("alert.oldDaemonBody")
+            rawError = error
+            status = "plist=\(plistName)"
+        }
         NonModalAlert.presentError(
             tag: "old-root-parts",
             title: AppLanguage.t("alert.oldPartsTitle"),
-            summary: AppLanguage.t("alert.oldPartsBody") + "\n\n" + command,
-            context: "Removing the login window host of an earlier version",
-            rawError: "\(loginWindowJob) is still there",
-            status: "command=\(command)"
+            summary: summary,
+            context: "Removing the root parts of an earlier version",
+            rawError: rawError,
+            status: status
         )
     }
 }
