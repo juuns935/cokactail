@@ -142,33 +142,24 @@ final class PlatformPowerTests: XCTestCase {
         ])
     }
 
-    func testWakeBurstThrottlesDeclareExtendsDeadlineAndReleasesWhenIdle() {
+    func testLaterWakeExtendsDeadlineAndReleasesWhenIdle() {
         let harness = Harness()
         harness.nextDeclareIDs = [71]
 
-        // Burst from t=100.0 to t=108.0.
         harness.currentTime = 100.0
-        harness.power.wakeDisplay(minInterval: 1.0)
-        harness.currentTime = 100.2
-        harness.power.wakeDisplay(minInterval: 1.0)
-        harness.currentTime = 100.8
-        harness.power.wakeDisplay(minInterval: 1.0)
-        harness.currentTime = 101.0
-        harness.power.wakeDisplay(minInterval: 1.0)
+        harness.power.wakeDisplay()
         harness.currentTime = 108.0
-        harness.power.wakeDisplay(minInterval: 1.0)
+        harness.power.wakeDisplay()
 
-        // Only 3 declares (t=100.0, 101.0, 108.0) and only 1 timer allocated during burst.
         XCTAssertEqual(harness.events, [
             .declare(inputID: 0, outputID: 71),
-            .declare(inputID: 71, outputID: 71),
             .declare(inputID: 71, outputID: 71),
         ])
         XCTAssertEqual(harness.scheduledTimers.count, 1)
 
         // Original 30s timer fires at t=130.0 -> re-arms for remaining 8s until t=138.0.
         harness.advanceAndFire(to: 130.0)
-        XCTAssertEqual(harness.events.count, 3)
+        XCTAssertEqual(harness.events.count, 2)
         XCTAssertEqual(harness.scheduledTimers.count, 2)
         XCTAssertEqual(harness.scheduledTimers[1].fireAt, 138.0, accuracy: 0.001)
 

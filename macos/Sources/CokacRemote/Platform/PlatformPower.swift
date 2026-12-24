@@ -19,14 +19,13 @@ final class PlatformPower {
     private var displaySleepAssertion: IOPMAssertionID = nullAssertionID
     private var userActivityAssertion: IOPMAssertionID = nullAssertionID
     private var sessionActive = false
-    private var lastUserActivityDeclareTime: TimeInterval = 0
     private var wakeReleaseDeadline: TimeInterval = 0
     private var wakeReleaseToken: UInt64 = 0
     private var cancelWakeReleaseTimer: (() -> Void)?
 
     /// Declares local user activity to wake a dark or sleeping display immediately.
-    static func wakeDisplay(minInterval: TimeInterval = 0) {
-        shared.wakeDisplay(minInterval: minInterval)
+    static func wakeDisplay() {
+        shared.wakeDisplay()
     }
 
     /// Holds a display-sleep prevention assertion while at least one remote viewer is active.
@@ -61,11 +60,10 @@ final class PlatformPower {
         self.scheduleAfter = scheduleAfter
     }
 
-    func wakeDisplay(minInterval: TimeInterval = 0) {
-        let currentTime = now()
-        declareUserActivity(minInterval: minInterval, currentTime: currentTime)
+    func wakeDisplay() {
+        declareUserActivity()
         if !sessionActive, userActivityAssertion != Self.nullAssertionID {
-            wakeReleaseDeadline = currentTime + Self.wakeAssertionTimeout
+            wakeReleaseDeadline = now() + Self.wakeAssertionTimeout
             if cancelWakeReleaseTimer == nil {
                 armWakeReleaseTimer(delay: Self.wakeAssertionTimeout)
             }
@@ -82,7 +80,7 @@ final class PlatformPower {
                     displaySleepAssertion = id
                 }
             }
-            declareUserActivity(minInterval: 0, currentTime: now())
+            declareUserActivity()
         } else {
             if displaySleepAssertion != Self.nullAssertionID {
                 _ = releaseAssertionOp(displaySleepAssertion)
@@ -95,16 +93,10 @@ final class PlatformPower {
         }
     }
 
-    private func declareUserActivity(minInterval: TimeInterval, currentTime: TimeInterval) {
-        if minInterval > 0,
-           userActivityAssertion != Self.nullAssertionID,
-           (currentTime - lastUserActivityDeclareTime) < minInterval {
-            return
-        }
+    private func declareUserActivity() {
         var id = userActivityAssertion
         if declareUserActivityOp(kIOPMUserActiveLocal, &id) == kIOReturnSuccess, id != Self.nullAssertionID {
             userActivityAssertion = id
-            lastUserActivityDeclareTime = currentTime
         }
     }
 

@@ -1,5 +1,4 @@
 import AppKit
-import Carbon
 
 enum BinaryInputFrame: Equatable {
     case mouseMove(modifiers: UInt8, x: UInt16, y: UInt16, seq: UInt32)
