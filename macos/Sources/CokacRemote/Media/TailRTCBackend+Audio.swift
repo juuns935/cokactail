@@ -25,7 +25,7 @@ final class AudioToolboxOpusEncoder {
     init?() {
         // Encode 2-channel stereo Opus (RFC 7587 opus/48000/2).
         self.pcmAccum = [Int16](repeating: 0, count: Self.frameCountPerPacket * Self.channels)
-        self.outputBuf = [UInt8](repeating: 0, count: 512)
+        self.outputBuf = [UInt8](repeating: 0, count: Int(TAILRTC_AUDIO_MAX_PAYLOAD))
 
         var inDesc = AudioStreamBasicDescription(
             mSampleRate: 48_000.0,
@@ -56,13 +56,20 @@ final class AudioToolboxOpusEncoder {
             return nil
         }
 
+        var propertySize = UInt32(MemoryLayout<UInt32>.size)
+        // Peaks can be several times the average. Keep them within what is sent (in bits).
+        // Neither setting is required: without them larger packets are only dropped.
+        var packetLimit = UInt32(TAILRTC_AUDIO_MAX_PAYLOAD) * 8
+        _ = AudioConverterSetProperty(conv, kAudioCodecPropertyPacketSizeLimitForVBR, propertySize, &packetLimit)
         var bitrate: UInt32 = 128_000
-        _ = AudioConverterSetProperty(
-            conv,
-            kAudioConverterEncodeBitRate,
-            UInt32(MemoryLayout<UInt32>.size),
-            &bitrate
-        )
+        _ = AudioConverterSetProperty(conv, kAudioConverterEncodeBitRate, propertySize, &bitrate)
+        // The encoder needs room for the largest packet it may make.
+        var largestPacket: UInt32 = 0
+        if AudioConverterGetProperty(
+            conv, kAudioConverterPropertyMaximumOutputPacketSize, &propertySize, &largestPacket
+        ) == noErr, Int(largestPacket) > outputBuf.count {
+            outputBuf = [UInt8](repeating: 0, count: Int(largestPacket))
+        }
         self.converter = conv
     }
 
@@ -163,7 +170,7 @@ final class AudioToolboxOpusEncoder {
 
         guard (status == noErr || status == Self.kNoMoreAudioData), outPacketCount > 0 else { return }
         let encodedBytes = Int(outPacketDesc.mDataByteSize)
-        guard encodedBytes > 0, encodedBytes <= outputBuf.count else { return }
+        guard encodedBytes > 0, encodedBytes <= Int(TAILRTC_AUDIO_MAX_PAYLOAD) else { return }
         outputBuf.withUnsafeBufferPointer { buf in
             if let base = buf.baseAddress {
                 onPacket(base, encodedBytes)

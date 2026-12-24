@@ -814,6 +814,41 @@ static void run_m3_audio_renegotiation_and_dc_scenario(void)
     } while (tailrtc_now_ms() < deadline);
     CHECK(st.audio_packets_sent == 2u && st.audio_bytes_sent > 0u);
 
+    /* Opus peaks are far above the average size: every size up to the limit arrives whole. */
+    static const size_t big_sizes[] = {481u, 512u, 1200u};
+    const size_t big_count = sizeof(big_sizes) / sizeof(big_sizes[0]);
+    uint8_t big[1201];
+    for (size_t i = 0; i < sizeof(big); i++) big[i] = (uint8_t)(i * 7u + 3u);
+    CHECK(tailrtc_send_audio_packet(rtc, big, sizeof(big), 2400u) == -1);
+    for (size_t i = 0; i < big_count; i++) {
+        CHECK(tailrtc_send_audio_packet(rtc, big, big_sizes[i], 2400u) == 0);
+    }
+    size_t big_received = 0;
+    deadline = tailrtc_now_ms() + 2000ULL;
+    while (tailrtc_now_ms() < deadline && big_received < big_count) {
+        if (!test_poll_read(peer_sock, 10)) continue;
+        uint8_t rx[2048];
+        ssize_t n;
+        while ((n = tailrtc_recvfrom(peer_sock, rx, sizeof(rx), 0, NULL, NULL)) > 0) {
+            if (tailrtc_demux_packet(rx, (size_t)n) != TAILRTC_PKT_RTP) continue;
+            int rlen = (int)n;
+            CHECK(tailrtc_srtp_unprotect_rtp(peer_srtp, rx, &rlen) == 0);
+            CHECK(big_received < big_count);
+            CHECK(rlen == (int)(12u + big_sizes[big_received]));
+            CHECK(memcmp(rx + 12u, big, big_sizes[big_received]) == 0);
+            big_received++;
+        }
+    }
+    CHECK(big_received == big_count);
+    const uint64_t audio_sent = 2u + big_count;
+    deadline = tailrtc_now_ms() + 500ULL;
+    do {
+        tailrtc_get_stats(rtc, &st);
+        if (st.audio_packets_sent >= audio_sent) break;
+        test_usleep(5000);
+    } while (tailrtc_now_ms() < deadline);
+    CHECK(st.audio_packets_sent == audio_sent);
+
     /* Part C: Renegotiate offer to DISABLE audio (a=inactive audio m-section) -> verify audio_enabled clears & packets drop */
     char inactive_audio_offer[2560];
     snprintf(inactive_audio_offer, sizeof(inactive_audio_offer),
@@ -834,7 +869,7 @@ static void run_m3_audio_renegotiation_and_dc_scenario(void)
     CHECK(tailrtc_send_audio_packet(rtc, opus_frame, sizeof(opus_frame), 2880u) == 0);
     test_usleep(30000);
     tailrtc_get_stats(rtc, &st);
-    CHECK(st.audio_packets_sent == 2u);
+    CHECK(st.audio_packets_sent == audio_sent);
 
     tailrtc_sctp_destroy(peer_sctp);
     tailrtc_destroy(rtc);

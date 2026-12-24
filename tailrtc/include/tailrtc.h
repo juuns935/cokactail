@@ -166,6 +166,9 @@ int tailrtc_renegotiate_offer(tailrtc_t *rtc,
  */
 int tailrtc_send_datachannel(tailrtc_t *rtc, const char *utf8, size_t len);
 
+/* Largest Opus packet: with the RTP, SRTP, UDP and IP headers it fits the Tailscale MTU (1280). */
+#define TAILRTC_AUDIO_MAX_PAYLOAD 1200u
+
 /*
  * Enqueues an encoded Opus audio packet into the priority audio ring (zero malloc,
  * bypasses video pacer) for immediate SRTP transmission on the I/O thread. Thread-safe.
