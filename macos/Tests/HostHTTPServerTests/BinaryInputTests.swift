@@ -890,7 +890,7 @@ final class BinaryInputTests: XCTestCase {
 
     @MainActor
     func testEveryNamedKeyHasAUsage() {
-        for code in PlatformInputSession.keyCodes.keys {
+        for code in PlatformInputSession.keyCodes.keys where PlatformInputSession.mediaKey(for: code) == nil {
             XCTAssertNotNil(HardwareKeyEvent.usage(of: code), code)
         }
         XCTAssertEqual(HardwareKeyEvent.usage(of: "KeyZ"), .init(7, 0x1D))

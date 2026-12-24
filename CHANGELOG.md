@@ -5,7 +5,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 
 ## CokacRemote 1.4.4 (unreleased)
 
-- **Complete key events**: remote keys now carry what those of a real keyboard carry, including which key was pressed when Fn turned it into another. macOS needs that to tell `fn⌃←` (window tiling) from `⌃Home`. Nothing has to be installed. `cokacremote keyboard` shows what the events carry.
+- **Complete key events**: remote keys now carry what those of a real keyboard carry, including which key was pressed when Fn turned it into another. macOS needs that to tell `fn⌃←` (window tiling) from `⌃Home`.
 - **Force Quit works**: `⌥⌘⎋` now opens the Force Quit window of the remote Mac. macOS ignores it as a posted event, so it is entered through the HID system.
 - **No key is dropped**: keys without a web name, such as Mission Control and brightness, are now passed on from the viewer app, and media keys work.
 

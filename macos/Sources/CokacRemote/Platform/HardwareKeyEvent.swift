@@ -20,7 +20,7 @@ struct HardwareKeyEvent {
 
     private let source: CGEventSource?
     /// Registry entry ID of a keyboard of this Mac: events name the one they come from.
-    let senderID: UInt64?
+    private let senderID: UInt64?
     /// Set if this Mac has no Apple keyboard.
     private let keyboardType: Int64?
 
@@ -43,10 +43,9 @@ struct HardwareKeyEvent {
     }
 
     /// Embeds the HID event. `withFn`: the key was pressed while Fn was held.
-    @discardableResult
-    func embed(in event: CGEvent, code: String, down: Bool, isRepeat: Bool, withFn: Bool) -> Bool {
+    func embed(in event: CGEvent, code: String, down: Bool, isRepeat: Bool, withFn: Bool) {
         guard let hid = HIDFunctions.shared, let usage = Self.usage(of: code),
-              let hidEvent = hid.keyboardEvent(usage, down: down, isRepeat: isRepeat, senderID: senderID) else { return false }
+              let hidEvent = hid.keyboardEvent(usage, down: down, isRepeat: isRepeat, senderID: senderID) else { return }
         defer { Unmanaged<AnyObject>.fromOpaque(hidEvent).release() }
         if withFn, let pressed = Self.pressedWithFn[code],
            let original = hid.keyboardEvent(pressed, down: down, isRepeat: isRepeat, senderID: senderID) {
@@ -54,7 +53,6 @@ struct HardwareKeyEvent {
             Unmanaged<AnyObject>.fromOpaque(original).release()
         }
         hid.embed(hidEvent, in: event)
-        return true
     }
 
     // MARK: - Keys
@@ -72,7 +70,6 @@ struct HardwareKeyEvent {
             // Keys without a web name go by their virtual key code.
             "Fn": Usage(0xFF, 0x03), "MacKey131": Usage(0xFF01, 0x04), "MacKey160": Usage(0xFF01, 0x10),
             "MacKey176": Usage(0x0C, 0xCF), "MacKey177": Usage(0xFF01, 0x01), "MacKey178": Usage(0x01, 0x9B),
-            "AudioVolumeUp": Usage(0x0C, 0xE9), "AudioVolumeDown": Usage(0x0C, 0xEA), "AudioVolumeMute": Usage(0x0C, 0xE2),
         ]
         /// Keys with consecutive usages on the keyboard page. An empty name skips one.
         func add(from first: UInt32, _ codes: String) {
@@ -112,26 +109,6 @@ struct HardwareKeyEvent {
         }
         return nil
     }
-
-    // MARK: - Check
-
-    /// What an event made here carries, for `cokacremote keyboard`. Nothing is posted.
-    static func report() -> String {
-        let maker = HardwareKeyEvent()
-        var lines = ["Keyboard of this Mac: " + (maker.senderID.map { "Apple, 0x" + String($0, radix: 16) } ?? "no Apple keyboard found")]
-        guard let hid = HIDFunctions.shared else {
-            return (lines + ["Embedded HID event: not available on this macOS (\(HIDFunctions.missing))"]).joined(separator: "\n")
-        }
-        guard let event = maker.make(0x73, down: true) else { return (lines + ["No event could be made"]).joined(separator: "\n") }
-        event.flags = CGEventFlags(rawValue: 0x840101)
-        lines.append("Keyboard type: \(event.getIntegerValueField(.keyboardEventKeyboardType))")
-        maker.embed(in: event, code: "Home", down: true, isRepeat: false, withFn: true)
-        lines.append("Fn-Control-Left: " + hid.describe(event))
-        // Posting sends the event to another process, as data.
-        let sent = event.data.flatMap { CGEvent(withDataAllocator: kCFAllocatorDefault, data: $0) }
-        lines.append("The same as data: " + (sent.map(hid.describe) ?? "unreadable"))
-        return lines.joined(separator: "\n")
-    }
 }
 
 /// Enters a key below the window server, through the kernel's HID system. macOS takes Force
@@ -166,25 +143,15 @@ private struct HIDFunctions {
     typealias SetSender = @convention(c) (Pointer, UInt64) -> Void
     typealias Append = @convention(c) (Pointer, Pointer, UInt32) -> Void
     typealias Embed = @convention(c) (Pointer, Pointer) -> Void
-    typealias Copy = @convention(c) (Pointer) -> Pointer?
-    typealias Children = @convention(c) (Pointer) -> Pointer?
     typealias Count = @convention(c) (Pointer) -> Int
-    typealias Integer = @convention(c) (Pointer, UInt32) -> Int
 
     private let create: Create
     private let setSender: SetSender
     let append: Append
     private let setHIDEvent: Embed
     private let retainCount: Count
-    private let copyHIDEvent: Copy?
-    private let children: Children?
-    private let integer: Integer?
 
     static let shared = HIDFunctions()
-    static var missing: String {
-        ["IOHIDEventCreateKeyboardEvent", "IOHIDEventSetSenderID", "IOHIDEventAppendEvent", "SLEventSetIOHIDEvent"]
-            .filter { symbol([$0]) == nil }.joined(separator: ", ")
-    }
 
     private static let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
 
@@ -206,9 +173,6 @@ private struct HIDFunctions {
         self.setSender = unsafeBitCast(setSender, to: SetSender.self)
         self.append = unsafeBitCast(append, to: Append.self)
         setHIDEvent = unsafeBitCast(embed, to: Embed.self)
-        copyHIDEvent = Self.symbol(["SLEventCopyIOHIDEvent", "CGEventCopyIOHIDEvent"]).map { unsafeBitCast($0, to: Copy.self) }
-        children = Self.symbol(["IOHIDEventGetChildren"]).map { unsafeBitCast($0, to: Children.self) }
-        integer = Self.symbol(["IOHIDEventGetIntegerValue"]).map { unsafeBitCast($0, to: Integer.self) }
     }
 
     /// The caller releases it.
@@ -223,20 +187,5 @@ private struct HIDFunctions {
         setHIDEvent(Unmanaged.passUnretained(event).toOpaque(), hidEvent)
         // The event releases it when it goes away, so it has to own it.
         if retainCount(hidEvent) <= before { _ = Unmanaged<AnyObject>.fromOpaque(hidEvent).retain() }
-    }
-
-    func describe(_ event: CGEvent) -> String {
-        guard let copyHIDEvent, let integer else { return "cannot be read" }
-        guard let hidEvent = copyHIDEvent(Unmanaged.passUnretained(event).toOpaque()) else { return "no HID event" }
-        defer { Unmanaged<AnyObject>.fromOpaque(hidEvent).release() }
-        func usage(_ event: Pointer) -> String { "0x" + String(integer(event, 0x30001), radix: 16) } // kIOHIDEventFieldKeyboardUsage
-        var text = "HID event \(usage(hidEvent))"
-        if let list = children?(hidEvent) {
-            let array = Unmanaged<CFArray>.fromOpaque(list).takeUnretainedValue()
-            for index in 0..<CFArrayGetCount(array) {
-                if let child = CFArrayGetValueAtIndex(array, index) { text += ", pressed as " + usage(Pointer(mutating: child)) }
-            }
-        }
-        return text
     }
 }
