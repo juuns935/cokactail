@@ -81,6 +81,7 @@ final class PlatformInputSession: NSObject {
     private var display: CGDirectDisplayID
     private var bounds: CGRect
     private var keysDown: [CGKeyCode] = []
+    private var mediaKeysDown: [Int] = []
     private var buttonsDown: [Int64] = []
     private var pinchLocation: CGPoint?
     private var lastPointerSeq: UInt32 = 0
@@ -91,7 +92,11 @@ final class PlatformInputSession: NSObject {
     private var lastClickPoint: CGPoint = .zero
     private var lastClickCount: Int64 = 1
     private let postEvent: (CGEvent) -> Void
-    private let switchInputSource: () -> Bool
+    private let switchInputSource: (_ done: @escaping @MainActor () -> Void) -> Bool
+    /// The focused app is being asked to switch. What follows waits, so that it is typed in
+    /// the new source; only the pointer keeps moving as long as nothing else waits.
+    private var switchingInputSource = false
+    private var waitingInput: [Data] = []
     private let postSystemKey: (_ key: CGKeyCode, _ down: Bool, _ flags: CGEventFlags) -> Bool
     /// Escape is held as part of Force Quit, entered with `postSystemKey`.
     private var forceQuitDown = false
@@ -103,14 +108,14 @@ final class PlatformInputSession: NSObject {
         self.display = display
         bounds = CGDisplayBounds(display)
         postEvent = { $0.post(tap: .cghidEventTap) }
-        switchInputSource = { InputSourceSwitcher.capsLockPressed() }
+        switchInputSource = { InputSourceSwitcher.capsLockPressed(done: $0) }
         postSystemKey = SystemKey.post
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(updateBounds),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
-    init(bounds: CGRect, switchInputSource: @escaping () -> Bool = { false },
+    init(bounds: CGRect, switchInputSource: @escaping (_ done: @escaping @MainActor () -> Void) -> Bool = { _ in false },
          postSystemKey: @escaping (CGKeyCode, Bool, CGEventFlags) -> Bool = { _, _, _ in false },
          postEvent: @escaping (CGEvent) -> Void) {
         self.display = kCGNullDirectDisplay
@@ -135,7 +140,12 @@ final class PlatformInputSession: NSObject {
     func releaseHeld() {
         if let pinchLocation { postMagnify(at: pinchLocation, phase: 4, amount: 0) }
         pinchLocation = nil
+        waitingInput.removeAll()
         releaseForceQuit()
+        for key in mediaKeysDown {
+            if let event = Self.makeMediaEvent(key, down: false, isRepeat: false, flags: []) { postEvent(event) }
+        }
+        mediaKeysDown.removeAll()
         for key in keysDown {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false)
             if Self.modifierKeys.contains(key) { event?.type = .flagsChanged }
@@ -160,6 +170,29 @@ final class PlatformInputSession: NSObject {
 
     /// The session selects the display. Coordinates are normalized within its captured image.
     func handle(_ data: Data) {
+        let isMove = data.first == 0x01
+        if switchingInputSource, !isMove || !waitingInput.isEmpty {
+            waitingInput.append(data)
+            return
+        }
+        process(data)
+    }
+
+    /// True if Caps Lock switches input sources here, so it is not posted as a key.
+    private func startSwitchingInputSource() -> Bool {
+        switchingInputSource = true
+        let switches = switchInputSource { [weak self] in
+            guard let self else { return }
+            self.switchingInputSource = false
+            while !self.switchingInputSource, !self.waitingInput.isEmpty {
+                self.process(self.waitingInput.removeFirst())
+            }
+        }
+        if !switches { switchingInputSource = false }
+        return switches
+    }
+
+    private func process(_ data: Data) {
         guard let first = data.first else { return }
         if first != 0x7B {
             guard let frame = BinaryInputFrame.decode(data) else { return }
@@ -467,12 +500,17 @@ final class PlatformInputSession: NSObject {
     private func postKey(code: String, down: Bool, modifiers: Int, isRepeat: Bool) {
         if code == "CapsLock" {
             if down {
-                if isRepeat || switchInputSource() { return }
+                if isRepeat || startSwitchingInputSource() { return }
             } else if !keysDown.contains(Self.capsLockKeyCode) {
                 return // its press switched the input source
             }
         }
         if let mediaKey = Self.mediaKey(for: code) {
+            if !down {
+                mediaKeysDown.removeAll { $0 == mediaKey }
+            } else if !mediaKeysDown.contains(mediaKey) {
+                mediaKeysDown.append(mediaKey)
+            }
             if let event = Self.makeMediaEvent(mediaKey, down: down, isRepeat: isRepeat,
                                                flags: flags(fromBits: modifiers)) { postEvent(event) }
             return

@@ -7,15 +7,35 @@ import Carbon
 @MainActor
 enum InputSourceSwitcher {
     /// False if Caps Lock does not switch input sources here: it is then an ordinary key.
-    static func capsLockPressed() -> Bool {
+    /// Otherwise `done` is called once, when the switch was made or given up.
+    static func capsLockPressed(done: @escaping @MainActor () -> Void) -> Bool {
         guard capsLockSwitches else { return false }
         guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
               let target = sourceToSelect(from: current) else { return false }
-        // What the Input menu does: the app being typed in makes the switch.
-        if selectInFocusedApp(target) { return true }
-        // From a background app this can change the menu bar only, so it comes second.
+        // This app itself: TIS works from the focused app.
+        let pid = keyFocusPID()
+        if pid != getpid() {
+            // What the Input menu does: the app being typed in makes the switch.
+            if let pid, let message = request(toSelect: target) {
+                Task {
+                    if await !send(message, to: pid) { _ = selectDirectly(target) }
+                    done()
+                }
+                return true
+            }
+            return selectDirectly(target, done)
+        }
+        guard TISSelectInputSource(target) == noErr else { return false }
+        done()
+        return true
+    }
+
+    /// From a background app this can change the menu bar only, so it comes second.
+    private static func selectDirectly(_ target: TISInputSource, _ done: @MainActor () -> Void = {}) -> Bool {
         NSLog("CokacRemote: the focused app was not reached to switch the input source")
-        return TISSelectInputSource(target) == noErr
+        guard TISSelectInputSource(target) == noErr else { return false }
+        done()
+        return true
     }
 
     /// The setting, or, where it was never written, on if there is a source to switch to.
@@ -65,7 +85,7 @@ enum InputSourceSwitcher {
     // Adapted from macism's TSMUtils.swift (MIT, see THIRD_PARTY_LICENSES.md). The functions
     // are private and looked up at run time; without them the caller uses another way.
 
-    private static func symbol<T>(_ name: String, as type: T.Type) -> T? {
+    nonisolated private static func symbol<T>(_ name: String, as type: T.Type) -> T? {
         guard let pointer = dlsym(UnsafeMutableRawPointer(bitPattern: -2), name) else { return nil } // RTLD_DEFAULT
         return unsafeBitCast(pointer, to: type)
     }
@@ -92,24 +112,32 @@ enum InputSourceSwitcher {
         return pid
     }
 
-    /// Asks the app with the keyboard to select `source`, through the port the Input menu
-    /// uses. Waits for the answer, so the keys typed next go to the new source.
-    private static func selectInFocusedApp(_ source: TISInputSource) -> Bool {
-        guard let pid = keyFocusPID() else { return false }
-        // This app itself: it cannot answer while it waits, and TIS works from the focused app.
-        if pid == getpid() { return TISSelectInputSource(source) == noErr }
-
-        guard let flatten = symbol("_CreateFlattenedInputSource", as: FlattenFn.self),
-              let remotePort = symbol("CFMessagePortCreatePerProcessRemote", as: RemotePortFn.self) else { return false }
+    /// The request that makes an app select `source`.
+    private static func request(toSelect source: TISInputSource) -> Data? {
+        guard let flatten = symbol("_CreateFlattenedInputSource", as: FlattenFn.self) else { return nil }
         var flattened: Unmanaged<AnyObject>?
-        guard flatten(source, &flattened).boolValue, let flat = flattened?.takeRetainedValue() else { return false }
+        guard flatten(source, &flattened).boolValue, let flat = flattened?.takeRetainedValue() else { return nil }
         let request = ["tsmInputSourceSelectedInpSrcKey": flat] as CFDictionary
-        guard let data = CFPropertyListCreateData(nil, request, .xmlFormat_v1_0, 0, nil)?.takeRetainedValue(),
+        return CFPropertyListCreateData(nil, request, .xmlFormat_v1_0, 0, nil)?.takeRetainedValue() as Data?
+    }
+
+    nonisolated private static let queue = DispatchQueue(label: "com.cokacdir.cokacremote.input-source", qos: .userInteractive)
+
+    /// Sends it through the port the Input menu uses and waits for the answer, off the main
+    /// thread: an app that hangs takes until the time limits.
+    nonisolated private static func send(_ request: Data, to pid: pid_t) async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: sendAndWait(request, to: pid)) }
+        }
+    }
+
+    nonisolated private static func sendAndWait(_ request: Data, to pid: pid_t) -> Bool {
+        guard let remotePort = symbol("CFMessagePortCreatePerProcessRemote", as: RemotePortFn.self),
               let port = remotePort(nil, "com.apple.tsm.portname" as CFString, pid)?.takeRetainedValue() else { return false }
 
         let selectSource: Int32 = 7
         var reply: Unmanaged<CFData>?
-        let status = CFMessagePortSendRequest(port, selectSource, data, 0.3, 0.3, CFRunLoopMode.defaultMode.rawValue, &reply)
+        let status = CFMessagePortSendRequest(port, selectSource, request as CFData, 0.3, 0.3, CFRunLoopMode.defaultMode.rawValue, &reply)
         let answer = reply?.takeRetainedValue()
         // Delivered to a busy app, which will still act on it: switching again would undo it.
         if status == kCFMessagePortReceiveTimeout { return true }

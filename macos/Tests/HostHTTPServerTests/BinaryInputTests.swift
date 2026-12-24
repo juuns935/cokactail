@@ -432,7 +432,11 @@ final class BinaryInputTests: XCTestCase {
         func post(switching: Bool) -> [CGEvent] {
             var posted: [CGEvent] = []
             switches = 0
-            let session = PlatformInputSession(bounds: .zero, switchInputSource: { switches += 1; return switching }) { posted.append($0) }
+            let session = PlatformInputSession(bounds: .zero, switchInputSource: { done in
+                switches += 1
+                if switching { done() }
+                return switching
+            }) { posted.append($0) }
             for _ in 0..<2 {
                 for key in ["down", "up"] {
                     session.handle(Data("{\"type\":\"key\",\"action\":\"\(key)\",\"code\":\"CapsLock\",\"modifiers\":16}".utf8))
@@ -448,6 +452,64 @@ final class BinaryInputTests: XCTestCase {
         let plain = post(switching: false)
         XCTAssertEqual(plain.count, 4)
         XCTAssertTrue(plain.allSatisfy { $0.type == .flagsChanged && $0.getIntegerValueField(.keyboardEventKeycode) == 57 })
+    }
+
+    @MainActor
+    func testInputWaitsForTheInputSourceInOrder() {
+        var posted: [CGEvent] = []
+        var finish: [@MainActor () -> Void] = []
+        let session = PlatformInputSession(bounds: CGRect(x: 0, y: 0, width: 100, height: 100),
+                                           switchInputSource: { finish.append($0); return true }) { posted.append($0) }
+        func press(_ code: String) {
+            session.handle(Self.makeKeyFrame(down: true, mods: 0, code: code))
+            session.handle(Self.makeKeyFrame(down: false, mods: 0, code: code))
+        }
+        let move = Data([0x01, 0, 0, 0x40, 0, 0x40, 0, 0, 0, 0])
+        press("CapsLock")
+        XCTAssertEqual(finish.count, 1)
+        press("KeyA")
+        XCTAssertTrue(posted.isEmpty)
+        // Behind the waiting key now: the pointer must not overtake it.
+        session.handle(move)
+        XCTAssertTrue(posted.isEmpty)
+        press("CapsLock")
+        press("KeyB")
+        finish[0]()
+        XCTAssertEqual(posted.map(\.type), [.keyDown, .keyUp, .mouseMoved])
+        XCTAssertEqual(finish.count, 2, "the second press switches after what came before it")
+        finish[1]()
+        XCTAssertEqual(posted.count, 5)
+        XCTAssertEqual(posted.last?.getIntegerValueField(.keyboardEventKeycode), 0x0B)
+
+        // Nothing waits: the pointer moves on. What waits is dropped when all is released.
+        posted.removeAll()
+        press("CapsLock") // its release waits
+        session.releaseHeld()
+        session.handle(move)
+        XCTAssertEqual(posted.map(\.type), [.mouseMoved])
+        press("KeyA")
+        session.releaseHeld()
+        finish[2]()
+        XCTAssertEqual(posted.count, 1)
+        press("KeyA")
+        XCTAssertEqual(posted.count, 3)
+    }
+
+    @MainActor
+    func testHeldMediaKeysAreReleased() throws {
+        var posted: [CGEvent] = []
+        let session = PlatformInputSession(bounds: .zero) { posted.append($0) }
+        session.handle(Self.makeKeyFrame(down: true, mods: 0, code: "MediaTrackNext"))
+        session.handle(Self.makeKeyFrame(down: true, mods: 0, code: "AudioVolumeUp"))
+        session.handle(Self.makeKeyFrame(down: false, mods: 0, code: "AudioVolumeUp"))
+        posted.removeAll()
+        session.releaseHeld()
+        XCTAssertEqual(posted.count, 1, "only the key still held")
+        let event = try XCTUnwrap(posted.first.flatMap { NSEvent(cgEvent: $0) })
+        XCTAssertEqual(event.data1 >> 16, 17)
+        XCTAssertEqual((event.data1 >> 8) & 0xFF, 0x0B)
+        session.releaseHeld()
+        XCTAssertEqual(posted.count, 1)
     }
 
     @MainActor
