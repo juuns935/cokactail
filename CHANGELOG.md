@@ -3,7 +3,7 @@
 All notable changes are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
-## CokacRemote 1.4.5 (unreleased)
+## CokacRemote 1.4.6 (unreleased)
 
 - **Complete key events**: remote keys now carry the HID event that those of a real keyboard carry, with the key that was pressed when Fn turned it into another. macOS needs that to tell `fn⌃←` (window tiling) from `⌃Home`.
 - **Force Quit works**: `⌥⌘⎋` now opens the Force Quit window of the remote Mac. macOS ignores it as a posted event, so it is entered through the HID system.
