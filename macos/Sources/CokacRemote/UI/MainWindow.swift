@@ -52,7 +52,6 @@ final class HubViewController: NSViewController {
     private var lastFooterLanguageCode: String?
     private var lastFooterAppVersion: String?
     private let displayErrorLabel = HubTheme.makeLabel("", size: 12, color: .systemRed)
-    let remoteUnlockCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     let passwordButton = NSButton(title: "", target: nil, action: nil)
 
@@ -198,12 +197,10 @@ final class HubViewController: NSViewController {
 
         displayErrorLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        for (cb, action) in [(remoteUnlockCheckbox, #selector(toggleRemoteUnlock(_:))), (launchAtLoginCheckbox, #selector(toggleLaunchAtLogin(_:)))] {
-            cb.target = self
-            cb.action = action
-            cb.translatesAutoresizingMaskIntoConstraints = false
-            cb.setContentHuggingPriority(.required, for: .horizontal)
-        }
+        launchAtLoginCheckbox.target = self
+        launchAtLoginCheckbox.action = #selector(toggleLaunchAtLogin(_:))
+        launchAtLoginCheckbox.translatesAutoresizingMaskIntoConstraints = false
+        launchAtLoginCheckbox.setContentHuggingPriority(.required, for: .horizontal)
 
         passwordButton.target = self
         passwordButton.action = #selector(setRemotePassword(_:))
@@ -218,7 +215,6 @@ final class HubViewController: NSViewController {
             displayErrorLabel,
             HubTheme.makeSpacer(),
             passwordButton,
-            remoteUnlockCheckbox,
             launchAtLoginCheckbox
         ], orientation: .horizontal, alignment: .centerY, spacing: 12)
         footerBar.addSubview(footerStack)
@@ -380,10 +376,6 @@ final class HubViewController: NSViewController {
             .font: NSFont.systemFont(ofSize: 12.5),
             .foregroundColor: NSColor.secondaryLabelColor
         ]
-        remoteUnlockCheckbox.attributedTitle = NSAttributedString(string: lang.t("footer.remoteUnlock"), attributes: checkboxAttrs)
-        remoteUnlockCheckbox.state = state.lockScreenAccess ? .on : .off
-        remoteUnlockCheckbox.toolTip = lang.t("footer.remoteUnlockHelp")
-
         launchAtLoginCheckbox.attributedTitle = NSAttributedString(string: lang.t("footer.launchAtLogin"), attributes: checkboxAttrs)
         launchAtLoginCheckbox.state = state.launchAtLogin ? .on : .off
         updatePasswordButton()
@@ -595,12 +587,6 @@ final class HubViewController: NSViewController {
         let prefix = map[AppLanguage.shared.resolvedCode] ?? ""
         _ = prefix // the fork has one English guide
         return URL(string: "https://github.com/kstost/cokactail/blob/main/SKILL.md")!
-    }
-
-    @objc private func toggleRemoteUnlock(_ sender: NSButton) {
-        let desired = sender.state == .on
-        render(model.makeState(), force: true)
-        model.setLockScreenAccess(desired)
     }
 
     @objc private func toggleLaunchAtLogin(_ sender: NSButton) {

@@ -8,8 +8,7 @@ import Carbon
 enum InputSourceSwitcher {
     /// False if Caps Lock does not switch input sources here: it is then an ordinary key.
     static func capsLockPressed() -> Bool {
-        // The daemon and the login-window host run as root, without the user's settings.
-        guard getuid() != 0, capsLockSwitches else { return false }
+        guard capsLockSwitches else { return false }
         guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
               let target = sourceToSelect(from: current) else { return false }
         // What the Input menu does: the app being typed in makes the switch.

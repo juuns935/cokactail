@@ -20,13 +20,8 @@ extension AppLanguage {
             }
             let korean = code == "ko"
             table["menu.password"] = korean ? "원격 접속 비밀번호 설정…" : "Set Remote Password…"
-            table["menu.preLogin"] = korean ? "로그인 창에서도 원격 접속 허용" : "Allow Remote Access at the Login Window"
-            table["menu.preLoginHelp"] = korean ? "Mac을 재시동한 뒤 아직 아무도 로그인하지 않은 로그인 창에도 원격으로 접속해서 로그인할 수 있게 합니다." : "Lets you connect to this Mac's login window after a restart, before anyone has logged in, and log in from there."
-            table["alert.preLoginFailed"] = korean ? "로그인 창 원격 접속 설정을 바꾸지 못했습니다" : "Could not change remote access at the login window"
-            table["alert.preLoginOnTitle"] = korean ? "로그인 창 원격 접속을 켰습니다" : "Remote access at the login window is on"
-            table["alert.preLoginOnBody"] = korean ? "다음에 로그인 창이 나타날 때(재시동 또는 로그아웃 후)부터 적용됩니다. 같은 주소와 같은 원격 비밀번호로 접속하면 로그인 창이 보이고, 계정 암호를 입력해 로그인할 수 있습니다.\n\n로그인 전에는 화면 보기와 키보드·마우스 입력만 됩니다(소리, 클립보드, 파일 전송 불가). Tailscale이 로그인 전에도 연결되어 있어야 하므로, 시스템 데몬으로 실행되는 Tailscale(tailscaled)이 필요합니다." : "It takes effect the next time the login window appears (after a restart or a logout). Connect to the same address with the same remote password to see the login window and log in with your account password.\n\nBefore login only the screen, keyboard and mouse are available (no sound, clipboard or files). Tailscale has to be connected before login too, which needs Tailscale running as a system daemon (tailscaled)."
-            table["alert.preLoginFileVault"] = korean ? "이 Mac은 FileVault가 켜져 있습니다. 재시동 직후에는 누군가 Mac 앞에서 디스크 잠금을 풀기 전까지 어떤 앱도 실행되지 않으므로 원격 접속이 되지 않습니다. 로그아웃 후의 로그인 창에서는 동작합니다." : "FileVault is on for this Mac. Right after a restart no app runs until someone unlocks the disk at the Mac itself, so remote access will not work then. It does work at the login window after a logout."
-            table["alert.preLoginNoPassword"] = korean ? "원격 비밀번호가 아직 없습니다. 비밀번호를 설정해야 로그인 창에서 접속할 수 있습니다." : "No remote password is set yet. Set one before the login window can be reached."
+            table["alert.oldPartsTitle"] = korean ? "이전 버전의 구성 요소가 남아 있습니다" : "A part of an earlier version is still installed"
+            table["alert.oldPartsBody"] = korean ? "이 버전에는 로그인 창 원격 접속이 없지만, 이전 버전이 설치한 파일을 지우지 못했습니다. Mac을 재시동한 뒤 CokacRemote를 다시 여세요. 이 메시지가 또 나오면 터미널에서 다음 명령을 실행하세요." : "This version has no remote access at the login window, but the files an earlier version installed for it could not be deleted. Restart the Mac and open CokacRemote again. If this message comes back, run this command in Terminal:"
             table["hub.password"] = korean ? "원격 비밀번호 변경…" : "Change Remote Password…"
             table["hub.passwordUnset"] = korean ? "원격 비밀번호 설정…" : "Set Remote Password…"
             table["hub.passwordHelp"] = korean ? "원격 접속에 필요한 비밀번호입니다. 설정하기 전에는 원격 접속이 거부됩니다." : "Required for remote access. Until it is set, remote connections are refused."
@@ -49,9 +44,7 @@ extension AppLanguage {
         "alert.openFailed": "Could not open {name}",
         "alert.checkTailscale": "Check that both devices are connected to Tailscale.",
         "alert.launchAtLoginFailed": "Could not update Launch at Login",
-        "alert.remoteUnlockFailed": "Could not update Remote Unlock",
         "alert.launchAtLoginSummary": "macOS could not update the login item for CokacRemote.",
-        "alert.remoteUnlockSummary": "macOS could not update the Remote Unlock background service.",
         "alert.loginItemRequiresApproval": "Allow CokacRemote in System Settings → General → Login Items, then try again.",
         "ai.directFailed": "Direct network couldn’t start on this port.",
         "ai.tailscaleFailed": "Tailscale connection hit an unexpected issue.",
@@ -108,8 +101,6 @@ extension AppLanguage {
     devices.connect
     devices.connected
     devices.show
-    footer.remoteUnlock
-    footer.remoteUnlockHelp
     footer.launchAtLogin
     update.downloading
     update.verifying
@@ -182,8 +173,6 @@ extension AppLanguage {
         Connect
         Connected
         Show
-        Remote unlock
-        Allow typing your password remotely on the macOS Lock Screen
         Launch at login
         Downloading v{version}… {pct}%
         Verifying update…
@@ -254,8 +243,6 @@ extension AppLanguage {
         连接
         已连接
         切换
-        远程解锁
-        允许在 macOS 锁屏界面远程输入密码
         开机自启
         正在下载 v{version}… {pct}%
         正在校验安装包…
@@ -326,8 +313,6 @@ extension AppLanguage {
         連線
         已連線
         切換
-        遠端解鎖
-        允許在 macOS 鎖定畫面遠端輸入密碼
         登入時啟動
         正在下載 v{version}… {pct}%
         正在驗證更新…
@@ -398,8 +383,6 @@ extension AppLanguage {
         接続
         接続済み
         表示
-        リモートロック解除
-        macOS のロック画面でリモートからのパスワード入力を許可
         ログイン時に起動
         v{version} をダウンロード中… {pct}%
         アップデートを検証中…
@@ -470,8 +453,6 @@ extension AppLanguage {
         연결
         연결됨
         전환
-        원격 잠금 해제
-        macOS 잠금 화면에서 원격으로 암호 입력 허용
         로그인 시 실행
         v{version} 다운로드 중… {pct}%
         업데이트 검증 중…
@@ -542,8 +523,6 @@ extension AppLanguage {
         Verbinden
         Verbunden
         Anzeigen
-        Fernentsperrung
-        Passworteingabe auf dem macOS-Sperrbildschirm erlauben
         Bei Anmeldung öffnen
         v{version} wird geladen… {pct}%
         Update wird überprüft…
@@ -614,8 +593,6 @@ extension AppLanguage {
         Se connecter
         Connecté
         Afficher
-        Déverrouillage à distance
-        Autoriser la saisie du mot de passe à distance sur l’écran verrouillé
         Ouvrir avec la session
         Téléchargement de v{version}… {pct}\u{00A0}%
         Vérification…
@@ -686,8 +663,6 @@ extension AppLanguage {
         Conectar
         Conectado
         Mostrar
-        Desbloqueo remoto
-        Permitir escribir la contraseña a distancia en la pantalla de bloqueo de macOS
         Abrir al iniciar sesión
         Descargando v{version}… {pct}%
         Verificando actualización…
@@ -758,8 +733,6 @@ extension AppLanguage {
         Conectar
         Conectado
         Mostrar
-        Desbloqueio remoto
-        Permitir digitar sua senha na tela bloqueada do macOS
         Abrir ao iniciar sessão
         Baixando v{version}… {pct}%
         Verificando atualização…

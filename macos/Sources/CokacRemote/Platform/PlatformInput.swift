@@ -79,13 +79,11 @@ enum BinaryInputFrame: Equatable {
 
 @MainActor
 final class PlatformInputSession: NSObject {
-    private let sessionID = UUID().uuidString
     private var display: CGDirectDisplayID
     private var bounds: CGRect
     private var keysDown: [CGKeyCode] = []
     private var buttonsDown: [Int64] = []
     private var pinchLocation: CGPoint?
-    private var forwardedToDaemon = false
     private var lastPointerSeq: UInt32 = 0
     private var hasPointerSeq = false
     private var lastPointerLocation: CGPoint?
@@ -159,23 +157,10 @@ final class PlatformInputSession: NSObject {
             }
         }
         buttonsDown.removeAll()
-        if forwardedToDaemon {
-            forwardedToDaemon = false
-            PrivilegedInputClient.shared.release(sessionID: sessionID)
-        }
     }
 
     /// The session selects the display. Coordinates are normalized within its captured image.
     func handle(_ data: Data) {
-        if IsSecureEventInputEnabled(),
-           PrivilegedInputClient.shared.forward(sessionID: sessionID, display: display, data: data) {
-            forwardedToDaemon = true
-            return
-        }
-        handleDirect(data)
-    }
-
-    func handleDirect(_ data: Data) {
         guard let first = data.first else { return }
         if first != 0x7B {
             guard let frame = BinaryInputFrame.decode(data) else { return }

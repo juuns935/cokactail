@@ -58,7 +58,6 @@ final class StatusBadgeAppearanceTests: XCTestCase {
             screenRecording: true,
             accessibility: true,
             launchAtLogin: false,
-            lockScreenAccess: false,
             connections: connections,
             peers: [],
             incomingPeerIDs: [],

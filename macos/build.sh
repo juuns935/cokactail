@@ -79,6 +79,7 @@ rm -f "$app/Contents/Resources/Assets.car"
 cp Packaging/CokacRemote.icns "$app/Contents/Resources/"
 # Every copy of the app carries its license and notices (AGPL-3.0 sections 4 to 6).
 cp ../LICENSE ../NOTICE.md ../THIRD_PARTY_LICENSES.md "$app/Contents/Resources/"
+# Only to unregister the daemon of versions up to 1.4.8 (see OldRootParts.swift).
 cp Packaging/com.cokacdir.cokacremote.daemon.plist "$app/Contents/Library/LaunchDaemons/"
 cp "$products/CokacRemote" "$app/Contents/MacOS/"
 rsync -a --delete ../web/ "$app/Contents/Resources/Web/"

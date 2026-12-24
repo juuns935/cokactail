@@ -3,6 +3,12 @@
 All notable changes are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## CokacRemote 1.4.9 (unreleased)
+
+- **Remote Unlock and remote access at the login window are removed**: nothing of CokacRemote runs as root any more. A locked Mac can still be unlocked remotely: open its address and type the account password. A Mac that has restarted can be reached only after someone has logged in at it. The menu item, the checkbox and `cokacremote login-window` are gone. If an earlier version had turned these on, this one removes the background service and the root-owned files the first time it starts, and says so if it could not.
+- **Sound without short gaps**: sound packets over 480 bytes, as dense music makes them, were dropped. Packets of up to 1200 bytes are now sent.
+- **A folder drop no longer loses files silently**: if part of a dropped folder cannot be read, the transfer is reported as failed.
+
 ## CokacRemote 1.4.8 (unreleased)
 
 - **Complete key events**: remote keys now carry the HID event that those of a real keyboard carry, with the key that was pressed when Fn turned it into another. macOS needs that to tell `fn⌃←` (window tiling) from `⌃Home`.

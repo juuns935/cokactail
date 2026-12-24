@@ -19,7 +19,7 @@ CokacRemote is an open-source (AGPL-3.0, `https://github.com/kstost/cokactail`) 
 ## 2. Install & Configure
 - **macOS**: download `CokacRemote-<version>-arm64.dmg` and `SHA256SUMS.txt` from `https://github.com/kstost/cokactail/releases/latest`, verify the SHA-256 checksum and the code signature (`codesign --verify --deep --strict`, `spctl -a -t open --context context:primary-signature`), and abort if either fails. Or build from source with `./macos/install.sh` (Swift 5.10+).
 - Install `CokacRemote.app` to `/Applications` and symlink `CokacRemote.app/Contents/MacOS/CokacRemote` onto `PATH` as `cokacremote`.
-- **Reaching a Mac after a restart (login window, experimental)**: `cokacremote login-window [on|off]` (also "Allow Remote Access at the Login Window" in the menu bar icon's menu) starts a restricted root copy of the host at the macOS login window, so the user can connect with the usual address and remote password and log in. It needs Remote Unlock on, FileVault off, and Tailscale running as a system daemon (`sudo tailscaled install-system-daemon`), because the Tailscale app only connects after login. Run `cokacremote login-window` to see whether it is ready; turning it on asks for an administrator's password in a macOS dialog, so it cannot be done over SSH. Its sign-ins appear in `cokacremote log` marked `at=login-window`, together with `prelogin-host-started` (which shows whether the root copy had the Screen Recording permission), `session-failed` (why a connection could not start) and `login-window-failed`; if the login window host does not start at all, read `sudo cat /Library/Logs/CokacRemote/prelogin-host.log`. Only the screen, keyboard and mouse work before login.
+- **After a restart** the Mac can be reached only once someone has logged in at it. A locked Mac can be unlocked remotely by typing the account password.
 - **Access log**: `cokacremote log [N]` prints recent sign-ins (worked, failed, blocked) and remote sessions with the peer's tailnet address; use it when the user asks who connected or suspects password guessing. The file is `~/Library/Logs/CokacRemote/access.log`.
 - Discover commands via `cokacremote --help`, read its plain-text `Key: Value` output directly, and never hand-edit `settings.json`.
 - Start host, add a HiDPI virtual display on a headless Mac if `Displays` is `0`, and verify `cokacremote status`.
@@ -30,7 +30,7 @@ CokacRemote is an open-source (AGPL-3.0, `https://github.com/kstost/cokactail`) 
 - **Open the desktop window** (`open -a CokacRemote`) so the user sees the QR code, status, and built-in `Grant` / `Open Console` buttons (prefer these over manual System Settings walkthroughs).
 - Share the ready URL/QR and explain the viewer's network requirement:
   - **Tailscale**: Install **Tailscale** (same account), then open URL/QR in any browser and enter the remote password; no CokacRemote app needed.
-- Mention launch-at-login is automatic, Stream modes in the viewer are **`Maxxing`** (formerly `Auto`) and **`Data Saver`**, and **Remote Unlock** is optional in the app window for controlling the Lock Screen.
+- Mention launch-at-login is automatic and that Stream modes in the viewer are **`Maxxing`** (formerly `Auto`) and **`Data Saver`**.
 
 ## 4. Troubleshooting (Diagnostics / Lag / Relay / Direct)
 - **Start with `cokacremote status`**: It prints self-describing `Key: Value` diagnostics (OS/codecs, active capture/encoder/ICE/frame state, errors). Inspect it directly before hunting OS logs.

@@ -30,21 +30,6 @@ final class AccessLog: @unchecked Sendable {
 
     static let shared = AccessLog(url: defaultURL)
 
-    /// One log per file for the life of the process, so that code which only knows the
-    /// file's path still shares the count of repeated events.
-    static func shared(for url: URL) -> AccessLog {
-        registryLock.lock()
-        defer { registryLock.unlock() }
-        let key = url.standardizedFileURL.path
-        if let existing = registry[key] { return existing }
-        let log = AccessLog(url: url)
-        registry[key] = log
-        return log
-    }
-
-    private static let registryLock = NSLock()
-    private static var registry: [String: AccessLog] = [:]
-
     /// How many different repeated events are counted separately. Past this they share
     /// one count, so that many callers cannot each claim a line per interval.
     static let maxRepeatKeys = 64

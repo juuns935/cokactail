@@ -14,7 +14,6 @@ struct HubState: Equatable {
     let screenRecording: Bool
     let accessibility: Bool
     let launchAtLogin: Bool
-    let lockScreenAccess: Bool
     let connections: Int
     let peers: [DesktopPeer]
     let incomingPeerIDs: Set<String>
@@ -69,8 +68,6 @@ final class HubViewModel {
             if enabled { try SMAppService.mainApp.register() }
             else { try await SMAppService.mainApp.unregister() }
         }
-        var lockScreenStatus: @MainActor () -> SMAppService.Status = { PrivilegedDaemonService.service.status }
-        var setLockScreen: @MainActor (Bool) throws -> Void = { try PrivilegedDaemonService.setEnabled($0) }
         var openLoginItemsSettings: @MainActor () -> Void = { SMAppService.openSystemSettingsLoginItems() }
         var presentError: @MainActor (
             _ tag: String,
@@ -113,9 +110,6 @@ final class HubViewModel {
     }
     var launchAtLogin = false {
         didSet { if launchAtLogin != oldValue { notifyChange() } }
-    }
-    var lockScreenAccess = false {
-        didSet { if lockScreenAccess != oldValue { notifyChange() } }
     }
     var connections = 0 {
         didSet { if connections != oldValue { notifyChange() } }
@@ -252,7 +246,6 @@ final class HubViewModel {
             screenRecording: screenRecording,
             accessibility: accessibility,
             launchAtLogin: launchAtLogin,
-            lockScreenAccess: lockScreenAccess,
             connections: connections,
             peers: peers,
             incomingPeerIDs: incoming,
@@ -305,7 +298,6 @@ final class HubViewModel {
             screenRecording = perms["screen"] ?? false
             accessibility = perms["control"] ?? false
             launchAtLogin = serviceHooks.launchAtLoginStatus() == .enabled
-            lockScreenAccess = serviceHooks.lockScreenStatus() == .enabled
             let prevConnections = connections
             connections = host.media.sessionCount
             if prevConnections == 0 && connections > 0 {
@@ -556,31 +548,6 @@ final class HubViewModel {
         refreshLocal()
     }
 
-    @MainActor
-    private enum ServiceSetting {
-        case launchAtLogin
-        case remoteUnlock
-
-        var logLabel: String {
-            self == .launchAtLogin ? "CokacRemote login item" : "CokacRemote daemon"
-        }
-        var alertTag: String {
-            self == .launchAtLogin ? "launch-at-login-error" : "remote-unlock-error"
-        }
-        var alertTitleKey: String {
-            self == .launchAtLogin ? "alert.launchAtLoginFailed" : "alert.remoteUnlockFailed"
-        }
-        var alertSummaryKey: String {
-            self == .launchAtLogin ? "alert.launchAtLoginSummary" : "alert.remoteUnlockSummary"
-        }
-        var aiContext: String {
-            self == .launchAtLogin ? "Launch at Login (SMAppService.mainApp)" : "Remote Unlock (SMAppService.daemon)"
-        }
-        var extraStatus: String {
-            self == .launchAtLogin ? "" : ", plist=\(PrivilegedDaemonService.plistName)"
-        }
-    }
-
     static func serviceStatusName(_ status: SMAppService.Status) -> String {
         switch status {
         case .notRegistered: return "notRegistered"
@@ -591,20 +558,19 @@ final class HubViewModel {
         }
     }
 
-    private func handleServiceToggleResult(
-        _ setting: ServiceSetting,
+    private func handleLaunchAtLoginResult(
         enabled: Bool,
         error: Error?,
         status: SMAppService.Status
     ) {
         let statusName = Self.serviceStatusName(status)
         let inApplications = Bundle.main.bundleURL.standardizedFileURL.path.hasPrefix("/Applications/")
-        let diagStatus = "action=\(enabled ? "enable" : "disable"), status=\(statusName), inApplications=\(inApplications)\(setting.extraStatus)"
+        let diagStatus = "action=\(enabled ? "enable" : "disable"), status=\(statusName), inApplications=\(inApplications)"
         let needsApproval = enabled && status == .requiresApproval
 
         if error != nil || needsApproval {
             if let error {
-                NSLog("%@: %@", setting.logLabel, error.localizedDescription)
+                NSLog("CokacRemote login item: %@", error.localizedDescription)
             }
             if needsApproval {
                 serviceHooks.openLoginItemsSettings()
@@ -617,10 +583,10 @@ final class HubViewModel {
                 rawError = "SMAppService requires user approval in System Settings (status=requiresApproval)"
             }
             serviceHooks.presentError(
-                setting.alertTag,
-                AppLanguage.t(setting.alertTitleKey),
-                AppLanguage.t(needsApproval ? "alert.loginItemRequiresApproval" : setting.alertSummaryKey),
-                setting.aiContext,
+                "launch-at-login-error",
+                AppLanguage.t("alert.launchAtLoginFailed"),
+                AppLanguage.t(needsApproval ? "alert.loginItemRequiresApproval" : "alert.launchAtLoginSummary"),
+                "Launch at Login (SMAppService.mainApp)",
                 rawError,
                 diagStatus
             )
@@ -637,29 +603,10 @@ final class HubViewModel {
             } catch {
                 caught = error
             }
-            self.handleServiceToggleResult(
-                .launchAtLogin,
+            self.handleLaunchAtLoginResult(
                 enabled: enabled,
                 error: caught,
                 status: self.serviceHooks.launchAtLoginStatus()
-            )
-        }
-    }
-
-    func setLockScreenAccess(_ enabled: Bool) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            var caught: Error?
-            do {
-                try self.serviceHooks.setLockScreen(enabled)
-            } catch {
-                caught = error
-            }
-            self.handleServiceToggleResult(
-                .remoteUnlock,
-                enabled: enabled,
-                error: caught,
-                status: self.serviceHooks.lockScreenStatus()
             )
         }
     }

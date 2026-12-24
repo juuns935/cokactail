@@ -8,7 +8,6 @@ CokacRemote is a modified version of **[TailRemote](https://github.com/LewisOrto
 
 - **A remote password is required.** Every remote connection must enter a password set on the host before it can see the screen, send input, use the clipboard or transfer files. Until one is set, remote access is refused. Details and limits are in [SECURITY.md](SECURITY.md).
 - **An access log.** Sign-ins that worked or failed, and remote sessions starting and ending, are recorded on the host in `~/Library/Logs/CokacRemote/access.log`. It never contains passwords or anything shown or typed.
-- **Remote access at the login window (optional, experimental).** After a restart, before anyone has logged in, you can connect with the same address and remote password, see the login window and log in. Off by default; see [Reaching the Mac after a restart](#reaching-the-mac-after-a-restart).
 - **Tailscale only.** Direct Network (LAN / other VPN) mode is disabled, because it would carry the password over plain HTTP.
 - **No auto-update.** The host never contacts an update server. New versions are published as [releases](https://github.com/kstost/cokactail/releases) of this repository.
 - **Locale packs are served by the host** instead of a CDN.
@@ -44,23 +43,11 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for signing and tests.
 cokacremote start      # Start the host and print its address
 cokacremote password   # Set or change the remote password
 cokacremote log        # Show recent sign-ins and remote sessions
-cokacremote login-window on   # Allow remote access at the login window
 cokacremote status     # Address, displays, permissions, sessions and peers
 cokacremote stop       # Stop the host
 ```
 
-### Reaching the Mac after a restart
-
-Normally the host starts when you log in, so a Mac that has just restarted cannot be reached until someone logs in at its keyboard. To reach it at the login window:
-
-1. Turn **FileVault off**. With FileVault on, nothing runs after a restart until the disk is unlocked at the Mac itself.
-2. Run Tailscale as a system daemon, so it is connected before login. The Tailscale app from the App Store or the standalone app only connects after login. Quit and remove that app, then: `brew install tailscale`, `sudo tailscaled install-system-daemon`, `tailscale up`.
-3. In CokacRemote turn on **Launch at login** and **Remote unlock**, set the remote password, and check that the Mac is reachable as usual.
-4. Turn on **Allow Remote Access at the Login Window** in the menu bar icon's menu, or run `cokacremote login-window on`. macOS asks for an administrator's password. `cokacremote login-window` shows whether it is ready, and `cokacremote log` includes sign-ins made at the login window.
-
-After the next restart or logout, open the usual address and enter the remote password. You see the login window; type your account password to log in. The connection then drops for a moment while the ordinary host starts, and you enter the remote password once more.
-
-Before login only the screen, keyboard and mouse are available: no sound, clipboard, files or display changes. This has been written and unit-tested but not yet confirmed on a real Mac across restarts, so test it while you still have physical access. What it runs and what it risks is described in [SECURITY.md](SECURITY.md).
+The host starts when you log in, so a Mac that has just restarted can be reached only after someone has logged in at its keyboard. A Mac that is merely locked can be reached and unlocked remotely.
 
 ## Platform support
 

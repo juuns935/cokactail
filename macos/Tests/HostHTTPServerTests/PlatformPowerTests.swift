@@ -142,7 +142,7 @@ final class PlatformPowerTests: XCTestCase {
         ])
     }
 
-    func testPrivilegedInputBurstThrottlesDeclareExtendsDeadlineAndReleasesWhenIdle() {
+    func testWakeBurstThrottlesDeclareExtendsDeadlineAndReleasesWhenIdle() {
         let harness = Harness()
         harness.nextDeclareIDs = [71]
 
