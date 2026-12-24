@@ -49,11 +49,14 @@ final class PrivilegedInputClient: @unchecked Sendable {
     }
 
     static let shared = PrivilegedInputClient()
+    private let socketPath: String
     private let lock = NSLock()
     private var fd: Int32 = -1
     private var sessionStates: [String: LegacySessionState] = [:]
 
-    private init() {}
+    init(socketPath: String = PrivilegedDaemonService.socketPath) {
+        self.socketPath = socketPath
+    }
 
     private static func buttonMask(for button: UInt8) -> Int {
         switch button {
@@ -256,12 +259,18 @@ final class PrivilegedInputClient: @unchecked Sendable {
     }
 
     private func sendBytesLocked(_ line: String) -> Bool {
-        guard let bytes = line.data(using: .utf8) else { return false }
-        let sent = bytes.withUnsafeBytes { raw -> Int in
-            guard let base = raw.baseAddress else { return -1 }
-            return Darwin.send(fd, base, bytes.count, MSG_NOSIGNAL_COMPAT)
+        guard fd >= 0, let bytes = line.data(using: .utf8) else { return false }
+        return bytes.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return false }
+            var offset = 0
+            while offset < raw.count {
+                let sent = Darwin.send(fd, base.advanced(by: offset), raw.count - offset, MSG_NOSIGNAL_COMPAT)
+                if sent < 0 && errno == EINTR { continue }
+                guard sent > 0 else { return false }
+                offset += sent
+            }
+            return true
         }
-        return sent == bytes.count
     }
 
     private func sendLine(_ line: String, connectIfNeeded: Bool = true) -> Bool {
@@ -289,7 +298,7 @@ final class PrivilegedInputClient: @unchecked Sendable {
         setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &nosigpipe, socklen_t(MemoryLayout<Int32>.size))
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
-        let path = PrivilegedDaemonService.socketPath
+        let path = socketPath
         let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
         guard path.utf8.count < maxLen else {
             Darwin.close(sock)
@@ -324,19 +333,96 @@ final class PrivilegedInputClient: @unchecked Sendable {
 
 /// Headless root daemon entry point (`CokacRemote --daemon`), registered via SMAppService.daemon.
 enum PrivilegedInputDaemon {
+    // MARK: - Update of the app
+
+    /// Tells the program on disk from the one that is running. The daemon outlives an update
+    /// of the app: without this it would run the old code until the Mac restarts.
+    struct BinaryIdentity: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+        let bundleVersion: String?
+
+        static func capture(atPath path: String) -> BinaryIdentity? {
+            var info = stat()
+            guard !path.isEmpty, stat(path, &info) == 0 else { return nil }
+            let plist = URL(fileURLWithPath: path)
+                .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")
+            let values = (try? Data(contentsOf: plist)).flatMap {
+                try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any]
+            }
+            return BinaryIdentity(device: info.st_dev, inode: info.st_ino,
+                                  bundleVersion: values?["CFBundleShortVersionString"] as? String)
+        }
+    }
+
+    static func verifyOnDiskCodeSignature(
+        atPath path: String,
+        requirement: SecRequirement? = trustedPeerRequirement
+    ) -> Bool {
+        guard let requirement else { return false }
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess,
+              let code else { return false }
+        return SecStaticCodeCheckValidity(code, [], requirement) == errSecSuccess
+    }
+
+    /// True once another complete copy, signed as this program is, has taken its place. One
+    /// that is missing or still being copied does not pass, and is looked at again later.
+    static func isBinaryReplaced(
+        startup: BinaryIdentity,
+        executablePath: String,
+        verifySignature: (String) -> Bool = { verifyOnDiskCodeSignature(atPath: $0) }
+    ) -> Bool {
+        guard let current = BinaryIdentity.capture(atPath: executablePath), current != startup else { return false }
+        return verifySignature(executablePath)
+    }
+
+    /// Lets go of everything the clients hold down, then exits. launchd starts the new
+    /// program (KeepAlive), and the clients connect to it again.
+    static func performRefreshShutdown(
+        serverFD: Int32,
+        socketPath: String,
+        registry: ActiveClientRegistry,
+        clientGroup: DispatchGroup,
+        timeout: DispatchTimeInterval = .seconds(30),
+        flushMainQueue: () -> Void = { DispatchQueue.main.sync {} },
+        onExit: () -> Void
+    ) {
+        unlink(socketPath)
+        Darwin.close(serverFD)
+        registry.stopAndRevokeAll()
+        // The socket is gone by now, so a client that is stuck must not keep this from ending.
+        if clientGroup.wait(timeout: .now() + timeout) == .success { flushMainQueue() }
+        onExit()
+    }
+
     final class ActiveClientRegistry: @unchecked Sendable {
         private let lock = NSLock()
         private var clients: [Int32: uid_t] = [:]
+        private var stopped = false
 
         func register(fd: Int32, peerUID: uid_t) {
             lock.withLock {
-                clients[fd] = peerUID
+                if stopped {
+                    _ = Darwin.shutdown(fd, SHUT_RDWR)
+                } else {
+                    clients[fd] = peerUID
+                }
             }
         }
 
         func unregister(fd: Int32) {
             lock.withLock {
                 _ = clients.removeValue(forKey: fd)
+            }
+        }
+
+        /// Disconnects every client, and any that comes later.
+        func stopAndRevokeAll() {
+            lock.withLock {
+                stopped = true
+                for fd in clients.keys { _ = Darwin.shutdown(fd, SHUT_RDWR) }
+                clients.removeAll()
             }
         }
 
@@ -395,6 +481,10 @@ enum PrivilegedInputDaemon {
 
     static func run() -> Never {
         signal(SIGPIPE, SIG_IGN)
+        let executablePath = Bundle.main.executablePath ?? CommandLine.arguments.first ?? ""
+        let startupIdentity = BinaryIdentity.capture(atPath: executablePath)
+        // Read while the program on disk is still this one.
+        _ = trustedPeerRequirement
         let dir = PrivilegedDaemonService.socketDirectory
         mkdir(dir, 0o755)
         chmod(dir, 0o755)
@@ -433,21 +523,39 @@ enum PrivilegedInputDaemon {
         let monitorQueue = DispatchQueue(label: "com.cokacdir.cokacremote.daemon.console-monitor", qos: .userInteractive)
         let clientQueue = DispatchQueue(label: "com.cokacdir.cokacremote.daemon.client", qos: .userInteractive, attributes: .concurrent)
         let clientRegistry = ActiveClientRegistry()
+        let clientGroup = DispatchGroup()
         let consoleMonitor = startConsoleUserMonitor(registry: clientRegistry, queue: monitorQueue)
+
+        let updateTimer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "com.cokacdir.cokacremote.daemon.update"))
+        updateTimer.schedule(deadline: .now() + .seconds(5), repeating: .seconds(5), leeway: .seconds(1))
+        updateTimer.setEventHandler {
+            guard let startupIdentity,
+                  isBinaryReplaced(startup: startupIdentity, executablePath: executablePath) else { return }
+            NSLog("CokacRemote daemon: the app was updated, restarting")
+            performRefreshShutdown(serverFD: serverFD, socketPath: path, registry: clientRegistry,
+                                   clientGroup: clientGroup, onExit: { exit(0) })
+        }
+        updateTimer.resume()
+
         acceptQueue.async {
             while true {
                 let clientFD = Darwin.accept(serverFD, nil, nil)
-                guard clientFD >= 0 else { continue }
+                if clientFD < 0 {
+                    if errno == EBADF || errno == EINVAL { return } // closed for the restart
+                    continue
+                }
                 guard let peerUID = authenticatedCokacRemotePeerUID(clientFD) else {
                     Darwin.close(clientFD)
                     continue
                 }
+                clientGroup.enter()
                 clientQueue.async {
+                    defer { clientGroup.leave() }
                     handleClient(clientFD, peerUID: peerUID, registry: clientRegistry)
                 }
             }
         }
-        withExtendedLifetime(consoleMonitor) {
+        withExtendedLifetime((consoleMonitor, updateTimer)) {
             RunLoop.main.run()
         }
         exit(0)
