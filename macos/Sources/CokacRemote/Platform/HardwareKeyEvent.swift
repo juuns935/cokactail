@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import IOKit
+import IOKit.hidsystem
 
 /// Makes keyboard events that carry what those of a real keyboard carry, for every key.
 ///
@@ -130,6 +131,31 @@ struct HardwareKeyEvent {
         let sent = event.data.flatMap { CGEvent(withDataAllocator: kCFAllocatorDefault, data: $0) }
         lines.append("The same as data: " + (sent.map(hid.describe) ?? "unreadable"))
         return lines.joined(separator: "\n")
+    }
+}
+
+/// Enters a key below the window server, through the kernel's HID system. macOS takes Force
+/// Quit (Command-Option-Escape) only from there and ignores it as a posted event. Other keys
+/// are not sent this way, because such an event cannot carry an embedded HID event.
+enum SystemKey {
+    private static let connection: io_connect_t? = {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        var connection: io_connect_t = 0
+        guard IOServiceOpen(service, mach_task_self_, UInt32(kIOHIDParamConnectType), &connection) == KERN_SUCCESS else { return nil }
+        return connection
+    }()
+
+    /// False if the key was not entered.
+    static func post(_ key: CGKeyCode, down: Bool, flags: CGEventFlags) -> Bool {
+        guard let connection else { return false }
+        var data = NXEventData()
+        data.key.keyCode = key
+        // The HID system has not seen the modifiers, which were posted as events. It is given
+        // them here (1 is kIOHIDSetGlobalEventFlags).
+        return IOHIDPostEvent(connection, UInt32(down ? NX_KEYDOWN : NX_KEYUP), IOGPoint(x: 0, y: 0), &data,
+                              UInt32(kNXEventDataVersion), IOOptionBits(truncatingIfNeeded: flags.rawValue), 1) == KERN_SUCCESS
     }
 }
 

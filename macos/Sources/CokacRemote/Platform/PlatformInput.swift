@@ -95,6 +95,9 @@ final class PlatformInputSession: NSObject {
     private var lastClickCount: Int64 = 1
     private let postEvent: (CGEvent) -> Void
     private let switchInputSource: () -> Bool
+    private let postSystemKey: (_ key: CGKeyCode, _ down: Bool, _ flags: CGEventFlags) -> Bool
+    /// Escape is held as part of Force Quit, entered with `postSystemKey`.
+    private var forceQuitDown = false
     private let keyEvents = HardwareKeyEvent()
     /// The names of the keys held, and whether Fn was held when they were pressed: a key is
     /// released as what it was pressed as.
@@ -105,17 +108,20 @@ final class PlatformInputSession: NSObject {
         bounds = CGDisplayBounds(display)
         postEvent = { $0.post(tap: .cghidEventTap) }
         switchInputSource = { InputSourceSwitcher.capsLockPressed() }
+        postSystemKey = SystemKey.post
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(updateBounds),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
     init(bounds: CGRect, switchInputSource: @escaping () -> Bool = { false },
+         postSystemKey: @escaping (CGKeyCode, Bool, CGEventFlags) -> Bool = { _, _, _ in false },
          postEvent: @escaping (CGEvent) -> Void) {
         self.display = kCGNullDirectDisplay
         self.bounds = bounds
         self.postEvent = postEvent
         self.switchInputSource = switchInputSource
+        self.postSystemKey = postSystemKey
         super.init()
     }
 
@@ -133,6 +139,7 @@ final class PlatformInputSession: NSObject {
     func releaseHeld() {
         if let pinchLocation { postMagnify(at: pinchLocation, phase: 4, amount: 0) }
         pinchLocation = nil
+        releaseForceQuit()
         for key in keysDown {
             let event = keyEvents.make(key, down: false)
             if Self.modifierKeys.contains(key) { event?.type = .flagsChanged }
@@ -487,6 +494,7 @@ final class PlatformInputSession: NSObject {
                                                flags: flags(fromBits: modifiers)) { postEvent(event) }
             return
         }
+        if code == "Escape", enterForceQuit(down: down, modifiers: modifiers, isRepeat: isRepeat) { return }
         guard let key = Self.keyCode(for: code),
               let event = keyEvents.make(key, down: down) else { return }
         let press = pressed[key] ?? (code: code, withFn: keysDown.contains(Self.fnKeyCode))
@@ -508,6 +516,27 @@ final class PlatformInputSession: NSObject {
         if isRepeat { event.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
         keyEvents.embed(in: event, code: code, down: down, isRepeat: isRepeat, withFn: press.withFn)
         postEvent(event)
+    }
+
+    /// True if Escape was entered as part of Force Quit.
+    private func enterForceQuit(down: Bool, modifiers: Int, isRepeat: Bool) -> Bool {
+        if forceQuitDown {
+            if !down { releaseForceQuit() }
+            return true
+        }
+        let commandOption = 4 | 8
+        guard down, !isRepeat, modifiers & commandOption == commandOption, !keysDown.contains(Self.escapeKeyCode),
+              postSystemKey(Self.escapeKeyCode, true, Self.hardwareFlags(flags(fromBits: modifiers), keysDown: keysDown)) else { return false }
+        forceQuitDown = true
+        return true
+    }
+
+    /// Lets go of the modifiers there too: their own release goes another way, and they would
+    /// stay held for this Mac's keyboard.
+    private func releaseForceQuit() {
+        guard forceQuitDown else { return }
+        forceQuitDown = false
+        _ = postSystemKey(Self.escapeKeyCode, false, Self.hardwareFlags([], keysDown: []))
     }
 
     // MARK: - Every key
@@ -608,6 +637,7 @@ final class PlatformInputSession: NSObject {
 
     private static let fnKeyCode: CGKeyCode = 0x3F
     private static let capsLockKeyCode: CGKeyCode = 0x39
+    private static let escapeKeyCode: CGKeyCode = 0x35
     private static let modifierKeys: ClosedRange<CGKeyCode> = 0x36...0x3F
     private static let nativeKeyClassificationFlags: CGEventFlags = [
         .maskNumericPad,

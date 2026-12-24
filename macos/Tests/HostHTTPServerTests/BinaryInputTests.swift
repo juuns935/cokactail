@@ -857,6 +857,38 @@ final class BinaryInputTests: XCTestCase {
     }
 
     @MainActor
+    func testForceQuitGoesToTheHIDSystem() {
+        var works = true
+        var entered: [String] = []
+        var posted: [CGEvent] = []
+        let session = PlatformInputSession(bounds: .zero, postSystemKey: { key, down, flags in
+            guard works else { return false }
+            entered.append("\(key) \(down) \(String(flags.rawValue, radix: 16))")
+            return true
+        }) { posted.append($0) }
+        func escape(_ down: Bool, _ mods: UInt8) {
+            session.handleDirect(Self.makeKeyFrame(down: down, mods: mods, code: "Escape"))
+        }
+        session.handleDirect(Self.makeKeyFrame(down: true, mods: 0x04, code: "AltLeft"))
+        session.handleDirect(Self.makeKeyFrame(down: true, mods: 0x0C, code: "MetaLeft"))
+        posted.removeAll()
+        // Released with the modifiers already up: still where it was pressed.
+        escape(true, 0x0C)
+        escape(false, 0)
+        XCTAssertEqual(entered, ["53 true 180128", "53 false 100"])
+        XCTAssertTrue(posted.isEmpty)
+
+        // Escape with less than both, and when the HID system refuses, is a key like any other.
+        escape(true, 0x08)
+        escape(false, 0x08)
+        works = false
+        escape(true, 0x0C)
+        escape(false, 0x0C)
+        XCTAssertEqual(entered.count, 2)
+        XCTAssertEqual(posted.map(\.type), [.keyDown, .keyUp, .keyDown, .keyUp])
+    }
+
+    @MainActor
     func testEveryNamedKeyHasAUsage() {
         for code in PlatformInputSession.keyCodes.keys {
             XCTAssertNotNil(HardwareKeyEvent.usage(of: code), code)
