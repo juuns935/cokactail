@@ -209,14 +209,27 @@ for asset in "${ASSETS[@]}" "$SUMS" "$NOTES"; do
   printf '  %s (%s bytes)\n' "$asset" "$(stat -f %z "$asset")"
 done
 echo
-echo "Nothing has been pushed or published. Next:"
-echo "  git push origin HEAD $TAG"
+TITLE="CokacRemote $VERSION"
+FILES="$(printf ' "%s"' "${ASSETS[@]}" "$SUMS")"
+echo "Nothing has been pushed or published. Next, from this folder:"
+echo
+echo "1. Push the commit and the tag:"
+echo "     git push origin HEAD $TAG"
+echo
+echo "2. Open the page for the new release:"
+echo "     open \"$REPO_URL/releases/new?tag=$TAG\""
+echo
+echo "3. Release title: $TITLE"
+echo "   Copy it to the clipboard:"
+echo "     printf '%s' \"$TITLE\" | pbcopy"
+echo
+echo "4. Release notes. Copy them to the clipboard:"
+echo "     pbcopy < \"$NOTES\""
+echo
+echo "5. Attach these files (this shows them in Finder):"
+echo "     open -R$FILES"
 if command -v gh >/dev/null 2>&1; then
-  printf '  gh release create %s --repo kstost/cokactail --title "CokacRemote %s" --notes-file %s' "$TAG" "$VERSION" "$NOTES"
-  for asset in "${ASSETS[@]}" "$SUMS"; do printf ' %s' "$asset"; done
   echo
-else
-  echo "  then create the release at $REPO_URL/releases/new?tag=$TAG"
-  echo "  with the notes from $NOTES and these files attached:"
-  for asset in "${ASSETS[@]}" "$SUMS"; do echo "    $asset"; done
+  echo "Or, instead of steps 2 to 5:"
+  echo "     gh release create $TAG --repo kstost/cokactail --title \"$TITLE\" --notes-file \"$NOTES\"$FILES"
 fi
