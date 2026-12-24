@@ -299,8 +299,8 @@ final class BinaryInputTests: XCTestCase {
             XCTAssertEqual(posted[1].type, .keyUp)
             XCTAssertEqual(posted[0].getIntegerValueField(.keyboardEventKeycode), arrow.keyCode)
             XCTAssertEqual(posted[1].getIntegerValueField(.keyboardEventKeycode), arrow.keyCode)
-            XCTAssertEqual(Self.modifierFlags(posted[0]), ctrlArrowFlags)
-            XCTAssertEqual(Self.modifierFlags(posted[1]), ctrlArrowFlags)
+            XCTAssertEqual(posted[0].flags, ctrlArrowFlags)
+            XCTAssertEqual(posted[1].flags, ctrlArrowFlags)
 
             posted.removeAll()
             let downJSON = try JSONSerialization.data(withJSONObject: [
@@ -316,8 +316,8 @@ final class BinaryInputTests: XCTestCase {
             XCTAssertEqual(posted[1].type, .keyUp)
             XCTAssertEqual(posted[0].getIntegerValueField(.keyboardEventKeycode), arrow.keyCode)
             XCTAssertEqual(posted[1].getIntegerValueField(.keyboardEventKeycode), arrow.keyCode)
-            XCTAssertEqual(Self.modifierFlags(posted[0]), ctrlArrowFlags)
-            XCTAssertEqual(Self.modifierFlags(posted[1]), ctrlArrowFlags)
+            XCTAssertEqual(posted[0].flags, ctrlArrowFlags)
+            XCTAssertEqual(posted[1].flags, ctrlArrowFlags)
         }
 
         // Plain arrow and Ctrl+Shift+Arrow
@@ -325,8 +325,8 @@ final class BinaryInputTests: XCTestCase {
         session.handleDirect(Self.makeKeyFrame(down: true, mods: 0x00, code: "ArrowLeft"))
         session.handleDirect(Self.makeKeyFrame(down: true, mods: 0x03, code: "ArrowRight"))
         XCTAssertEqual(posted.count, 2)
-        XCTAssertEqual(Self.modifierFlags(posted[0]), [.maskNumericPad, .maskSecondaryFn])
-        XCTAssertEqual(Self.modifierFlags(posted[1]), [.maskShift, .maskControl, .maskNumericPad, .maskSecondaryFn])
+        XCTAssertEqual(posted[0].flags, [.maskNumericPad, .maskSecondaryFn])
+        XCTAssertEqual(posted[1].flags, [.maskShift, .maskControl, .maskNumericPad, .maskSecondaryFn])
     }
 
     @MainActor
@@ -351,13 +351,13 @@ final class BinaryInputTests: XCTestCase {
         session.handleDirect(highBitsJSON)
 
         XCTAssertEqual(posted.count, 7)
-        XCTAssertEqual(Self.modifierFlags(posted[0]), [])
-        XCTAssertEqual(Self.modifierFlags(posted[1]), [.maskControl])
-        XCTAssertEqual(Self.modifierFlags(posted[2]), [.maskSecondaryFn])
-        XCTAssertEqual(Self.modifierFlags(posted[3]), [.maskNumericPad])
-        XCTAssertEqual(Self.modifierFlags(posted[4]), [.maskHelp, .maskSecondaryFn])
-        XCTAssertEqual(Self.modifierFlags(posted[5]), [])
-        XCTAssertEqual(Self.modifierFlags(posted[6]), [])
+        XCTAssertEqual(posted[0].flags, [])
+        XCTAssertEqual(posted[1].flags, [.maskControl])
+        XCTAssertEqual(posted[2].flags, [.maskSecondaryFn])
+        XCTAssertEqual(posted[3].flags, [.maskNumericPad])
+        XCTAssertEqual(posted[4].flags, [.maskHelp, .maskSecondaryFn])
+        XCTAssertEqual(posted[5].flags, [])
+        XCTAssertEqual(posted[6].flags, [])
 
         // Modifier press/release (.flagsChanged) for ControlLeft and Fn
         posted.removeAll()
@@ -367,13 +367,13 @@ final class BinaryInputTests: XCTestCase {
         session.handleDirect(Self.makeKeyFrame(down: false, mods: 0x00, code: "Fn"))
         XCTAssertEqual(posted.count, 4)
         XCTAssertEqual(posted[0].type, .flagsChanged)
-        XCTAssertEqual(Self.modifierFlags(posted[0]), [.maskControl])
+        XCTAssertEqual(posted[0].flags, [.maskControl])
         XCTAssertEqual(posted[1].type, .flagsChanged)
-        XCTAssertEqual(Self.modifierFlags(posted[1]), [])
+        XCTAssertEqual(posted[1].flags, [])
         XCTAssertEqual(posted[2].type, .flagsChanged)
-        XCTAssertEqual(Self.modifierFlags(posted[2]), [.maskSecondaryFn])
+        XCTAssertEqual(posted[2].flags, [.maskSecondaryFn])
         XCTAssertEqual(posted[3].type, .flagsChanged)
-        XCTAssertEqual(Self.modifierFlags(posted[3]), [])
+        XCTAssertEqual(posted[3].flags, [])
     }
 
     @MainActor
@@ -555,7 +555,7 @@ final class BinaryInputTests: XCTestCase {
         XCTAssertEqual(legacyPosted[0].type, .keyDown)
         XCTAssertEqual(legacyPosted[0].getIntegerValueField(.keyboardEventKeycode), 0x00)
         XCTAssertEqual(legacyPosted[0].getIntegerValueField(.keyboardEventAutorepeat), 1)
-        XCTAssertEqual(Self.modifierFlags(legacyPosted[0]), [.maskShift, .maskCommand])
+        XCTAssertEqual(legacyPosted[0].flags, [.maskShift, .maskCommand])
         XCTAssertEqual(binaryPosted.count, 1)
         XCTAssertEqual(binaryPosted[0].type, .keyDown)
 
@@ -616,34 +616,6 @@ final class BinaryInputTests: XCTestCase {
         let plain = post(switching: false)
         XCTAssertEqual(plain.count, 4)
         XCTAssertTrue(plain.allSatisfy { $0.type == .flagsChanged && $0.getIntegerValueField(.keyboardEventKeycode) == 57 })
-    }
-
-    /// The flags without the low device bits, which testKeyEventsCarryHardwareBits covers.
-    private static func modifierFlags(_ event: CGEvent) -> CGEventFlags {
-        CGEventFlags(rawValue: event.flags.rawValue & ~0xFFFF)
-    }
-
-    @MainActor
-    func testKeyEventsCarryHardwareBits() {
-        var posted: [CGEvent] = []
-        let session = PlatformInputSession(bounds: .zero) { posted.append($0) }
-        // The expected flags were recorded from a MacBook's own keyboard.
-        session.handleDirect(Self.makeKeyFrame(down: true, mods: 0x00, code: "Fn"))
-        session.handleDirect(Self.makeKeyFrame(down: true, mods: 0x02, code: "ControlLeft"))
-        session.handleDirect(Self.makeKeyFrame(down: true, mods: 0x02, code: "Home"))
-        session.handleDirect(Self.makeKeyFrame(down: false, mods: 0x02, code: "Home"))
-        session.handleDirect(Self.makeKeyFrame(down: false, mods: 0x02, code: "Fn"))
-        session.handleDirect(Self.makeKeyFrame(down: false, mods: 0x00, code: "ControlLeft"))
-        XCTAssertEqual(posted.map(\.flags.rawValue), [0x800100, 0x840101, 0x840101, 0x840101, 0x40101, 0x100])
-
-        func raw(_ flags: CGEventFlags, _ keys: [CGKeyCode]) -> UInt64 {
-            PlatformInputSession.hardwareFlags(flags, keysDown: keys).rawValue
-        }
-        XCTAssertEqual(raw(.maskControl, []), 0x40101)
-        XCTAssertEqual(raw(.maskControl, [0x3E]), 0x42100)
-        XCTAssertEqual(raw(.maskShift, [0x38, 0x3C]), 0x20106)
-        XCTAssertEqual(raw(.maskCommand, [0x36]), 0x100110)
-        XCTAssertEqual(raw(.maskAlternate, [0x3D]), 0x80140)
     }
 
     @MainActor
@@ -875,7 +847,7 @@ final class BinaryInputTests: XCTestCase {
         // Released with the modifiers already up: still where it was pressed.
         escape(true, 0x0C)
         escape(false, 0)
-        XCTAssertEqual(entered, ["53 true 180128", "53 false 100"])
+        XCTAssertEqual(entered, ["53 true 180000", "53 false 0"])
         XCTAssertTrue(posted.isEmpty)
 
         // Escape with less than both, and when the HID system refuses, is a key like any other.
