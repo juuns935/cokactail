@@ -8,7 +8,7 @@ enum CokacRemoteCLI {
     static func shouldHandle(_ args: [String]) -> Bool {
         guard args.count >= 2 else { return false }
         switch args[1] {
-        case "start", "stop", "url", "status", "update", "display", "direct", "password", "log", "login-window", "wake", "help", "--help", "-h":
+        case "start", "stop", "url", "status", "update", "display", "direct", "password", "log", "login-window", "keyboard", "wake", "help", "--help", "-h":
             return true
         default:
             return false
@@ -58,6 +58,9 @@ enum CokacRemoteCLI {
             }
         case "log":
             code = runLog(args: rest)
+        case "keyboard":
+            print(HardwareKeyEvent.report())
+            code = 0
         case "login-window":
             code = runLoginWindow(args: rest)
         case "direct":
@@ -89,6 +92,7 @@ enum CokacRemoteCLI {
           cokacremote password                Set or change the remote password
           cokacremote log [N]                 Show the last N access log entries (default 50)
           cokacremote login-window [on|off]   Allow remote access at the login window, before login
+          cokacremote keyboard                Show what the events of remote keys carry (presses nothing)
           cokacremote direct off              Disable Direct Network listener
           cokacremote direct rotate-token     Generate a new Direct Network access token
           cokacremote wake <peer|mac>         Send Wake-on-LAN packet to an offline peer or MAC

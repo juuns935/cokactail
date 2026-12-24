@@ -3,6 +3,11 @@
 All notable changes are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## CokacRemote 1.4.3 (unreleased)
+
+- **Complete key events**: remote keys now carry what those of a real keyboard carry, including which key was pressed when Fn turned it into another. macOS needs that to tell `fn⌃←` (window tiling) from `⌃Home`. Nothing has to be installed. `cokacremote keyboard` shows what the events carry.
+- **No key is dropped**: keys without a web name, such as Mission Control and brightness, are now passed on from the viewer app, and media keys work.
+
 ## CokacRemote 1.3.6 (2026-12-23)
 
 - **Caps Lock switches the input source on this Mac**: on a Mac set to "Use the Caps Lock key to switch to and from ABC", Caps Lock pressed on the connecting device did nothing here, because macOS makes that switch only for a real keyboard. The host now asks the app being typed in to switch, as the Input menu does. No key is pressed for it, so it does not depend on the `⌃Space` shortcut. With the setting off, Caps Lock is passed on as before.

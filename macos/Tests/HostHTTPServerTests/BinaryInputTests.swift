@@ -299,8 +299,8 @@ final class BinaryInputTests: XCTestCase {
             XCTAssertEqual(posted[1].type, .keyUp)
             XCTAssertEqual(posted[0].getIntegerValueField(.keyboardEventKeycode), arrow.keyCode)
             XCTAssertEqual(posted[1].getIntegerValueField(.keyboardEventKeycode), arrow.keyCode)
-            XCTAssertEqual(posted[0].flags, ctrlArrowFlags)
-            XCTAssertEqual(posted[1].flags, ctrlArrowFlags)
+            XCTAssertEqual(Self.modifierFlags(posted[0]), ctrlArrowFlags)
+            XCTAssertEqual(Self.modifierFlags(posted[1]), ctrlArrowFlags)
 
             posted.removeAll()
             let downJSON = try JSONSerialization.data(withJSONObject: [
@@ -316,8 +316,8 @@ final class BinaryInputTests: XCTestCase {
             XCTAssertEqual(posted[1].type, .keyUp)
             XCTAssertEqual(posted[0].getIntegerValueField(.keyboardEventKeycode), arrow.keyCode)
             XCTAssertEqual(posted[1].getIntegerValueField(.keyboardEventKeycode), arrow.keyCode)
-            XCTAssertEqual(posted[0].flags, ctrlArrowFlags)
-            XCTAssertEqual(posted[1].flags, ctrlArrowFlags)
+            XCTAssertEqual(Self.modifierFlags(posted[0]), ctrlArrowFlags)
+            XCTAssertEqual(Self.modifierFlags(posted[1]), ctrlArrowFlags)
         }
 
         // Plain arrow and Ctrl+Shift+Arrow
@@ -325,8 +325,8 @@ final class BinaryInputTests: XCTestCase {
         session.handleDirect(Self.makeKeyFrame(down: true, mods: 0x00, code: "ArrowLeft"))
         session.handleDirect(Self.makeKeyFrame(down: true, mods: 0x03, code: "ArrowRight"))
         XCTAssertEqual(posted.count, 2)
-        XCTAssertEqual(posted[0].flags, [.maskNumericPad, .maskSecondaryFn])
-        XCTAssertEqual(posted[1].flags, [.maskShift, .maskControl, .maskNumericPad, .maskSecondaryFn])
+        XCTAssertEqual(Self.modifierFlags(posted[0]), [.maskNumericPad, .maskSecondaryFn])
+        XCTAssertEqual(Self.modifierFlags(posted[1]), [.maskShift, .maskControl, .maskNumericPad, .maskSecondaryFn])
     }
 
     @MainActor
@@ -351,13 +351,13 @@ final class BinaryInputTests: XCTestCase {
         session.handleDirect(highBitsJSON)
 
         XCTAssertEqual(posted.count, 7)
-        XCTAssertEqual(posted[0].flags, [])
-        XCTAssertEqual(posted[1].flags, [.maskControl])
-        XCTAssertEqual(posted[2].flags, [.maskSecondaryFn])
-        XCTAssertEqual(posted[3].flags, [.maskNumericPad])
-        XCTAssertEqual(posted[4].flags, [.maskHelp, .maskSecondaryFn])
-        XCTAssertEqual(posted[5].flags, [])
-        XCTAssertEqual(posted[6].flags, [])
+        XCTAssertEqual(Self.modifierFlags(posted[0]), [])
+        XCTAssertEqual(Self.modifierFlags(posted[1]), [.maskControl])
+        XCTAssertEqual(Self.modifierFlags(posted[2]), [.maskSecondaryFn])
+        XCTAssertEqual(Self.modifierFlags(posted[3]), [.maskNumericPad])
+        XCTAssertEqual(Self.modifierFlags(posted[4]), [.maskHelp, .maskSecondaryFn])
+        XCTAssertEqual(Self.modifierFlags(posted[5]), [])
+        XCTAssertEqual(Self.modifierFlags(posted[6]), [])
 
         // Modifier press/release (.flagsChanged) for ControlLeft and Fn
         posted.removeAll()
@@ -367,13 +367,13 @@ final class BinaryInputTests: XCTestCase {
         session.handleDirect(Self.makeKeyFrame(down: false, mods: 0x00, code: "Fn"))
         XCTAssertEqual(posted.count, 4)
         XCTAssertEqual(posted[0].type, .flagsChanged)
-        XCTAssertEqual(posted[0].flags, [.maskControl])
+        XCTAssertEqual(Self.modifierFlags(posted[0]), [.maskControl])
         XCTAssertEqual(posted[1].type, .flagsChanged)
-        XCTAssertEqual(posted[1].flags, [])
+        XCTAssertEqual(Self.modifierFlags(posted[1]), [])
         XCTAssertEqual(posted[2].type, .flagsChanged)
-        XCTAssertEqual(posted[2].flags, [.maskSecondaryFn])
+        XCTAssertEqual(Self.modifierFlags(posted[2]), [.maskSecondaryFn])
         XCTAssertEqual(posted[3].type, .flagsChanged)
-        XCTAssertEqual(posted[3].flags, [])
+        XCTAssertEqual(Self.modifierFlags(posted[3]), [])
     }
 
     @MainActor
@@ -555,7 +555,7 @@ final class BinaryInputTests: XCTestCase {
         XCTAssertEqual(legacyPosted[0].type, .keyDown)
         XCTAssertEqual(legacyPosted[0].getIntegerValueField(.keyboardEventKeycode), 0x00)
         XCTAssertEqual(legacyPosted[0].getIntegerValueField(.keyboardEventAutorepeat), 1)
-        XCTAssertEqual(legacyPosted[0].flags, [.maskShift, .maskCommand])
+        XCTAssertEqual(Self.modifierFlags(legacyPosted[0]), [.maskShift, .maskCommand])
         XCTAssertEqual(binaryPosted.count, 1)
         XCTAssertEqual(binaryPosted[0].type, .keyDown)
 
@@ -616,6 +616,61 @@ final class BinaryInputTests: XCTestCase {
         let plain = post(switching: false)
         XCTAssertEqual(plain.count, 4)
         XCTAssertTrue(plain.allSatisfy { $0.type == .flagsChanged && $0.getIntegerValueField(.keyboardEventKeycode) == 57 })
+    }
+
+    /// The flags without the low device bits, which testKeyEventsCarryHardwareBits covers.
+    private static func modifierFlags(_ event: CGEvent) -> CGEventFlags {
+        CGEventFlags(rawValue: event.flags.rawValue & ~0xFFFF)
+    }
+
+    @MainActor
+    func testKeyEventsCarryHardwareBits() {
+        var posted: [CGEvent] = []
+        let session = PlatformInputSession(bounds: .zero) { posted.append($0) }
+        // The expected flags were recorded from a MacBook's own keyboard.
+        session.handleDirect(Self.makeKeyFrame(down: true, mods: 0x00, code: "Fn"))
+        session.handleDirect(Self.makeKeyFrame(down: true, mods: 0x02, code: "ControlLeft"))
+        session.handleDirect(Self.makeKeyFrame(down: true, mods: 0x02, code: "Home"))
+        session.handleDirect(Self.makeKeyFrame(down: false, mods: 0x02, code: "Home"))
+        session.handleDirect(Self.makeKeyFrame(down: false, mods: 0x02, code: "Fn"))
+        session.handleDirect(Self.makeKeyFrame(down: false, mods: 0x00, code: "ControlLeft"))
+        XCTAssertEqual(posted.map(\.flags.rawValue), [0x800100, 0x840101, 0x840101, 0x840101, 0x40101, 0x100])
+
+        func raw(_ flags: CGEventFlags, _ keys: [CGKeyCode]) -> UInt64 {
+            PlatformInputSession.hardwareFlags(flags, keysDown: keys).rawValue
+        }
+        XCTAssertEqual(raw(.maskControl, []), 0x40101)
+        XCTAssertEqual(raw(.maskControl, [0x3E]), 0x42100)
+        XCTAssertEqual(raw(.maskShift, [0x38, 0x3C]), 0x20106)
+        XCTAssertEqual(raw(.maskCommand, [0x36]), 0x100110)
+        XCTAssertEqual(raw(.maskAlternate, [0x3D]), 0x80140)
+    }
+
+    @MainActor
+    func testNoKeyIsLost() throws {
+        var posted: [CGEvent] = []
+        let session = PlatformInputSession(bounds: .zero) { posted.append($0) }
+        func press(_ code: String) {
+            posted.removeAll()
+            session.handleDirect(Self.makeKeyFrame(down: true, mods: 0, code: code))
+            session.handleDirect(Self.makeKeyFrame(down: false, mods: 0, code: code))
+        }
+        for key in 0...255 {
+            press("MacKey\(key)")
+            XCTAssertEqual(posted.map { $0.getIntegerValueField(.keyboardEventKeycode) }, [Int64(key), Int64(key)])
+        }
+        let named = [("AudioVolumeUp", 0), ("AudioVolumeDown", 1), ("AudioVolumeMute", 7),
+                     ("MediaPlayPause", 16), ("MediaTrackNext", 17), ("MediaTrackPrevious", 18)]
+        for (code, key) in named + (0...31).map({ ("MacMediaKey\($0)", $0) }) {
+            press(code)
+            let events = try posted.map { try XCTUnwrap(NSEvent(cgEvent: $0)) }
+            XCTAssertEqual(events.map(\.type), [.systemDefined, .systemDefined], code)
+            XCTAssertEqual(events.map { ($0.data1 >> 8) & 0xFFFFFF }, [(key << 8) | 0x0A, (key << 8) | 0x0B], code)
+        }
+        for code in ["MacKey", "MacKey256", "MacKey-1", "MacMediaKey999", "Unknown"] {
+            press(code)
+            XCTAssertTrue(posted.isEmpty, code)
+        }
     }
 
     @MainActor
@@ -799,5 +854,19 @@ final class BinaryInputTests: XCTestCase {
             XCTAssertEqual(posted[0].getIntegerValueField(.keyboardEventKeycode), expected)
             XCTAssertEqual(posted[1].getIntegerValueField(.keyboardEventKeycode), expected)
         }
+    }
+
+    @MainActor
+    func testEveryNamedKeyHasAUsage() {
+        for code in PlatformInputSession.keyCodes.keys {
+            XCTAssertNotNil(HardwareKeyEvent.usage(of: code), code)
+        }
+        XCTAssertEqual(HardwareKeyEvent.usage(of: "KeyZ"), .init(7, 0x1D))
+        XCTAssertEqual(HardwareKeyEvent.usage(of: "Digit0"), .init(7, 0x27))
+        XCTAssertEqual(HardwareKeyEvent.usage(of: "F12"), .init(7, 0x45))
+        XCTAssertEqual(HardwareKeyEvent.usage(of: "ArrowUp"), .init(7, 0x52))
+        XCTAssertEqual(HardwareKeyEvent.usage(of: "NumpadDecimal"), .init(7, 0x63))
+        XCTAssertEqual(HardwareKeyEvent.usage(of: "F20"), .init(7, 0x6F))
+        XCTAssertEqual(HardwareKeyEvent.usage(of: "MetaRight"), .init(7, 0xE7))
     }
 }

@@ -95,6 +95,10 @@ final class PlatformInputSession: NSObject {
     private var lastClickCount: Int64 = 1
     private let postEvent: (CGEvent) -> Void
     private let switchInputSource: () -> Bool
+    private let keyEvents = HardwareKeyEvent()
+    /// The names of the keys held, and whether Fn was held when they were pressed: a key is
+    /// released as what it was pressed as.
+    private var pressed: [CGKeyCode: (code: String, withFn: Bool)] = [:]
 
     init(display: CGDirectDisplayID) {
         self.display = display
@@ -130,12 +134,16 @@ final class PlatformInputSession: NSObject {
         if let pinchLocation { postMagnify(at: pinchLocation, phase: 4, amount: 0) }
         pinchLocation = nil
         for key in keysDown {
-            let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false)
+            let event = keyEvents.make(key, down: false)
             if Self.modifierKeys.contains(key) { event?.type = .flagsChanged }
             event?.flags = []
+            if let event, let press = pressed[key] {
+                keyEvents.embed(in: event, code: press.code, down: false, isRepeat: false, withFn: press.withFn)
+            }
             event?.post(tap: .cghidEventTap)
         }
         keysDown.removeAll()
+        pressed.removeAll()
         if !buttonsDown.isEmpty, let point = CGEvent(source: nil)?.location ?? lastPointerLocation {
             for buttonNumber in buttonsDown {
                 let up: CGEventType = buttonNumber == 0 ? .leftMouseUp : buttonNumber == 1 ? .rightMouseUp : .otherMouseUp
@@ -474,8 +482,15 @@ final class PlatformInputSession: NSObject {
                 return // its press switched the input source
             }
         }
-        guard let key = Self.keyCodes[code],
-              let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else { return }
+        if let mediaKey = Self.mediaKey(for: code) {
+            if let event = Self.makeMediaEvent(mediaKey, down: down, isRepeat: isRepeat,
+                                               flags: flags(fromBits: modifiers)) { postEvent(event) }
+            return
+        }
+        guard let key = Self.keyCode(for: code),
+              let event = keyEvents.make(key, down: down) else { return }
+        let press = pressed[key] ?? (code: code, withFn: keysDown.contains(Self.fnKeyCode))
+        pressed[key] = down ? press : nil
         if down {
             if !keysDown.contains(key) { keysDown.append(key) }
         } else {
@@ -489,10 +504,65 @@ final class PlatformInputSession: NSObject {
         if keysDown.contains(Self.fnKeyCode) {
             eventFlags.insert(.maskSecondaryFn)
         }
-        event.flags = eventFlags
+        event.flags = Self.hardwareFlags(eventFlags, keysDown: keysDown)
         if isRepeat { event.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+        keyEvents.embed(in: event, code: code, down: down, isRepeat: isRepeat, withFn: press.withFn)
         postEvent(event)
     }
+
+    // MARK: - Every key
+
+    /// The viewer app sends a key that has no web name by its number: "MacKey<virtual key
+    /// code>" or "MacMediaKey<NX_KEYTYPE>". No key is lost for want of a name.
+    static func keyCode(for code: String) -> CGKeyCode? {
+        keyCodes[code] ?? number(in: code, after: "MacKey", max: 0xFF).map { CGKeyCode($0) }
+    }
+
+    static func mediaKey(for code: String) -> Int? {
+        mediaKeys[code] ?? number(in: code, after: "MacMediaKey", max: 0xFF)
+    }
+
+    private static func number(in code: String, after prefix: String, max: Int) -> Int? {
+        guard code.hasPrefix(prefix), let value = Int(code.dropFirst(prefix.count)), (0...max).contains(value) else { return nil }
+        return value
+    }
+
+    /// NX_KEYTYPE_* (ev_keymap.h). Keyboards report these keys as system-defined events, not
+    /// as key codes.
+    private static let mediaKeys: [String: Int] = [
+        "AudioVolumeUp": 0, "AudioVolumeDown": 1, "AudioVolumeMute": 7,
+        "MediaPlayPause": 16, "MediaTrackNext": 17, "MediaTrackPrevious": 18,
+    ]
+
+    private static func makeMediaEvent(_ key: Int, down: Bool, isRepeat: Bool, flags: CGEventFlags) -> CGEvent? {
+        let state = down ? 0x0A : 0x0B
+        let modifiers = NSEvent.ModifierFlags(rawValue: UInt(flags.rawValue) | UInt(state << 8))
+        return NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: modifiers,
+                                  timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+                                  subtype: 8, // NX_SUBTYPE_AUX_CONTROL_BUTTONS
+                                  data1: (key << 16) | (state << 8) | (isRepeat ? 1 : 0), data2: -1)?.cgEvent
+    }
+
+    /// Adds what a real keyboard puts in the low bits of every key event: NX_NONCOALSESCEDMASK
+    /// and, for each modifier held, its side (NX_DEVICE*KEYMASK in IOLLEvent.h). A modifier
+    /// whose key was not sent, only its flag, counts as the left one.
+    static func hardwareFlags(_ flags: CGEventFlags, keysDown: [CGKeyCode]) -> CGEventFlags {
+        var raw = flags.rawValue | 0x100
+        for side in modifierSides where flags.contains(side.flag) {
+            let right = keysDown.contains(side.rightKey)
+            if right { raw |= side.rightBit }
+            if !right || keysDown.contains(side.leftKey) { raw |= side.leftBit }
+        }
+        return CGEventFlags(rawValue: raw)
+    }
+
+    private static let modifierSides: [(flag: CGEventFlags, leftKey: CGKeyCode, leftBit: UInt64,
+                                        rightKey: CGKeyCode, rightBit: UInt64)] = [
+        (.maskControl, 0x3B, 0x0001, 0x3E, 0x2000),
+        (.maskShift, 0x38, 0x0002, 0x3C, 0x0004),
+        (.maskCommand, 0x37, 0x0008, 0x36, 0x0010),
+        (.maskAlternate, 0x3A, 0x0020, 0x3D, 0x0040),
+    ]
 
     private func postMagnify(at point: CGPoint, phase: Int64, amount: Double) {
         // CoreGraphics gesture fields used by WebKit's macOS event tests.
@@ -557,7 +627,7 @@ final class PlatformInputSession: NSObject {
         return map
     }()
 
-    private static let keyCodes: [String: CGKeyCode] = {
+    static let keyCodes: [String: CGKeyCode] = {
         let table = """
         KeyA,KeyS,KeyD,KeyF,KeyH,KeyG,KeyZ,KeyX,KeyC,KeyV,IntlBackslash,KeyB,KeyQ,KeyW,KeyE,KeyR,KeyY,KeyT,\
         Digit1,Digit2,Digit3,Digit4,Digit6,Digit5,Equal,Digit9,Digit7,Minus,Digit8,Digit0,BracketRight,KeyO,\
