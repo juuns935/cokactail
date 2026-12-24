@@ -10,7 +10,8 @@
 #
 # Steps:
 #   1. checks, before the long build: the working tree is committed, and the version in
-#      macos/Packaging/Info.plist is newer than every released one (tags cokacremote-v*);
+#      macos/Packaging/Info.plist is newer than every released one (tags cokacremote-v*)
+#      and has a section in CHANGELOG.md, which goes into the release notes;
 #   2. finds the Developer ID certificate and the notarization profile (scripts/ensure-signing.sh);
 #   3. runs the tests;
 #   4. builds, signs, notarizes and staples the app and the DMG (macos/release.sh);
@@ -89,6 +90,7 @@ BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")"
 TAG="$TAG_PREFIX$VERSION"
 COMMIT="$(git rev-parse HEAD)"
 ARCH="${ARCH:-$(uname -m)}"
+CHANGES="$(python3 scripts/extract-changelog.py "$VERSION")" || fail "describe $VERSION in CHANGELOG.md first"
 
 git fetch --quiet --tags origin 2>/dev/null || echo "note: could not fetch tags from origin; checking local tags only"
 RELEASED="$(git tag --list "$TAG_PREFIX*" | sed "s/^$TAG_PREFIX//" | sort -V | tail -n 1)"
@@ -159,6 +161,8 @@ cat > "$NOTES" <<NOTES_EOF
 A password-protected remote desktop host for macOS, used over Tailscale. CokacRemote is a
 modified version of [TailRemote](https://github.com/LewisOrton/tailremote) by Lewis Orton
 (AGPL-3.0). It is not the official TailRemote.
+
+$CHANGES
 
 ## Install
 

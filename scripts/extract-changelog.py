@@ -2,8 +2,8 @@
 """Extract and validate a version section from CHANGELOG.md for GitHub Releases.
 
 Usage:
-  python3 scripts/extract-changelog.py 1.1.0
-  python3 scripts/extract-changelog.py v1.1.0 --out /tmp/release-notes.md
+  python3 scripts/extract-changelog.py 1.4.8
+  python3 scripts/extract-changelog.py 1.4.8 --out /tmp/release-notes.md
 """
 import argparse
 import pathlib
@@ -13,32 +13,27 @@ import sys
 
 def extract(text: str, version: str) -> str:
     ver = version.lstrip("v")
-    pattern = re.compile(
-        rf"^## v{re.escape(ver)}(?:\s+\([^)]+\))?\s*$",
-        re.MULTILINE,
-    )
+    # The "## v..." sections further down are those of upstream TailRemote.
+    name = f"## CokacRemote {ver}"
+    pattern = re.compile(rf"^{re.escape(name)}(?:[ \t]+\([^)\n]+\))?[ \t]*$", re.MULTILINE)
     match = pattern.search(text)
     if not match:
-        raise ValueError(f"Section '## v{ver}' not found in CHANGELOG.md")
+        raise ValueError(f"Section '{name}' not found in CHANGELOG.md")
 
     start = match.end()
     next_heading = re.search(r"^## ", text[start:], re.MULTILINE)
     body = text[start : start + next_heading.start()] if next_heading else text[start:]
     body = body.strip()
 
-    if "### Highlights" not in body and "### Fixes" not in body:
-        raise ValueError(
-            f"Section '## v{ver}' must contain '### Highlights' or '### Fixes'"
-        )
-    if "\u2014" in body:
-        raise ValueError(f"Section '## v{ver}' contains a forbidden em-dash")
+    if not body:
+        raise ValueError(f"Section '{name}' is empty")
 
-    return f"## CokacRemote v{ver}\n\n{body}\n"
+    return f"## What changed\n\n{body}\n"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("version", help="Release version (e.g. 1.2.0 or v1.2.0)")
+    parser.add_argument("version", help="Release version (e.g. 1.4.8 or v1.4.8)")
     parser.add_argument("--changelog", default="CHANGELOG.md")
     parser.add_argument("--out", help="Optional output file path")
     args = parser.parse_args()
