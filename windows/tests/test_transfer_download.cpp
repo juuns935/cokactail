@@ -362,6 +362,45 @@ void testFolderDestinationUploadContract() {
 
 } // namespace
 
+void testDiscardedUploadLeavesNoEmptyFolders() {
+    const std::wstring dir = makeTempDir(L"discard");
+    const auto at = [&](const wchar_t* rel) { return tv::fs::join(dir, rel); };
+    tv::Transfer transfer(dir);
+    const auto create = [&](const char* path, const char* transferId) {
+        tv::Transfer::UploadFile up{};
+        CHECK(transfer.createUploadFile("ignored", "downloads", up, nullptr, path, transferId));
+        return up;
+    };
+
+    // Only what the upload made goes, not a folder that was there before.
+    CHECK(tv::fs::createDirectories(at(L"kept")));
+    auto alone = create("kept/new/sub/a.txt", "");
+    CHECK(tv::fs::exists(at(L"kept\\new\\sub\\a.txt")));
+    transfer.discardUpload(alone);
+    CHECK(!tv::fs::exists(at(L"kept\\new")));
+    CHECK(tv::fs::exists(at(L"kept")));
+
+    // Files of one dropped folder that fail together: the last one takes the folder along.
+    auto first = create("drop/x/1.txt", "t1");
+    auto second = create("drop/y/2.txt", "t1");
+    transfer.discardUpload(first);
+    CHECK(!tv::fs::exists(at(L"drop\\x")));
+    CHECK(tv::fs::exists(at(L"drop\\y\\2.txt")));
+    transfer.discardUpload(second);
+    CHECK(!tv::fs::exists(at(L"drop")));
+
+    // The rest of that folder can still arrive, and what has arrived stays.
+    auto stored = create("drop/x/3.txt", "t1");
+    CHECK(stored.relativePath == "drop/x/3.txt");
+    CloseHandle(stored.handle);
+    auto last = create("drop/x/4.txt", "t1");
+    transfer.discardUpload(last);
+    CHECK(!tv::fs::exists(at(L"drop\\x\\4.txt")));
+    CHECK(tv::fs::exists(at(L"drop\\x\\3.txt")));
+
+    tv::fs::removeAll(dir);
+}
+
 int main() {
     testOpenDownloadValidAndResponseStream();
     testOpenDownloadRejectsMissingDirAndSymlink();
@@ -369,6 +408,7 @@ int main() {
     testUploadFilenameStripsBidiControlsAndPreservesUnicode();
     testExtendedPathPrefixAndNormalizeCanonicalDirectory();
     testFolderDestinationUploadContract();
+    testDiscardedUploadLeavesNoEmptyFolders();
     if (gFailures > 0) {
         std::fprintf(stderr, "%d test(s) failed.\n", gFailures);
         return 1;

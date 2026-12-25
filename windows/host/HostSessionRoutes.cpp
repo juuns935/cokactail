@@ -539,10 +539,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             return true;
         });
         if (!ok || !writeOk) {
-            // Delete via the open file handle before closing.
-            FILE_DISPOSITION_INFO disp{TRUE};
-            SetFileInformationByHandle(upload.handle, FileDispositionInfo, &disp, sizeof(disp));
-            CloseHandle(upload.handle);
+            transfer.discardUpload(upload);
             replyError(res, "File upload failed", 500);
             return;
         }

@@ -3,6 +3,7 @@
 #include <ws2tcpip.h>
 #include "HostInternal.h"
 #include "WinFs.h"
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -34,11 +35,12 @@ struct Reply {
 
 int gPort = 0;
 
-// Sends one request the way Tailscale Serve hands it to the host. `beforeBody` runs once the
-// headers have been sent.
+// Sends one request the way Tailscale Serve hands it to the host. `extra` may bring its own origin
+// and its own framing of the body. `during` runs once the headers and the first `sentBefore` bytes
+// of the body have been sent; without a body, once the first piece of the reply has arrived.
 Reply request(const std::string& method, const std::string& path, const std::string& body = {},
               const std::string& token = {}, const std::string& peer = "100.64.0.99",
-              const std::string& extra = {}, const std::function<void()>& beforeBody = {}) {
+              const std::string& extra = {}, const std::function<void()>& during = {}, size_t sentBefore = 0) {
     Reply out;
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     sockaddr_in addr{};
@@ -47,15 +49,21 @@ Reply request(const std::string& method, const std::string& path, const std::str
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) { closesocket(s); return out; }
     std::string head = method + " " + path + " HTTP/1.1\r\nHost: win.ts.net:7443\r\nConnection: close\r\n"
-                       "Origin: https://win.ts.net:7443\r\nX-Forwarded-For: " + peer + "\r\n" + extra;
+                       "X-Forwarded-For: " + peer + "\r\n" + extra;
+    if (extra.find("Origin:") == std::string::npos) head += "Origin: https://win.ts.net:7443\r\n";
     if (!token.empty()) head += TR_AUTH_HEADER ": " + token + "\r\n";
-    head += "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n";
+    if (extra.find("Content-Length:") == std::string::npos && extra.find("Transfer-Encoding:") == std::string::npos)
+        head += "Content-Length: " + std::to_string(body.size()) + "\r\n";
+    head += "\r\n" + body.substr(0, sentBefore);
     send(s, head.data(), static_cast<int>(head.size()), 0);
-    if (beforeBody) { Sleep(300); beforeBody(); }
-    if (!body.empty()) send(s, body.data(), static_cast<int>(body.size()), 0);
+    if (during && !body.empty()) { Sleep(300); during(); }
+    if (body.size() > sentBefore) send(s, body.data() + sentBefore, static_cast<int>(body.size() - sentBefore), 0);
     std::string raw;
-    char buf[4096];
-    for (int n; (n = recv(s, buf, sizeof(buf), 0)) > 0;) raw.append(buf, static_cast<size_t>(n));
+    std::vector<char> buf(65536);
+    for (int n; (n = recv(s, buf.data(), static_cast<int>(buf.size()), 0)) > 0;) {
+        if (during && body.empty() && raw.empty()) during();
+        raw.append(buf.data(), static_cast<size_t>(n));
+    }
     closesocket(s);
     const auto sep = raw.find("\r\n\r\n");
     if (sep == std::string::npos) return out;
@@ -129,7 +137,8 @@ int main() {
     state.web = root;
     state.localKey = std::string(64, 'a');
     state.localHost = "127.0.0.1:1";
-    state.local = [](const Req&) { return false; };
+    std::atomic<bool> local{false};
+    state.local = [&](const Req&) { return local.load(); };
     state.available = [] { return std::vector<Display>{}; };
     state.tailscaleProxyVerifier = [](int, int) { return true; };
     state.net.authority = "win.ts.net:7443";
@@ -173,20 +182,33 @@ int main() {
           "request through Tailscale Funnel");
 
     // An upload acts while its body arrives. It ends, and leaves nothing, when the sign-in does.
-    const auto uploaded = fs::join(root, L"upload");
-    for (const char* type : {"file", "directory"}) {
-        const auto upload = [&](const std::function<void()>& beforeBody = {}) {
-            return request("POST", "/api/files/upload", "hello", token, "100.64.0.99",
-                           std::string("X-Filename: upload\r\nX-Entry-Type: ") + type + "\r\n", beforeBody);
-        };
-        check(upload().status == 200 && fs::exists(uploaded), std::string("upload a ") + type);
-        fs::removeAll(uploaded);
-        const auto ended = upload([&] { tr_auth_replace(state.auth.get(), verifier("correct horse").c_str()); });
-        check(ended.status == 401 && ended.code() == "password-required",
-              std::string("signed out before the ") + type + " arrived -> " + std::to_string(ended.status));
-        check(!fs::exists(uploaded), std::string("signed out before the ") + type + " arrived: nothing is left");
-        fs::removeAll(uploaded);
-        signIn();
+    const auto endSignIn = [&] { tr_auth_replace(state.auth.get(), verifier("correct horse").c_str()); };
+    const auto folder = fs::join(root, L"kept");
+    const auto uploaded = fs::join(folder, L"new\\upload");
+    fs::createDirectories(folder);
+    const struct { const char* when; const char* framing; std::string before, after; } cuts[] = {
+        {"before anything arrived", "Content-Length: 5", "", "hello"},
+        {"part way", "Content-Length: 100", "hello", " again"}, // Refused at this piece, not after waiting for the rest.
+        {"after the last piece", "Transfer-Encoding: chunked", "5\r\nhello\r\n", "0\r\n\r\n"},
+    };
+    for (const std::string type : {"file", "directory"}) {
+        const auto headers = "X-Relative-Path: kept/new/upload\r\nX-Entry-Type: " + type + "\r\n";
+        check(request("POST", "/api/files/upload", "hello", token, "100.64.0.99", headers).status == 200 && fs::exists(uploaded),
+              "upload a " + type);
+        fs::removeAll(fs::parentPath(uploaded));
+        for (const auto& cut : cuts) {
+            const auto what = "signed out " + std::string(cut.when) + " of a " + type;
+            const auto ended = request("POST", "/api/files/upload", cut.before + cut.after, token, "100.64.0.99",
+                                       headers + cut.framing + "\r\n", [&] {
+                check(fs::exists(uploaded) == (type == "file"), what + ": it had begun");
+                endSignIn();
+            }, cut.before.size());
+            check(ended.status == 401 && ended.code() == "password-required", what + " -> " + std::to_string(ended.status));
+            check(!fs::exists(fs::parentPath(uploaded)), what + ": nothing is left");
+            check(fs::exists(folder), what + ": the folder that was there before stays");
+            fs::removeAll(fs::parentPath(uploaded));
+            signIn();
+        }
     }
 
     // The password changes while the body of an accepted request is still on its way.
