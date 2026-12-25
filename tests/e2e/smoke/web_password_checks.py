@@ -17,6 +17,7 @@ SESSION = 'ab' * 32
 def run_password_checks(ws_url, web_dir, handler):
     class PasswordHandler(handler):
         logins = []
+        granted = []
 
         def allowed(self):
             return self.headers.get('X-CokacRemote-Session') == SESSION
@@ -27,6 +28,8 @@ def run_password_checks(ws_url, web_dir, handler):
         def do_GET(self):
             if self.path.startswith('/api/') and not self.allowed():
                 return self.refuse()
+            if self.allowed():
+                self.granted.append(self.path)
             super().do_GET()
 
         def do_POST(self):
@@ -63,13 +66,13 @@ def run_password_checks(ws_url, web_dir, handler):
         cdp.call(f'{domain}.enable', session_id=session)
     cdp.call('Security.setIgnoreCertificateErrors', {'ignore': True}, session_id=session)
 
-    def wait(expression):
+    def wait(condition):
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            if cdp.evaluate(expression, session):
+            if condition() if callable(condition) else cdp.evaluate(condition, session):
                 return
             time.sleep(.03)
-        raise AssertionError(f'Password card timeout: {expression}')
+        raise AssertionError(f'Password card timeout: {condition}, granted={PasswordHandler.granted}')
 
     def submit(password):
         cdp.call('Input.insertText', {'text': password}, session_id=session)
@@ -91,7 +94,7 @@ def run_password_checks(ws_url, web_dir, handler):
         submit('맞는 비밀번호')
         wait("document.getElementById('passwordForm').hidden && !document.getElementById('passwordForm').checkVisibility()")
         assert PasswordHandler.logins == ['wrong', '맞는 비밀번호'], PasswordHandler.logins
-        assert cdp.evaluate("import('/api.js').then(m => m.api('/api/status')).then(s => Boolean(s))", session)
+        wait(lambda: '/api/status' in PasswordHandler.granted)
         # A reload must ask again: the grant lives in this page only.
         cdp.call('Page.reload', session_id=session)
         wait(card)
