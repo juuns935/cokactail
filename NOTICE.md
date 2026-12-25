@@ -17,6 +17,9 @@ by its author. "TailRemote" is used here only to state where this work comes fro
 TailRTC, TailHTTP and TailOpus are the names of upstream components that this fork
 still contains.
 
+This branch also contains TailRemote v2.5.0 (upstream commit `5363b86`), merged on
+26 December 2026.
+
 ## Modifications
 
 This work was modified from TailRemote starting on **19 December 2026**. In summary:
@@ -34,8 +37,10 @@ This work was modified from TailRemote starting on **19 December 2026**. In summ
 The exact changes are the commits after `fcf3144` in this repository, and are
 summarized in [CHANGELOG.md](CHANGELOG.md).
 
-The modified program is a macOS host only. The Windows and Linux hosts of the
-original program were removed from this repository in version 1.3.0.
+The modified program is a macOS host. The Linux host of the original program was
+removed in version 1.3.0. `windows/`, `tests/windows/` and `tests/gui/` are the files
+of TailRemote v2.5.0, unmodified and under their original names: they do not have the
+changes listed above, such as the remote password, and are not released from here.
 
 ## License
 

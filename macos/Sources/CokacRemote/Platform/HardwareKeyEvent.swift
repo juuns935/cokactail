@@ -55,7 +55,7 @@ enum HardwareKeyEvent {
         add(from: 0x59, "Numpad1,Numpad2,Numpad3,Numpad4,Numpad5,Numpad6,Numpad7,Numpad8,Numpad9,Numpad0,NumpadDecimal")
         add(from: 0x64, "IntlBackslash,ContextMenu,,NumpadEqual,F13,F14,F15,F16,F17,F18,F19,F20")
         add(from: 0x85, "NumpadComma,,IntlRo,,IntlYen")
-        add(from: 0x90, "Lang1,Lang2")
+        add(from: 0x90, "Lang1|KanaMode|Convert,Lang2|NonConvert")
         add(from: 0xE0, "ControlLeft,ShiftLeft,AltLeft,MetaLeft,ControlRight,ShiftRight,AltRight,MetaRight")
         return map
     }()

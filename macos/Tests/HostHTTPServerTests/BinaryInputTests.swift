@@ -143,7 +143,7 @@ final class BinaryInputTests: XCTestCase {
         XCTAssertNil(BinaryInputFrame.decode(Data("video-ready".utf8)))
         // Unknown tags
         XCTAssertNil(BinaryInputFrame.decode(Data([0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0])))
-        XCTAssertNil(BinaryInputFrame.decode(Data([0x07, 0, 0, 0, 0, 0, 0, 0, 0, 0])))
+        XCTAssertNil(BinaryInputFrame.decode(Data([0x09, 0, 0, 0, 0, 0, 0, 0, 0, 0])))
         // Truncated / oversized fixed frames
         XCTAssertNil(BinaryInputFrame.decode(Data([0x01, 0, 0, 0, 0, 0, 0, 0, 0])))
         XCTAssertNil(BinaryInputFrame.decode(Data([0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])))
@@ -156,6 +156,62 @@ final class BinaryInputTests: XCTestCase {
         XCTAssertNil(BinaryInputFrame.decode(Data([0x05, 0, 0, 4, 0x4B, 0x65])))
         XCTAssertNil(BinaryInputFrame.decode(Data([0x05, 0, 0, 2, 0x4B, 0x65, 0x79])))
         XCTAssertNil(BinaryInputFrame.decode(Data([0x05, 0, 0, 2, 0xFF, 0xFE])))
+        // Invalid BIN_TEXT (0x07): truncated header, zero length, truncated body, invalid UTF-8
+        XCTAssertNil(BinaryInputFrame.decode(Data([0x07])))
+        XCTAssertNil(BinaryInputFrame.decode(Data([0x07, 0x01])))
+        XCTAssertNil(BinaryInputFrame.decode(Data([0x07, 0x00, 0x00])))
+        XCTAssertNil(BinaryInputFrame.decode(Data([0x07, 0x04, 0x00, 0x61, 0x62])))
+        XCTAssertNil(BinaryInputFrame.decode(Data([0x07, 0x02, 0x00, 0xFF, 0xFE])))
+        // Invalid BIN_MAGNIFY (0x08): wrong length, invalid phase, non-finite amount
+        XCTAssertNil(BinaryInputFrame.decode(Data([0x08, 0, 1, 0, 0, 0, 0, 0, 0, 0])))
+        XCTAssertNil(BinaryInputFrame.decode(Data([0x08, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0])))
+        XCTAssertNil(BinaryInputFrame.decode(Self.makeMagnifyFrame(phase: 3, hasPos: true, x: 0, y: 0, amount: 0.1)))
+        XCTAssertNil(BinaryInputFrame.decode(Self.makeMagnifyFrame(phase: 1, hasPos: true, x: 0, y: 0, amount: .nan)))
+        XCTAssertNil(BinaryInputFrame.decode(Self.makeMagnifyFrame(phase: 1, hasPos: true, x: 0, y: 0, amount: .infinity)))
+    }
+
+    private static func makeTextFrame(_ text: String) -> Data {
+        let utf8 = Array(text.utf8)
+        var data = Data([0x07])
+        var lenLE = UInt16(utf8.count).littleEndian
+        withUnsafeBytes(of: &lenLE) { data.append(contentsOf: $0) }
+        data.append(contentsOf: utf8)
+        return data
+    }
+
+    private static func makeMagnifyFrame(phase: UInt8, hasPos: Bool, x: UInt16, y: UInt16, amount: Float) -> Data {
+        var data = Data([0x08, phase, hasPos ? 1 : 0])
+        var xLE = x.littleEndian
+        var yLE = y.littleEndian
+        var amountLE = amount.bitPattern.littleEndian
+        withUnsafeBytes(of: &xLE) { data.append(contentsOf: $0) }
+        withUnsafeBytes(of: &yLE) { data.append(contentsOf: $0) }
+        withUnsafeBytes(of: &amountLE) { data.append(contentsOf: $0) }
+        return data
+    }
+
+    func testDecodeTextAndMagnifyFrames() {
+        let textFrame = Self.makeTextFrame("Hi 世界 😀")
+        XCTAssertEqual(BinaryInputFrame.decode(textFrame), .text("Hi 世界 😀"))
+
+        let padded = textFrame + Data([0x00, 0x00])
+        XCTAssertEqual(BinaryInputFrame.decode(padded), .text("Hi 世界 😀"))
+
+        let magBegin = Self.makeMagnifyFrame(phase: 0, hasPos: true, x: 0x8000, y: 0x4000, amount: 0.0)
+        XCTAssertEqual(magBegin.count, 11)
+        XCTAssertEqual(
+            BinaryInputFrame.decode(magBegin),
+            .magnify(phase: 0, hasPos: true, x: 0x8000, y: 0x4000, amount: 0.0)
+        )
+
+        let magChange = Self.makeMagnifyFrame(phase: 1, hasPos: false, x: 0, y: 0, amount: -0.25)
+        XCTAssertEqual(
+            BinaryInputFrame.decode(magChange),
+            .magnify(phase: 1, hasPos: false, x: 0, y: 0, amount: -0.25)
+        )
+
+        XCTAssertNil(BinaryInputFrame.decode(Data(#"{"type":"pointer","action":"move","x":0.5,"y":0.5}"#.utf8)))
+        XCTAssertNil(BinaryInputFrame.decode(Data(#"{"type":"text","text":"abc"}"#.utf8)))
     }
 
     @MainActor
@@ -276,7 +332,7 @@ final class BinaryInputTests: XCTestCase {
     }
 
     @MainActor
-    func testArrowKeyPreservesNativeClassificationFlagsOnBinaryAndJSONPaths() throws {
+    func testArrowKeyPreservesNativeClassificationFlags() {
         var posted: [CGEvent] = []
         let session = PlatformInputSession(bounds: CGRect(x: 0, y: 0, width: 1001, height: 1001)) {
             posted.append($0)
@@ -301,26 +357,8 @@ final class BinaryInputTests: XCTestCase {
             XCTAssertEqual(posted[1].getIntegerValueField(.keyboardEventKeycode), arrow.keyCode)
             XCTAssertEqual(posted[0].flags, ctrlArrowFlags)
             XCTAssertEqual(posted[1].flags, ctrlArrowFlags)
-
-            posted.removeAll()
-            let downJSON = try JSONSerialization.data(withJSONObject: [
-                "type": "key", "action": "down", "code": arrow.code, "modifiers": 2,
-            ])
-            let upJSON = try JSONSerialization.data(withJSONObject: [
-                "type": "key", "action": "up", "code": arrow.code, "modifiers": 2,
-            ])
-            session.handle(downJSON)
-            session.handle(upJSON)
-            XCTAssertEqual(posted.count, 2)
-            XCTAssertEqual(posted[0].type, .keyDown)
-            XCTAssertEqual(posted[1].type, .keyUp)
-            XCTAssertEqual(posted[0].getIntegerValueField(.keyboardEventKeycode), arrow.keyCode)
-            XCTAssertEqual(posted[1].getIntegerValueField(.keyboardEventKeycode), arrow.keyCode)
-            XCTAssertEqual(posted[0].flags, ctrlArrowFlags)
-            XCTAssertEqual(posted[1].flags, ctrlArrowFlags)
         }
 
-        // Plain arrow and Ctrl+Shift+Arrow
         posted.removeAll()
         session.handle(Self.makeKeyFrame(down: true, mods: 0x00, code: "ArrowLeft"))
         session.handle(Self.makeKeyFrame(down: true, mods: 0x03, code: "ArrowRight"))
@@ -330,36 +368,27 @@ final class BinaryInputTests: XCTestCase {
     }
 
     @MainActor
-    func testKeyClassificationOrdinaryModifiersAndUntrustedBits() throws {
+    func testKeyClassificationOrdinaryModifiersAndUntrustedBits() {
         var posted: [CGEvent] = []
         let session = PlatformInputSession(bounds: CGRect(x: 0, y: 0, width: 1001, height: 1001)) {
             posted.append($0)
         }
 
-        // Ordinary key: no classification bits leaked
         session.handle(Self.makeKeyFrame(down: true, mods: 0x00, code: "KeyA"))
         session.handle(Self.makeKeyFrame(down: true, mods: 0x02, code: "KeyA"))
-        // Function, numpad, and help keys preserve their native classification flags
         session.handle(Self.makeKeyFrame(down: true, mods: 0x00, code: "F11"))
         session.handle(Self.makeKeyFrame(down: true, mods: 0x00, code: "Numpad0"))
         session.handle(Self.makeKeyFrame(down: true, mods: 0x00, code: "Insert"))
-        // Untrusted high modifier bits on binary and JSON must be ignored
         session.handle(Self.makeKeyFrame(down: true, mods: 0xE0, code: "KeyA"))
-        let highBitsJSON = try JSONSerialization.data(withJSONObject: [
-            "type": "key", "action": "down", "code": "KeyA", "modifiers": 0x800000,
-        ])
-        session.handle(highBitsJSON)
 
-        XCTAssertEqual(posted.count, 7)
+        XCTAssertEqual(posted.count, 6)
         XCTAssertEqual(posted[0].flags, [])
         XCTAssertEqual(posted[1].flags, [.maskControl])
         XCTAssertEqual(posted[2].flags, [.maskSecondaryFn])
         XCTAssertEqual(posted[3].flags, [.maskNumericPad])
         XCTAssertEqual(posted[4].flags, [.maskHelp, .maskSecondaryFn])
         XCTAssertEqual(posted[5].flags, [])
-        XCTAssertEqual(posted[6].flags, [])
 
-        // Modifier press/release (.flagsChanged) for ControlLeft and Fn
         posted.removeAll()
         session.handle(Self.makeKeyFrame(down: true, mods: 0x02, code: "ControlLeft"))
         session.handle(Self.makeKeyFrame(down: false, mods: 0x00, code: "ControlLeft"))
@@ -367,7 +396,7 @@ final class BinaryInputTests: XCTestCase {
         session.handle(Self.makeKeyFrame(down: false, mods: 0x00, code: "Fn"))
         XCTAssertEqual(posted.count, 4)
         XCTAssertEqual(posted[0].type, .flagsChanged)
-        XCTAssertEqual(posted[0].flags, [.maskControl])
+        XCTAssertEqual(posted[0].flags, [.maskControl, CGEventFlags(rawValue: 0x01)])
         XCTAssertEqual(posted[1].type, .flagsChanged)
         XCTAssertEqual(posted[1].flags, [])
         XCTAssertEqual(posted[2].type, .flagsChanged)
@@ -434,12 +463,11 @@ final class BinaryInputTests: XCTestCase {
             switches = 0
             let session = PlatformInputSession(bounds: .zero, switchInputSource: { done in
                 switches += 1
-                if switching { done() }
-                return switching
+                done(switching)
             }) { posted.append($0) }
             for _ in 0..<2 {
-                for key in ["down", "up"] {
-                    session.handle(Data("{\"type\":\"key\",\"action\":\"\(key)\",\"code\":\"CapsLock\",\"modifiers\":16}".utf8))
+                for down in [true, false] {
+                    session.handle(Self.makeKeyFrame(down: down, mods: 16, code: "CapsLock"))
                 }
             }
             return posted
@@ -457,9 +485,9 @@ final class BinaryInputTests: XCTestCase {
     @MainActor
     func testInputWaitsForTheInputSourceInOrder() {
         var posted: [CGEvent] = []
-        var finish: [@MainActor () -> Void] = []
+        var finish: [@Sendable (Bool) -> Void] = []
         let session = PlatformInputSession(bounds: CGRect(x: 0, y: 0, width: 100, height: 100),
-                                           switchInputSource: { finish.append($0); return true }) { posted.append($0) }
+                                           switchInputSource: { finish.append($0) }) { posted.append($0) }
         func press(_ code: String) {
             session.handle(Self.makeKeyFrame(down: true, mods: 0, code: code))
             session.handle(Self.makeKeyFrame(down: false, mods: 0, code: code))
@@ -474,10 +502,10 @@ final class BinaryInputTests: XCTestCase {
         XCTAssertTrue(posted.isEmpty)
         press("CapsLock")
         press("KeyB")
-        finish[0]()
+        finish[0](true)
         XCTAssertEqual(posted.map(\.type), [.keyDown, .keyUp, .mouseMoved])
         XCTAssertEqual(finish.count, 2, "the second press switches after what came before it")
-        finish[1]()
+        finish[1](true)
         XCTAssertEqual(posted.count, 5)
         XCTAssertEqual(posted.last?.getIntegerValueField(.keyboardEventKeycode), 0x0B)
 
@@ -489,10 +517,23 @@ final class BinaryInputTests: XCTestCase {
         XCTAssertEqual(posted.map(\.type), [.mouseMoved])
         press("KeyA")
         session.releaseHeld()
-        finish[2]()
+        finish[2](true)
         XCTAssertEqual(posted.count, 1)
         press("KeyA")
         XCTAssertEqual(posted.count, 3)
+
+        // Not a switching key here: Caps Lock itself comes first, then what waited for it.
+        posted.removeAll()
+        press("CapsLock")
+        press("KeyA")
+        finish[3](false)
+        XCTAssertEqual(posted.map { $0.getIntegerValueField(.keyboardEventKeycode) }, [0x39, 0x39, 0x00, 0x00])
+        // Released meanwhile: it must not be pressed afterwards, since nothing would release it.
+        posted.removeAll()
+        press("CapsLock")
+        session.releaseHeld()
+        finish[4](false)
+        XCTAssertTrue(posted.isEmpty)
     }
 
     @MainActor
@@ -540,13 +581,12 @@ final class BinaryInputTests: XCTestCase {
     }
 
     @MainActor
-    func testSideMouseButtonsBinaryJsonDragAndRelease() {
+    func testSideMouseButtonsBinaryDragAndRelease() {
         var posted: [CGEvent] = []
         let session = PlatformInputSession(bounds: CGRect(x: 0, y: 0, width: 1001, height: 1001)) {
             posted.append($0)
         }
 
-        // Binary down, drag, up for buttons 3 (Back) and 4 (Forward)
         for button: UInt8 in [3, 4] {
             posted.removeAll()
             session.handle(Self.makeButtonFrame(down: true, button: button, x: 0x8000, y: 0x8000, seq: 0))
@@ -561,31 +601,10 @@ final class BinaryInputTests: XCTestCase {
             XCTAssertEqual(posted[2].getIntegerValueField(.mouseEventButtonNumber), Int64(button))
         }
 
-        // JSON down, drag, up for buttons 3 and 4
-        for (button, mask) in [(3, 8), (4, 16)] {
-            posted.removeAll()
-            let downJSON = Data("{\"type\":\"pointer\",\"action\":\"down\",\"x\":0.5,\"y\":0.5,\"button\":\(button),\"buttons\":\(mask)}".utf8)
-            let moveJSON = Data("{\"type\":\"pointer\",\"action\":\"move\",\"x\":0.6,\"y\":0.6,\"buttons\":\(mask)}".utf8)
-            let upJSON = Data("{\"type\":\"pointer\",\"action\":\"up\",\"x\":0.6,\"y\":0.6,\"button\":\(button),\"buttons\":0}".utf8)
-            session.handle(downJSON)
-            session.handle(moveJSON)
-            session.handle(upJSON)
-            XCTAssertEqual(posted.count, 3)
-            XCTAssertEqual(posted[0].type, .otherMouseDown)
-            XCTAssertEqual(posted[0].getIntegerValueField(.mouseEventButtonNumber), Int64(button))
-            XCTAssertEqual(posted[1].type, .otherMouseDragged)
-            XCTAssertEqual(posted[1].getIntegerValueField(.mouseEventButtonNumber), Int64(button))
-            XCTAssertEqual(posted[2].type, .otherMouseUp)
-            XCTAssertEqual(posted[2].getIntegerValueField(.mouseEventButtonNumber), Int64(button))
-        }
-
-        // Invalid button 5 rejected on both binary and JSON
         posted.removeAll()
         session.handle(Self.makeButtonFrame(down: true, button: 5, x: 0x8000, y: 0x8000, seq: 0))
-        session.handle(Data("{\"type\":\"pointer\",\"action\":\"down\",\"x\":0.5,\"y\":0.5,\"button\":5}".utf8))
         XCTAssertTrue(posted.isEmpty)
 
-        // releaseHeld() releases held side buttons 3 and 4 with distinct button numbers
         session.handle(Self.makeButtonFrame(down: true, button: 3, x: 0x8000, y: 0x8000, seq: 0))
         session.handle(Self.makeButtonFrame(down: true, button: 4, x: 0x8000, y: 0x8000, seq: 0))
         posted.removeAll()
@@ -683,7 +702,16 @@ final class BinaryInputTests: XCTestCase {
         let session = PlatformInputSession(bounds: CGRect(x: 0, y: 0, width: 1001, height: 1001)) {
             posted.append($0)
         }
-        for (code, expected) in [("ContextMenu", Int64(0x6E)), ("IntlHash", Int64(0x2A)), ("Backslash", Int64(0x2A))] {
+        for (code, expected) in [
+            ("ContextMenu", Int64(0x6E)),
+            ("IntlHash", Int64(0x2A)),
+            ("Backslash", Int64(0x2A)),
+            ("Lang1", Int64(0x68)),
+            ("Lang2", Int64(0x66)),
+            ("KanaMode", Int64(0x68)),
+            ("Convert", Int64(0x68)),
+            ("NonConvert", Int64(0x66)),
+        ] {
             posted.removeAll()
             session.handle(Self.makeKeyFrame(down: true, code: code))
             session.handle(Self.makeKeyFrame(down: false, code: code))

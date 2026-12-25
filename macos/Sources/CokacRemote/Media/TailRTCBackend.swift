@@ -44,7 +44,7 @@ final class TailRTCCallbackBox: @unchecked Sendable {
     }
 }
 
-final class TailRTCSession {
+final class TailRTCSession: @unchecked Sendable {
     let useSystemAudioCapture: Bool
     @MainActor var hasAudio: Bool = false
 
@@ -61,6 +61,11 @@ final class TailRTCSession {
     var onKeyframeRequest: (() -> Void)? {
         get { stateLock.withLock { $0.onKeyframeRequest } }
         set { stateLock.withLock { $0.onKeyframeRequest = newValue } }
+    }
+
+    var inputSession: PlatformInputSession? {
+        get { stateLock.withLock { $0.inputSession } }
+        set { stateLock.withLock { $0.inputSession = newValue } }
     }
 
     var rtc: OpaquePointer?
@@ -101,6 +106,8 @@ final class TailRTCSession {
     }
 
     struct SessionState: @unchecked Sendable {
+        var lastInputActivityNs: UInt64 = 0
+        var inputSession: PlatformInputSession?
         var onFrameDropped: (() -> Void)?
         var onKeyframeRequest: (() -> Void)?
         var lastKeyframeRequestCallbackNs: UInt64 = 0
@@ -132,17 +139,21 @@ final class TailRTCSession {
     var packetizeRTC: OpaquePointer?
     var audioRTC: OpaquePointer?
     var opusEncoder: AudioToolboxOpusEncoder?
-    var audioRtpTimestamp: UInt32 = 0
-    var lastAudioHostTimeNs: UInt64 = 0
     var vtEncoder: OwnedVTEncoder?
+    var videoEncoderGeneration: UInt64 = 0
     var vtWidth: Int32 = 0
     var vtHeight: Int32 = 0
-    var vtWideGamut: Bool = false
+    var vtColor: MediaColor = .standard
+    @MainActor private(set) var hdrNegotiated = false
     var targetFps: Int = 30
     var lastEncodeTimestampNs: Int64 = 0
+    var lastVTPtsNs: Int64 = 0
     var appliedExpectedFps: Int = 30
     var appliedSettleActive: Bool = false
     var isPostStopSettle: Bool = false
+    var vtPrefersSpeed = true
+    var hevcMotionFrames = 0
+    var hevcLastMotionNs: Int64 = 0
     var isHEVC: Bool = false
     var profileLevel: CFString = kVTProfileLevel_H264_High_5_0
     var contiguousScratch: [UInt8] = []
@@ -206,6 +217,13 @@ final class TailRTCSession {
             guard let userData else { return }
             let box = Unmanaged<TailRTCCallbackBox>.fromOpaque(userData).takeUnretainedValue()
             guard let session = box.session else { return }
+            if let dataPtr, len > 0, dataPtr.pointee >= 0x01, dataPtr.pointee <= 0x08 {
+                if let input = session.inputSession {
+                    input.handle(UnsafeRawBufferPointer(start: dataPtr, count: len))
+                }
+                session.stateLock.withLock { $0.lastInputActivityNs = DispatchTime.now().uptimeNanoseconds }
+                return
+            }
             guard session.reserveInboundDCBudget(bytes: len) else {
                 TailRTCSession.logger.warning(
                     "Dropping inbound DataChannel message (\(len) bytes): pending delivery ceiling reached"
@@ -403,7 +421,7 @@ final class TailRTCSession {
                     continue
                 }
 
-                let lastActivityNs = self.lastInboundActivityNs
+                let lastActivityNs = max(self.lastInboundActivityNs, self.stateLock.withLock { $0.lastInputActivityNs })
                 guard nowNs >= lastActivityNs else { continue }
                 let silentNs = nowNs - lastActivityNs
                 if sawPeerRTCP && silentNs >= Self.connectedInactivityTimeoutNs {
@@ -486,13 +504,14 @@ final class TailRTCSession {
         let wantHEVC: Bool
         if requestedRaw == "H265" || requestedRaw == "HEVC" {
             wantHEVC = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
-        } else if requestedRaw == "AUTO" && (preferredRaw == "H265" || preferredRaw == "HEVC") {
+        } else if requestedRaw == "AUTO" && (preferredRaw == "H265" || preferredRaw == "HEVC" || options.hdr) {
             wantHEVC = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
         } else {
             wantHEVC = false
         }
 
         tailrtc_set_preferred_codec(rtc, wantHEVC ? "H265" : "H264")
+        tailrtc_set_prefer_h265_main10(rtc, options.hdr && wantHEVC ? 1 : 0)
         tailrtc_set_tailscale_only(rtc, options.direct ? 0 : 1)
         if !options.direct {
             // Tie the media socket to the Tailscale interface, so that nothing arriving
@@ -517,10 +536,12 @@ final class TailRTCSession {
             throw MediaError("TailRTC failed to negotiate SDP offer (rc=\(rc)).")
         }
 
+        tailrtc_set_media_clock(rtc, DispatchTime.now().uptimeNanoseconds)
         var stats = tailrtc_stats_t()
         tailrtc_get_stats(rtc, &stats)
 
         let negotiatedHEVC = (stats.negotiated_codec == TAILRTC_CODEC_H265)
+        hdrNegotiated = options.hdr && negotiatedHEVC && stats.negotiated_h265_profile_id == 2
         let resolvedProfile: CFString
         let limits: CaptureLimits
         let encName: String
@@ -647,6 +668,19 @@ final class TailRTCSession {
         }
     }
 
+    @MainActor
+    @discardableResult
+    func sendDataChannelBinary(_ data: Data) -> Bool {
+        guard !closed, let activeRTC = rtc else { return false }
+        if data.isEmpty {
+            return tailrtc_send_datachannel_binary(activeRTC, nil, 0) == 0
+        }
+        return data.withUnsafeBytes { raw in
+            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return false }
+            return tailrtc_send_datachannel_binary(activeRTC, ptr, raw.count) == 0
+        }
+    }
+
     private func encoderSnapshot() -> (width: Int, height: Int, frames: Int, fps: Double, totalEncodeSec: Double, avgEncodeMs: Double, name: String) {
         statsLock.withLock { st in
             let elapsedSec = st.lastFrameUptimeNs > st.firstFrameUptimeNs
@@ -701,6 +735,7 @@ final class TailRTCSession {
         var result: [String: Any] = [
             "encoderImplementation": encSnap.name,
             "powerEfficientEncoder": true,
+            "hdr": encodeLock.withLock { vtEncoder != nil && vtColor == .hdr10 },
             "framesPerSecond": encSnap.fps,
             "frameWidth": encSnap.width,
             "frameHeight": encSnap.height,
@@ -733,6 +768,8 @@ final class TailRTCSession {
     func close() {
         guard !closed else { return }
         closed = true
+        inputSession?.stop()
+        inputSession = nil
         livenessTask?.cancel()
         livenessTask = nil
         endPacerSessionIfNeeded()
@@ -745,6 +782,7 @@ final class TailRTCSession {
         }
         let encoderToInvalidate: OwnedVTEncoder? = encodeLock.withLock {
             isClosed = true
+            videoEncoderGeneration &+= 1
             let enc = vtEncoder
             vtEncoder = nil
             return enc

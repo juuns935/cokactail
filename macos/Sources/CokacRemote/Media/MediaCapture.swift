@@ -25,6 +25,8 @@ struct CaptureLimits {
         183: .init(blockSize: 1, maxBlocksPerFrame: 35651584, maxBlocksPerSecond: 2139095040),
         186: .init(blockSize: 1, maxBlocksPerFrame: 35651584, maxBlocksPerSecond: 4278190080)
     ]
+
+    static let minHEVCLevel: Int = hevcLevels.keys.min()!
 }
 
 // Maximum macroblocks per picture and per second from H.264 Table A-1.
@@ -40,17 +42,25 @@ struct H264HighLevel {
         maxBlocks = frame
         maxBlocksPerSecond = second
     }
-    static let formats = [
-        "64001e": H264HighLevel(kVTProfileLevel_H264_High_3_0, 1620, 40500),
-        "64001f": H264HighLevel(kVTProfileLevel_H264_High_3_1, 3600, 108000),
-        "640020": H264HighLevel(kVTProfileLevel_H264_High_3_2, 5120, 216000),
-        "640028": H264HighLevel(kVTProfileLevel_H264_High_4_0, 8192, 245760),
-        "640029": H264HighLevel(kVTProfileLevel_H264_High_4_1, 8192, 245760),
-        "64002a": H264HighLevel(kVTProfileLevel_H264_High_4_2, 8704, 522240),
-        "640032": H264HighLevel(kVTProfileLevel_H264_High_5_0, 22080, 589824),
-        "640033": H264HighLevel(kVTProfileLevel_H264_High_5_1, 36864, 983040),
-        "640034": H264HighLevel(kVTProfileLevel_H264_High_5_2, 36864, 2073600)
+    static let levels: [Int: H264HighLevel] = [
+        0x1e: H264HighLevel(kVTProfileLevel_H264_High_3_0, 1620, 40500),
+        0x1f: H264HighLevel(kVTProfileLevel_H264_High_3_1, 3600, 108000),
+        0x20: H264HighLevel(kVTProfileLevel_H264_High_3_2, 5120, 216000),
+        0x28: H264HighLevel(kVTProfileLevel_H264_High_4_0, 8192, 245760),
+        0x29: H264HighLevel(kVTProfileLevel_H264_High_4_1, 8192, 245760),
+        0x2a: H264HighLevel(kVTProfileLevel_H264_High_4_2, 8704, 522240),
+        0x32: H264HighLevel(kVTProfileLevel_H264_High_5_0, 22080, 589824),
+        0x33: H264HighLevel(kVTProfileLevel_H264_High_5_1, 36864, 983040),
+        0x34: H264HighLevel(kVTProfileLevel_H264_High_5_2, 36864, 2073600),
+        0x3c: H264HighLevel(kVTProfileLevel_H264_High_AutoLevel, 139264, 4177920),
+        0x3d: H264HighLevel(kVTProfileLevel_H264_High_AutoLevel, 139264, 8355840),
+        0x3e: H264HighLevel(kVTProfileLevel_H264_High_AutoLevel, 139264, 16711680)
     ]
+
+    static func floorMatch(_ levelIdc: Int) -> H264HighLevel {
+        let key = levels.keys.filter { $0 <= levelIdc }.max() ?? levels.keys.min()!
+        return levels[key]!
+    }
 }
 
 final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
@@ -63,7 +73,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private var limits: CaptureLimits!
     private var maxSize: (width: Int, height: Int)?
     private var showCursor = false
-    private var queueWideGamut = false
+    private var queueColor: MediaColor = .standard
     private var queueColorTransition = false
     private(set) var displayID: CGDirectDisplayID = 0
     #if !COKACREMOTE_RELEASE_APP
@@ -72,6 +82,10 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     var didStop: (() -> Void)?
 
     // Capture-queue state.
+    private static let frameStatusKey: CFString = SCStreamFrameInfo.status.rawValue as CFString
+    #if !COKACREMOTE_RELEASE_APP
+    private static let frameDisplayTimeKey: CFString = SCStreamFrameInfo.displayTime.rawValue as CFString
+    #endif
     private static let settleIntervalsMs = [28, 35, 45, 55, 65, 80, 95, 110, 120]
     private static let initialDropRetryDelayMs = 30
     private static let postStopDropRetryDelayMs = 4
@@ -87,6 +101,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private var queueFps: Int = 60
     private var recentMotionIntervalMs: Int = 0
     private var settleFramesRemaining = 0
+    private var settleArmed = false
     private var settleTimer: DispatchSourceTimer?
     private var dropRetriesRemaining = 0
     private var dropRetryTimer: DispatchSourceTimer?
@@ -119,6 +134,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 
     @MainActor
     func detachStream() -> SCStream? {
+        transport.advanceVideoEncoderGeneration()
         let current = stream
         stream = nil
         config = nil
@@ -129,8 +145,9 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func resetFrameStateForRestart() {
+        transport.advanceVideoEncoderGeneration()
         queue.sync {
-            self.cancelSettleTimerLocked()
+            self.disarmSettleTimerLocked()
             self.cancelDropRetryTimerLocked()
             self.inPostStopPhase = false
             self.lastFrameWasMotion = false
@@ -173,8 +190,8 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             let initialDelayMs = self.postStopQuietDelayMsLocked()
             let delayMs = self.inPostStopPhase ? Self.postStopDropRetryDelayMs : initialDelayMs
             self.dropRetriesRemaining -= 1
-            self.settleTimer?.cancel()
-            self.settleTimer = nil
+            self.settleArmed = false
+            self.settleTimer?.schedule(deadline: .distantFuture)
             self.dropRetryTimer?.cancel()
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
             timer.schedule(deadline: .now() + .milliseconds(delayMs), leeway: .milliseconds(2))
@@ -209,10 +226,17 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         transport.pushVideoFrame(image, timestampNs: stampNs, forceKeyFrame: forceKeyFrame)
     }
 
+    private func disarmSettleTimerLocked() {
+        settleArmed = false
+        settleFramesRemaining = 0
+        settleTimer?.schedule(deadline: .distantFuture)
+    }
+
     private func cancelSettleTimerLocked() {
+        settleArmed = false
+        settleFramesRemaining = 0
         settleTimer?.cancel()
         settleTimer = nil
-        settleFramesRemaining = 0
     }
 
     private func cancelDropRetryTimerLocked() {
@@ -220,24 +244,15 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         dropRetryTimer = nil
     }
 
-    private func scheduleNextSettleLocked() {
-        settleTimer?.cancel()
-        settleTimer = nil
-        guard settleFramesRemaining > 0, lastPixelBuffer != nil else {
-            settleFramesRemaining = 0
-            return
-        }
-        let step = Self.settleIntervalsMs.count - settleFramesRemaining
-        let delayMs = step == 0
-            ? max(Self.settleIntervalsMs[0], postStopQuietDelayMsLocked())
-            : Self.settleIntervalsMs[step]
+    private func ensureSettleTimerLocked() -> DispatchSourceTimer {
+        if let timer = settleTimer { return timer }
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + .milliseconds(delayMs), leeway: .milliseconds(5))
+        timer.schedule(deadline: .distantFuture)
         timer.setEventHandler { [weak self] in
             guard let self else { return }
-            self.settleTimer = nil
+            guard self.settleArmed else { return }
             guard self.settleFramesRemaining > 0, let image = self.lastPixelBuffer else {
-                self.settleFramesRemaining = 0
+                self.disarmSettleTimerLocked()
                 return
             }
             self.settleFramesRemaining -= 1
@@ -246,10 +261,26 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             self.pushFrameLocked(image, timestampNs: Self.monotonicHostNs(), forceKeyFrame: false)
             if self.settleFramesRemaining > 0 {
                 self.scheduleNextSettleLocked()
+            } else {
+                self.disarmSettleTimerLocked()
             }
         }
-        settleTimer = timer
         timer.resume()
+        settleTimer = timer
+        return timer
+    }
+
+    private func scheduleNextSettleLocked() {
+        guard settleFramesRemaining > 0, lastPixelBuffer != nil else {
+            disarmSettleTimerLocked()
+            return
+        }
+        let step = Self.settleIntervalsMs.count - settleFramesRemaining
+        let delayMs = step == 0
+            ? max(Self.settleIntervalsMs[0], postStopQuietDelayMsLocked())
+            : Self.settleIntervalsMs[step]
+        settleArmed = true
+        ensureSettleTimerLocked().schedule(deadline: .now() + .milliseconds(delayMs), leeway: .milliseconds(5))
     }
 
     init(transport: TailRTCSession) {
@@ -259,6 +290,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     @MainActor
     func prepare(displayID: CGDirectDisplayID, fps: Int, limits: CaptureLimits,
                  maxSize: (width: Int, height: Int)? = nil, showCursor: Bool = false) async throws {
+        let generation = transport.advanceVideoEncoderGeneration()
         self.fps = fps
         queue.sync {
             self.queueFps = max(1, fps)
@@ -275,21 +307,24 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let (pixelWidth, pixelHeight) = Self.pixelSize(for: display, filter: filter, displayID: displayID)
-        let wideGamut = Self.isWideGamutDisplay(displayID)
+        let color = MediaColor.capture(displayID: displayID, hdr: transport.hdrNegotiated)
         let config = SCStreamConfiguration()
         nativePixelSize = (pixelWidth, pixelHeight)
         applyFittedSize(to: config)
-        config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        config.colorSpaceName = wideGamut ? CGColorSpace.displayP3 : CGColorSpace.sRGB
-        config.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
+        color.apply(to: config)
         config.minimumFrameInterval = Self.minimumFrameInterval(for: fps)
         config.queueDepth = 6
         config.showsCursor = showCursor
+        let width = config.width, height = config.height
+        let transport = self.transport
+        DispatchQueue.global(qos: .userInteractive).async {
+            transport.prepareVideoEncoder(width: width, height: height, color: color, generation: generation)
+        }
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         let streamID = ObjectIdentifier(stream)
         queue.sync {
             self.activeStreamID = streamID
-            self.queueWideGamut = wideGamut
+            self.queueColor = color
             self.queueColorTransition = false
         }
         do {
@@ -309,31 +344,6 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         self.config = config
         self.stream = stream
-    }
-
-    static func isWideGamutDisplay(_ displayID: CGDirectDisplayID) -> Bool {
-        CGDisplayCopyColorSpace(displayID).isWideGamutRGB
-    }
-
-    private static func tagColorSpace(_ pixelBuffer: CVPixelBuffer, wideGamut: Bool) {
-        CVBufferSetAttachment(
-            pixelBuffer,
-            kCVImageBufferColorPrimariesKey,
-            wideGamut ? kCVImageBufferColorPrimaries_P3_D65 : kCVImageBufferColorPrimaries_ITU_R_709_2,
-            .shouldPropagate
-        )
-        CVBufferSetAttachment(
-            pixelBuffer,
-            kCVImageBufferTransferFunctionKey,
-            kCVImageBufferTransferFunction_sRGB,
-            .shouldPropagate
-        )
-        CVBufferSetAttachment(
-            pixelBuffer,
-            kCVImageBufferYCbCrMatrixKey,
-            kCVImageBufferYCbCrMatrix_ITU_R_709_2,
-            .shouldPropagate
-        )
     }
 
     @MainActor
@@ -409,13 +419,13 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let (pixelWidth, pixelHeight) = Self.pixelSize(for: display, filter: filter, displayID: displayID)
-        let wideGamut = Self.isWideGamutDisplay(displayID)
-        let prevColorSpaceName = config.colorSpaceName
-        let prevWideGamut = prevColorSpaceName == CGColorSpace.displayP3
-        let gamutChanged = wideGamut != prevWideGamut
+        let color = MediaColor.capture(displayID: displayID, hdr: transport.hdrNegotiated)
+        let previousColor = MediaColor(configuration: config)
+        let gamutChanged = color != previousColor
+        transport.advanceVideoEncoderGeneration()
         nativePixelSize = (pixelWidth, pixelHeight)
         applyFittedSize(to: config)
-        config.colorSpaceName = wideGamut ? CGColorSpace.displayP3 : CGColorSpace.sRGB
+        color.apply(to: config)
         if gamutChanged {
             queue.sync { self.queueColorTransition = true }
         }
@@ -424,7 +434,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             try await stream.updateConfiguration(config)
             if gamutChanged {
                 queue.sync {
-                    self.queueWideGamut = wideGamut
+                    self.queueColor = color
                     self.queueColorTransition = false
                     self.firstPictureBuffer = nil
                     self.lastPixelBuffer = nil
@@ -432,7 +442,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
                 }
             }
         } catch {
-            config.colorSpaceName = prevColorSpaceName
+            previousColor.apply(to: config)
             if gamutChanged {
                 queue.sync { self.queueColorTransition = false }
             }
@@ -449,14 +459,14 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let (pixelWidth, pixelHeight) = Self.pixelSize(for: display, filter: filter, displayID: newDisplayID)
-        let wideGamut = Self.isWideGamutDisplay(newDisplayID)
+        let color = MediaColor.capture(displayID: newDisplayID, hdr: transport.hdrNegotiated)
         let prevDisplayID = self.displayID
         let prevNativeSize = self.nativePixelSize
         let prevFps = self.fps
         let prevShowsCursor = config.showsCursor
-        let prevColorSpaceName = config.colorSpaceName
-        let prevWideGamut = prevColorSpaceName == CGColorSpace.displayP3
-        let gamutChanged = wideGamut != prevWideGamut
+        let previousColor = MediaColor(configuration: config)
+        let gamutChanged = color != previousColor
+        transport.advanceVideoEncoderGeneration()
         self.displayID = newDisplayID
         self.nativePixelSize = (pixelWidth, pixelHeight)
         if let fps {
@@ -467,7 +477,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             self.showCursor = showCursor
             config.showsCursor = showCursor
         }
-        config.colorSpaceName = wideGamut ? CGColorSpace.displayP3 : CGColorSpace.sRGB
+        color.apply(to: config)
         applyFittedSize(to: config)
         if gamutChanged {
             queue.sync { self.queueColorTransition = true }
@@ -477,11 +487,11 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             try await stream.updateConfiguration(config)
             configUpdated = true
             queue.sync {
-                self.queueWideGamut = wideGamut
+                self.queueColor = color
                 self.queueColorTransition = false
                 self.queueFps = max(1, self.fps)
                 self.recentMotionIntervalMs = 0
-                self.cancelSettleTimerLocked()
+                self.disarmSettleTimerLocked()
                 self.cancelDropRetryTimerLocked()
                 self.firstPictureBuffer = nil
                 self.lastPixelBuffer = nil
@@ -497,26 +507,26 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             config.showsCursor = prevShowsCursor
             applyFittedSize(to: config)
             if configUpdated {
-                let appliedColorSpaceName = config.colorSpaceName
-                config.colorSpaceName = prevColorSpaceName
+                let appliedColor = MediaColor(configuration: config)
+                previousColor.apply(to: config)
                 if gamutChanged {
                     queue.sync { self.queueColorTransition = true }
                 }
                 do {
                     try await stream.updateConfiguration(config)
                     queue.sync {
-                        self.queueWideGamut = prevWideGamut
+                        self.queueColor = previousColor
                         self.queueColorTransition = false
                         self.firstPictureBuffer = nil
                         self.lastPixelBuffer = nil
                         self.forceNextKeyframe = true
                     }
                 } catch {
-                    config.colorSpaceName = appliedColorSpaceName
+                    appliedColor.apply(to: config)
                     queue.sync { self.queueColorTransition = false }
                 }
             } else {
-                config.colorSpaceName = prevColorSpaceName
+                previousColor.apply(to: config)
                 if gamutChanged {
                     queue.sync { self.queueColorTransition = false }
                 }
@@ -526,8 +536,11 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     @MainActor
-    func update(fps: Int? = nil, showCursor: Bool? = nil) async throws {
+    func update(fps: Int? = nil, showCursor: Bool? = nil,
+                updateMaxSize: Bool = false, maxSize: (width: Int, height: Int)? = nil) async throws {
+        if updateMaxSize { self.maxSize = maxSize }
         if let fps {
+            transport.advanceVideoEncoderGeneration()
             self.fps = fps
             queue.sync {
                 self.queueFps = max(1, fps)
@@ -538,8 +551,8 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             self.showCursor = showCursor
         }
         guard let stream, let config else { return }
+        if fps != nil || updateMaxSize { applyFittedSize(to: config) }
         if let fps {
-            applyFittedSize(to: config)
             config.minimumFrameInterval = Self.minimumFrameInterval(for: fps)
         }
         if let showCursor {
@@ -572,7 +585,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             settleFramesRemaining = Self.settleIntervalsMs.count
             scheduleNextSettleLocked()
         } else {
-            cancelSettleTimerLocked()
+            disarmSettleTimerLocked()
         }
         let keyframe = forceKeyFrame || forceNextKeyframe
         forceNextKeyframe = false
@@ -582,13 +595,31 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         guard activeStreamID == ObjectIdentifier(stream), !queueColorTransition else { return }
         guard type == .screen, sample.isValid,
-              let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
-                as? [[SCStreamFrameInfo: Any]], let status = attachments.first?[.status] as? Int else { return }
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false),
+              CFArrayGetCount(attachments) > 0,
+              let dictPtr = CFArrayGetValueAtIndex(attachments, 0) else { return }
+        let dict = Unmanaged<CFDictionary>.fromOpaque(dictPtr).takeUnretainedValue()
+        let statusKeyPtr = Unmanaged.passUnretained(Self.frameStatusKey).toOpaque()
+        guard let statusValPtr = CFDictionaryGetValue(dict, statusKeyPtr),
+              CFGetTypeID(Unmanaged<CFTypeRef>.fromOpaque(statusValPtr).takeUnretainedValue()) == CFNumberGetTypeID() else { return }
+        let statusNum = Unmanaged<CFNumber>.fromOpaque(statusValPtr).takeUnretainedValue()
+        var status = 0
+        guard CFNumberGetValue(statusNum, .nsIntegerType, &status) else { return }
         let stamp = CMTimeConvertScale(sample.presentationTimeStamp, timescale: 1_000_000_000, method: .default)
         #if !COKACREMOTE_RELEASE_APP
         let entered = trace == nil ? 0 : FrameTrace.nowMs
-        let displayed = trace.flatMap { _ in attachments.first?[.displayTime] as? UInt64 }
-            .map { CMClockMakeHostTimeFromSystemUnits($0).seconds * 1000 } ?? 0
+        var displayed: Double = 0
+        if trace != nil {
+            let displayTimeKeyPtr = Unmanaged.passUnretained(Self.frameDisplayTimeKey).toOpaque()
+            if let dtValPtr = CFDictionaryGetValue(dict, displayTimeKeyPtr),
+               CFGetTypeID(Unmanaged<CFTypeRef>.fromOpaque(dtValPtr).takeUnretainedValue()) == CFNumberGetTypeID() {
+                let dtNum = Unmanaged<CFNumber>.fromOpaque(dtValPtr).takeUnretainedValue()
+                var hostTime: Int64 = 0
+                if CFNumberGetValue(dtNum, .sInt64Type, &hostTime) {
+                    displayed = CMClockMakeHostTimeFromSystemUnits(UInt64(bitPattern: hostTime)).seconds * 1000
+                }
+            }
+        }
         #endif
         switch SCFrameStatus(rawValue: status) {
         case .complete, .started:
@@ -598,7 +629,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
                 #endif
                 return
             }
-            Self.tagColorSpace(image, wideGamut: queueWideGamut)
+            queueColor.tag(image)
             if awaitingFirstPicture { firstPictureBuffer = image }
             handleCapturedFrameLocked(image, timestampNs: stamp.value, forceKeyFrame: false)
         case .idle:
@@ -612,7 +643,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             forceNextKeyframe = false
             pushFrameLocked(image, timestampNs: stamp.value, forceKeyFrame: keyframe)
         default:
-            cancelSettleTimerLocked()
+            disarmSettleTimerLocked()
             cancelDropRetryTimerLocked()
             firstPictureBuffer = nil
             lastPixelBuffer = nil

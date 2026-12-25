@@ -70,7 +70,7 @@ enum InputSourceSwitcher {
         return list as! [TISInputSource]
     }
 
-    private static func isASCIICapable(_ source: TISInputSource) -> Bool {
+    nonisolated static func isASCIICapable(_ source: TISInputSource) -> Bool {
         guard let value = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsASCIICapable) else { return false }
         return CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(value).takeUnretainedValue())
     }

@@ -63,14 +63,6 @@ REPO_URL=https://github.com/kstost/cokactail
 
 fail() { echo "error: $*" >&2; exit 1; }
 
-# SwiftPM may rewrite its lock file while building without the optional WebRTC test
-# dependency. That is not a source change, so put the committed file back.
-restore_lockfile() {
-  if [[ -n "$(git status --porcelain -- macos/Package.resolved)" ]]; then
-    git checkout -q -- macos/Package.resolved
-  fi
-}
-
 # ---- 1. Checks, before anything slow ----
 [[ "$(uname -s)" == "Darwin" ]] || fail "this script builds the macOS app and must run on a Mac"
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail "not inside a git repository"
@@ -117,8 +109,7 @@ echo "Notarizing with the profile: $NOTARY_PROFILE"
 # ---- 3. Tests ----
 if [[ "${SKIP_TESTS:-0}" != "1" ]]; then
   ./tailrtc/scripts/build_mbedtls_min.sh
-  COKACREMOTE_SKIP_WEBRTC=1 swift test --package-path macos --filter HostHTTPServerTests
-  restore_lockfile
+  swift test --package-path macos --filter HostHTTPServerTests
 fi
 
 # ---- 4. Build, sign, notarize, DMG ----
@@ -138,7 +129,6 @@ for doc in LICENSE NOTICE.md THIRD_PARTY_LICENSES.md; do
     fail "$doc is missing from the app bundle; every copy must carry its license and notices"
 done
 # A release build must be the one this commit describes.
-restore_lockfile
 if [[ "${ALLOW_DIRTY:-0}" != "1" ]] && [[ -n "$(git status --porcelain)" ]]; then
   git status --short >&2
   fail "the build changed tracked files; the release would not match commit ${COMMIT:0:7}"

@@ -1,7 +1,8 @@
-import { api, login, logout, sessionHeaders } from './api.js';
+import { api, readStorage, removeStorage, sessionHeaders, writeStorage } from './api.js';
 import { copyTextToClipboard } from './clipboard-data.js';
-import { getLanguage, t } from './i18n.js';
-import { formatNetworkPath } from './panels.js';
+import { getLanguage, localizeError, t } from './i18n.js';
+import { formatNetworkPath, initConnectionAuth } from './panels.js';
+import { initPasswordAuth, needsPassword } from './password.js';
 
 export const $ = (id) => document.getElementById(id);
 
@@ -109,10 +110,12 @@ export function resolveSlowConnectActions({
 } = {}) {
   const iceReady = ice === 'connected' || ice === 'completed';
   const decodeStalled = iceReady && pkts > 0 && decoded === 0;
+  const isHevc = /h265|hevc/i.test(codecMime || '') || (!codecMime && codecPref === 'H265');
   const alreadyH264 = codecPref === 'H264' || /h264/i.test(codecMime || '');
+  const showFallbackH264 = Boolean(decodeStalled && isHevc && canH264 && !alreadyH264);
   return {
-    showDataSaver: !dataSaver,
-    showFallbackH264: Boolean(decodeStalled && canH264 && !alreadyH264),
+    showDataSaver: !dataSaver && !showFallbackH264,
+    showFallbackH264,
   };
 }
 
@@ -132,6 +135,7 @@ export function resolveHostCaptureCause(status) {
     return {
       code: 'session-locked',
       message: t('conn.sessionLocked'),
+      canUnlock: status.canUnlock === true,
       rawError: typeof status.lastSessionError === 'string' ? status.lastSessionError : '',
     };
   }
@@ -139,11 +143,6 @@ export function resolveHostCaptureCause(status) {
 }
 
 let activeTouchCursorShape = 'default';
-let activeOverlay = null;
-
-export function getOverlay() {
-  return activeOverlay;
-}
 
 export function setTouchCursorShape(shape) {
   const touchCursor = $('touchCursor');
@@ -191,8 +190,12 @@ export function initOverlay({
   load,
 } = {}) {
   let hostUpdating = false;
-  let completedUpdateVersion = sessionStorage.getItem('cokacremote-updated-version');
-  sessionStorage.removeItem('cokacremote-updated-version');
+  let terminalUpdate = false;
+  let initialVersion;
+  let expectedVersion;
+  const UPDATED_VERSION_KEY = 'cokacremote-updated-version';
+  let completedUpdateVersion = readStorage('sessionStorage', UPDATED_VERSION_KEY);
+  removeStorage('sessionStorage', UPDATED_VERSION_KEY);
   let updatePollTimer;
   let updatePollGeneration = 0;
   let hudTimer;
@@ -258,36 +261,56 @@ export function initOverlay({
   const receiveHostUpdate = (update) => {
     const panels = getPanels();
     panels.refreshUpdate(update);
-    if (hostUpdating && ['error', 'available', 'idle'].includes(update?.state)) {
+    if (hostUpdating || terminalUpdate) {
+      if (update?.available && (!expectedVersion || update.available.localeCompare(expectedVersion, undefined, { numeric: true }) > 0)) {
+        expectedVersion = update.available;
+        writeStorage('sessionStorage', UPDATED_VERSION_KEY, expectedVersion);
+      }
+      const runningVersion = update?.current;
+      if (runningVersion && ((initialVersion && runningVersion !== initialVersion) ||
+          (expectedVersion && runningVersion.localeCompare(expectedVersion, undefined, { numeric: true }) >= 0))) {
+        writeStorage('sessionStorage', UPDATED_VERSION_KEY, runningVersion);
+        location.reload();
+        return true;
+      }
+    }
+    if ((hostUpdating && ['error', 'available', 'idle'].includes(update?.state)) ||
+        (terminalUpdate && ['error', 'idle'].includes(update?.state))) {
+      terminalUpdate = false;
       hostUpdating = false;
       ++updatePollGeneration;
       clearTimeout(updatePollTimer);
-      sessionStorage.removeItem('cokacremote-updated-version');
+      removeStorage('sessionStorage', UPDATED_VERSION_KEY);
       completedUpdateVersion = null;
       const session = getCurrent();
       if (session?.pc.connectionState === 'connected') {
         $('connection').hidden = true;
         $('connectionSub').hidden = true;
         session.armFirstFrameWatchdog?.();
-      } else showConnection(t('update.failed'), true, {
+      } else showConnection(update.error ? localizeError(update.error) : t('update.failed'), true, {
         context: 'Host update',
         error: update.error || 'Update failed',
       });
-      if (update.state === 'error') getTransfer().showToast(update.error || t('update.failed'), 5000);
+      if (update.state === 'error') getTransfer().showToast(update.error ? localizeError(update.error) : t('update.failed'), 5000);
       return;
     }
-    if (update?.state !== 'installing' || hostUpdating) return;
+    const installing = update?.state === 'installing';
+    if (hostUpdating || (!installing && (!update?.launching || terminalUpdate))) return;
+    terminalUpdate = !installing;
     panels.closePanel();
-    sessionStorage.setItem('cokacremote-updated-version', update.available || '');
-    showConnection(t('update.reconnectingTitle', { version: update.available || '' }));
-    hostUpdating = true;
-    $('connectionSub').textContent = t('update.reconnectingSub');
-    $('connectionSub').hidden = false;
-    const expectedVersion = update.available;
+    writeStorage('sessionStorage', UPDATED_VERSION_KEY, update.available || '');
+    if (installing) {
+      showConnection(t('update.reconnectingTitle', { version: update.available || '' }));
+      hostUpdating = true;
+      $('connectionSub').textContent = t('update.reconnectingSub');
+      $('connectionSub').hidden = false;
+    }
+    initialVersion = update.current;
+    expectedVersion = update.available;
     const pollGeneration = ++updatePollGeneration;
-    const deadline = Date.now() + 45000;
+    const deadline = terminalUpdate ? Infinity : Date.now() + 45000;
     const poll = async () => {
-      if (!hostUpdating || pollGeneration !== updatePollGeneration) return;
+      if ((!hostUpdating && !terminalUpdate) || pollGeneration !== updatePollGeneration) return;
       const remaining = deadline - Date.now();
       if (remaining <= 0) {
         hostUpdating = false;
@@ -299,20 +322,16 @@ export function initOverlay({
       }
       try {
         const response = await fetch('/api/status', { headers: sessionHeaders(), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(Math.min(remaining, 2000)) });
-        if (!hostUpdating || pollGeneration !== updatePollGeneration) return;
+        if ((!hostUpdating && !terminalUpdate) || pollGeneration !== updatePollGeneration) return;
         if (response.status === 401) { location.reload(); return; }
         if (response.ok) {
           const status = await response.json();
-          if (!hostUpdating || pollGeneration !== updatePollGeneration) return;
-          if (expectedVersion && status.update?.current === expectedVersion) {
-            location.reload();
-            return;
-          }
-          receiveHostUpdate(status.update);
+          if ((!hostUpdating && !terminalUpdate) || pollGeneration !== updatePollGeneration) return;
+          if (receiveHostUpdate(status.update)) return;
         }
       } catch {}
-      if (hostUpdating && pollGeneration === updatePollGeneration) {
-        updatePollTimer = setTimeout(poll, Math.min(350, Math.max(0, deadline - Date.now())));
+      if ((hostUpdating || terminalUpdate) && pollGeneration === updatePollGeneration) {
+        updatePollTimer = setTimeout(poll, Math.min(terminalUpdate ? 2000 : 350, Math.max(0, deadline - Date.now())));
       }
     };
     updatePollTimer = setTimeout(poll, 400);
@@ -390,7 +409,7 @@ export function initOverlay({
         }
         return;
       }
-      if (curSession.id) {
+      if (curSession.id && curSession.pc.connectionState === 'connected') {
         const nowMs = Date.now();
         if (hudPathSession !== curSession || nowMs - hudPathFetchedAt >= 5000) {
           hudPathSession = curSession;
@@ -401,7 +420,15 @@ export function initOverlay({
               hudPath = rec.networkPath || '';
               setRevealRelayState(hudPath);
             })
-            .catch(() => {});
+            .catch(async (error) => {
+              if (error.status !== 404 || getCurrent() !== curSession) return;
+              const cause = await probeHostCaptureCause(true);
+              if (!cause || getCurrent() !== curSession) return;
+              session?.stopSession();
+              showConnection(cause.message, true, {
+                context: 'WebRTC session', hostErrorCode: cause.code, hostError: cause.rawError,
+              });
+            });
         }
       }
       try {
@@ -470,7 +497,10 @@ export function initOverlay({
           }
         }
         if (!getPrefs()?.hud) return;
-        const relayLabel = hudPath.startsWith('relay:') ? formatNetworkPath(hudPath) : null;
+        const relayLabel =
+          hudPath.startsWith('relay:') || hudPath === 'peer-relay'
+            ? formatNetworkPath(hudPath)
+            : null;
         const parts = [
           codec?.mimeType ? codec.mimeType.split('/')[1]?.toUpperCase() : null,
           fps !== null ? fps + ' fps' : null,
@@ -534,8 +564,11 @@ export function initOverlay({
     $('connection').hidden = false;
     $('connection').classList.toggle('failed', failed);
     $('connectionTitle').textContent = title;
+    $('unlockForm').reset();
+    $('unlockForm').hidden = true;
     $('authForm').hidden = true;
     $('authError').hidden = true;
+    $('passwordForm').hidden = true;
     $('switchDirection').hidden = true;
     $('keepDirection').hidden = true;
     $('addVirtualButton').hidden = true;
@@ -558,6 +591,8 @@ export function initOverlay({
           $('connectionTitle').textContent = cause.message;
           $('dataSaverButton').hidden = true;
           $('fallbackH264Button').hidden = true;
+          $('reconnect').hidden = false;
+          if (cause.code === 'session-locked') showLocked(cause.canUnlock);
           if (lastAIDiag === aiDiag) {
             lastAIDiag = { ...aiDiag, hostErrorCode: cause.code, hostError: cause.rawError };
           }
@@ -628,6 +663,10 @@ export function initOverlay({
         : { showDataSaver: false, showFallbackH264: false };
       $('dataSaverButton').hidden = !actions.showDataSaver;
       $('fallbackH264Button').hidden = !actions.showFallbackH264;
+      if (actions.showFallbackH264) {
+        lastAIDiag = { context: 'WebRTC video stream', error: 'HEVC video received but no frames decoded' };
+        $('copyForAI').hidden = false;
+      }
     };
     slowConnectTimer = setTimeout(() => {
       slowConnectTimer = null;
@@ -636,63 +675,9 @@ export function initOverlay({
     }, 4000);
   };
 
-  // Password strings are bundled here because locale packs are fetched by hash.
-  let ko = false;
-  let passwordMode = false;
-  const showAuth = (code = '', message = '') => {
-    code = code || '';
-    ko = getLanguage() === 'ko';
-    passwordMode = code.startsWith('password-') || Boolean(Object.keys(sessionHeaders()).length);
-    if (passwordMode) logout();
-    const prompt = ko ? '원격 접속 비밀번호를 입력하세요' : 'Enter the remote password';
-    const label = passwordMode ? (ko ? '비밀번호' : 'Password') : t('conn.authPlaceholder');
-    showConnection(passwordMode ? prompt : t('conn.authPrompt'), true);
-    $('reconnect').hidden = true;
-    $('authForm').hidden = false;
-    $('authToken').placeholder = label;
-    $('authToken').setAttribute('aria-label', label);
-    $('authToken').value = '';
-    $('authToken').autocomplete = passwordMode ? 'off' : 'current-password';
-    if (code === 'password-unset') {
-      message = ko ? '호스트에 원격 접속 비밀번호가 없습니다. 호스트의 CokacRemote 창에서 먼저 설정하세요.'
-                   : 'This host has no remote password yet. Set one in the CokacRemote window on the host first.';
-    }
-    $('authError').textContent = message;
-    $('authError').hidden = !message;
-    $('authSubmit').disabled = false;
-    if (passwordMode) {
-      $('logout').hidden = true;
-      $('logout').title = ko ? '로그아웃' : 'Log out';
-      $('logout').setAttribute('aria-label', $('logout').title);
-      $('authSubmit').textContent = ko ? '접속' : 'Connect';
-    }
-    setTimeout(() => $('authToken').focus(), 0);
-  };
-
-  $('authForm').onsubmit = async (event) => {
-    event.preventDefault();
-    const token = passwordMode ? $('authToken').value : $('authToken').value.trim();
-    if (!token || $('authSubmit').disabled) return;
-    $('authToken').value = '';
-    $('authSubmit').disabled = true;
-    $('authError').hidden = true;
-    try {
-      if (passwordMode) {
-        if (!await login(token)) return;
-      } else {
-        await api('/api/auth', 'POST', { token });
-      }
-      showConnection(t('conn.connecting'));
-      await load();
-    } catch (error) {
-      if (!passwordMode) return showAuth('', error.message || t('conn.badToken'));
-      let message = ko ? '연결하지 못했습니다. HTTPS 연결을 확인하세요.' : 'Login failed. Check the HTTPS connection.';
-      if (error.code === 'password-invalid') message = ko ? '비밀번호가 올바르지 않습니다.' : 'Incorrect password.';
-      if (error.code === 'password-busy') message = ko ? '호스트가 바쁩니다. 잠시 후 다시 시도하세요.' : 'The host is busy. Try again shortly.';
-      if (error.code === 'password-wait') message = ko ? `${error.wait}초 후 다시 시도하세요.` : `Try again in ${error.wait} seconds.`;
-      showAuth(error.code || 'password-required', message);
-    }
-  };
+  const { showAuth: showAccessCode, showLocked } = initConnectionAuth({ showConnection, getHost, load });
+  const showPassword = initPasswordAuth({ showConnection, load });
+  const showAuth = (code) => (needsPassword(code) ? showPassword(code) : showAccessCode());
 
   $('copyForAI').onclick = async () => {
     const diag = lastAIDiag;
@@ -720,7 +705,7 @@ export function initOverlay({
     if (getPrefs?.()) refreshHud();
   });
 
-  activeOverlay = {
+  return {
     get hostUpdating() {
       return hostUpdating;
     },
@@ -735,8 +720,8 @@ export function initOverlay({
     clearSlowConnect,
     startSlowConnectDiag,
     showAuth,
+    showLocked,
     subscribeRtcStats,
     getLatestRtcStats,
   };
-  return activeOverlay;
 }

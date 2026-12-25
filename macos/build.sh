@@ -79,7 +79,6 @@ if [[ "$configuration" == "release" ]]; then
     fi
     rm -rf "$ld_probe_dir"
 fi
-export COKACREMOTE_SKIP_WEBRTC=1
 swift build -c "$configuration" --arch "$arch" --product CokacRemote "${build_flags[@]}"
 products=$(swift build -c "$configuration" --arch "$arch" --show-bin-path)
 app="$PWD/.build/CokacRemote.app"

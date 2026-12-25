@@ -27,7 +27,7 @@ The macOS host keeps a record of who reached it and when, so that sign-in attemp
 
 ## Platform Coverage
 
-CokacRemote is a macOS host only, and everything above describes that host. The Windows and Linux hosts of upstream TailRemote are not part of this project; their sources were removed in 1.3.0.
+CokacRemote is a macOS host only, and everything above describes that host. The Linux host of upstream TailRemote is not part of this project. `windows/` holds the unmodified Windows host of TailRemote v2.5.0, which has **no remote password** and none of the other protections described here; do not use a build of it as CokacRemote.
 
 ## Releases, Updates & Privacy
 

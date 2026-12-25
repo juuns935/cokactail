@@ -38,14 +38,19 @@ SIGN_IDENTITY="CokacRemote Local Signing"
 
 macOS asks one last time when you switch from an ad hoc build, or from a build with another signer. If the old entry is on but has no effect, remove it in System Settings and add the app again.
 
-### Slim WebRTC Source Build (macOS Benchmark / Receiver Harness Only)
-The production build uses the in-tree C `tailrtc/` engine. If you want to run the macOS head-to-head `MediaTransport` benchmark against libwebrtc M158 as a reference receiver:
+---
+
+## Merging a TailRemote release
+
+This fork renamed TailRemote's files and identifiers, so a plain `git merge` of a TailRemote tag conflicts almost everywhere. `scripts/import-tailremote.sh` commits the release with this fork's names first, on top of the previous import; merging that commit only brings what TailRemote changed since.
 
 ```sh
-# macOS: build slim WebRTC.xcframework for the reference receiver / benchmark harness
-./scripts/webrtc/build-macos.sh
-COKACREMOTE_WEBRTC_LOCAL_PATH=/path/to/WebRTC.xcframework swift test --package-path macos
+git fetch https://github.com/LewisOrton/tailremote.git refs/tags/vX.Y.Z:refs/tailremote/vX.Y.Z
+previous=$(git log -1 --grep='^Import TailRemote' --format=%H)
+git merge "$(scripts/import-tailremote.sh refs/tailremote/vX.Y.Z "$previous")"
 ```
+
+Look at more than the conflicts: new TailRemote code can announce the host on the LAN, turn on Direct Network, contact an update server, or add a request without the `X-CokacRemote-Session` header, and all of that merges silently. `windows/` is imported with its original names until this fork changes it (`RAW` in the script).
 
 ---
 

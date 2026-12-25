@@ -4,18 +4,17 @@ on:
   push:
     branches:
       - main
+      - juuns935/integration
     paths:
       - 'web/**'
       - 'scripts/minify-web.py'
       - 'scripts/minify_web_assets.py'
-      - 'tests/*.test.mjs'
-      - 'tests/clipboard-harness.mjs'
-      - 'tests/input-harness.mjs'
+      - 'tests/*.mjs'
       - 'tests/web_smoke.py'
-      - 'tests/e2e/smoke/cdp.py'
-      - 'tests/e2e/smoke/web_harness.py'
-      - 'tests/e2e/smoke/__init__.py'
-      - 'tests/macos/test_release_contract.py'
+      - 'tests/e2e/smoke/*'
+      - 'tests/e2e/datachannel-recovery.test.mjs'
+      - 'tests/media/**'
+      - 'tests/macos/**'
       - 'tailrtc/**'
       - 'macos/**'
       - 'shared/**'
@@ -93,7 +92,7 @@ jobs:
                 web=true
                 macos=true
                 ;;
-              tests/*.test.mjs|tests/clipboard-harness.mjs|tests/input-harness.mjs|tests/web_smoke.py|tests/e2e/smoke/*)
+              tests/*.mjs|tests/web_smoke.py|tests/e2e/smoke/*|tests/e2e/datachannel-recovery.test.mjs)
                 web=true
                 ;;
               tailrtc/*)
@@ -124,6 +123,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - name: Install pinned web minifiers
+        run: npm install -g --ignore-scripts esbuild@0.28.2 terser@5.44.1
+
       - name: Check web minifier
         run: python3 scripts/minify-web.py --check
 
@@ -132,6 +134,11 @@ jobs:
 
       - name: Run headless Chromium web smoke test
         run: python3 tests/web_smoke.py
+
+      - name: Run Chromium DataChannel recovery E2E
+        env:
+          WEB_E2E_CHROME: /usr/bin/google-chrome
+        run: node --test tests/e2e/datachannel-recovery.test.mjs
 
   tailrtc-tests:
     name: TailRTC C Unit Tests (ASan/UBSan)
@@ -184,9 +191,7 @@ jobs:
         run: ./tailrtc/scripts/build_mbedtls_min.sh
 
       - name: Run macOS HostHTTPServerTests
-        env:
-          COKACREMOTE_SKIP_WEBRTC: '1'
-        run: swift test --package-path macos --disable-automatic-resolution --filter HostHTTPServerTests
+        run: swift test --package-path macos --filter HostHTTPServerTests
 
       - name: Run macOS release contract tests
         run: python3 -m unittest -v tests/macos/test_release_contract.py

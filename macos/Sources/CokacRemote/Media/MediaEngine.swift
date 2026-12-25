@@ -8,6 +8,7 @@ struct MediaTransportOfferOptions {
     var maxBitrateMbps: Int? = nil
     var codec: String? = nil
     var preferredCodec: String? = nil
+    var hdr: Bool = false
     var hevcLevel: Int? = nil
     var audio: Bool = false
     var hostIPs: [String]
@@ -229,7 +230,7 @@ final class MediaEngine {
     }
 
     func answer(sdp: String, displayID: CGDirectDisplayID, fps: Int, maxBitrateMbps: Int? = nil, showCursor: Bool = false, codec: String?,
-                preferredCodec: String? = nil, hevcLevel: Int? = nil, maxCaptureSize: (width: Int, height: Int)? = nil, audio: Bool, hostIPs: [String], viewer: TSAccess.Node?, direct: Bool = false, ownerClientIP: String? = nil, switchDirection: Bool, clientID: String? = nil, trace: Bool = false, grant: RemoteGrant? = nil) async throws -> (sessionID: String, sdp: String) {
+                preferredCodec: String? = nil, hdr: Bool = false, hevcLevel: Int? = nil, maxCaptureSize: (width: Int, height: Int)? = nil, audio: Bool, hostIPs: [String], viewer: TSAccess.Node?, direct: Bool = false, ownerClientIP: String? = nil, switchDirection: Bool, clientID: String? = nil, trace: Bool = false, grant: RemoteGrant? = nil) async throws -> (sessionID: String, sdp: String) {
         if grant?.valid == false { throw PlatformError("Authentication expired.", status: 401) }
         let id = UUID().uuidString
         let transport = try backend.makeSession()
@@ -268,7 +269,6 @@ final class MediaEngine {
             }
             guard sessions[id] != nil else { throw MediaError("Session closed.") }
 
-            // Reproducible comparison arm. User sessions use WebRTC's live estimate.
             #if !COKACREMOTE_RELEASE_APP
             let fixedRateBps: Int? = capture.trace != nil &&
                 ProcessInfo.processInfo.environment["COKACREMOTE_BENCHMARK_RATE"] == "fixed-6m" ? 6_000_000 : nil
@@ -281,6 +281,7 @@ final class MediaEngine {
                 maxBitrateMbps: maxBitrateMbps,
                 codec: codec,
                 preferredCodec: preferredCodec,
+                hdr: hdr && MediaColor.supportsHDR(displayID),
                 hevcLevel: hevcLevel,
                 audio: audio,
                 hostIPs: hostIPs,
@@ -305,9 +306,10 @@ final class MediaEngine {
         }
     }
 
-    func updateStream(sessionID: String, maxBitrateMbps: Int?, updateBitrate: Bool, fps: Int?, showCursor: Bool? = nil) async throws -> Bool {
+    func updateStream(sessionID: String, maxBitrateMbps: Int?, updateBitrate: Bool, fps: Int?, showCursor: Bool? = nil,
+                      updateMaxSize: Bool = false, maxSize: (width: Int, height: Int)? = nil) async throws -> Bool {
         guard let session = sessions[sessionID] else { return false }
-        if fps != nil || showCursor != nil {
+        if fps != nil || showCursor != nil || updateMaxSize {
             return try await session.serializedSwitch { [weak self] in
                 guard let self, self.sessions[sessionID] === session else { return false }
                 guard session.transport.updateStream(maxBitrateMbps: maxBitrateMbps, updateBitrate: updateBitrate, fps: fps) else {
@@ -315,7 +317,7 @@ final class MediaEngine {
                 }
                 try await session.waitUntilPrepared()
                 guard self.sessions[sessionID] === session else { return false }
-                try await session.capture.update(fps: fps, showCursor: showCursor)
+                try await session.capture.update(fps: fps, showCursor: showCursor, updateMaxSize: updateMaxSize, maxSize: maxSize)
                 return true
             }
         }
@@ -357,6 +359,12 @@ final class MediaEngine {
     func broadcast(_ text: String) {
         for session in sessions.values {
             session.sendMessage(text)
+        }
+    }
+
+    func broadcastBinary(_ data: Data) {
+        for session in sessions.values {
+            session.sendBinary(data)
         }
     }
 
@@ -615,16 +623,19 @@ private final class ActiveSession {
         transport.onDisconnected = { [weak self] in
             self?.didFinish?()
         }
+        controls.onTextFocus = { [weak self] frame in
+            Task { @MainActor [weak self] in
+                guard let self, !self.closed, self.connected else { return }
+                self.sendBinary(frame)
+            }
+        }
+        transport.inputSession = controls
         transport.onDataChannelMessage = { [weak self] data in
             guard let self, !self.closed else { return }
-            if let first = data.first, first >= 0x01 && first <= 0x06 {
-                self.controls.handle(data)
-            } else if data == Self.pictureReady {
+            if data == Self.pictureReady {
                 self.capture.viewerHasPicture()
             } else if data == Self.requestKeyframe {
                 self.capture.requestKeyframe()
-            } else {
-                self.controls.handle(data)
             }
         }
     }
@@ -637,13 +648,16 @@ private final class ActiveSession {
         transport.sendDataChannelText(text)
     }
 
+    func sendBinary(_ data: Data) {
+        transport.sendDataChannelBinary(data)
+    }
+
     func shutdown() {
         closed = true
         prepareTask?.cancel()
         prepareTask = nil
         cursorTask?.cancel()
         cursorTask = nil
-        controls.releaseHeld()
         capture.stop()
         transport.close()
         let stream = capture.detachStream()
@@ -664,14 +678,15 @@ private final class ActiveSession {
 
     private func startCursorPolling() {
         guard cursorTask == nil else { return }
+        MediaEngine.resetCursorShapeCache()
         cursorTask = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled, !self.closed {
                 let shape = MediaEngine.currentCursorShape()
                 if shape != self.lastCursorShape {
                     self.lastCursorShape = shape
-                    self.sendMessage("{\"type\":\"cursor-shape\",\"cursor\":\"\(shape)\"}")
+                    self.sendBinary(BinaryControlFrame.encodeCursorShape(shape))
                 }
-                try? await Task.sleep(for: .milliseconds(75))
+                try? await Task.sleep(for: .milliseconds(25))
             }
         }
     }

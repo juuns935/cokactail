@@ -36,20 +36,29 @@ struct HubState: Equatable {
     let updaterState: AppUpdater.State
     let appVersion: String
 
+    static func activeDirectIP(
+        enabled: Bool,
+        token: String,
+        interfaces: [DirectNetworkInterface],
+        selectedAddress: String
+    ) -> String? {
+        guard enabled, !token.isEmpty else { return nil }
+        return interfaces.first(where: { $0.address == selectedAddress })?.address
+            ?? interfaces.first?.address
+    }
+
     var directShareURL: String? {
-        guard directEnabled, !directToken.isEmpty else { return nil }
-        let ip = directInterfaces.first(where: { $0.address == selectedDirectAddress })?.address
-            ?? directInterfaces.first?.address
-        guard let ip else { return nil }
-        return DirectNetwork.shareURL(ip: ip, port: directPort, token: directToken)
+        Self.activeDirectIP(
+            enabled: directEnabled, token: directToken,
+            interfaces: directInterfaces, selectedAddress: selectedDirectAddress
+        ).map { DirectNetwork.shareURL(ip: $0, port: directPort, token: directToken) }
     }
 
     var directQRURL: String? {
-        guard directEnabled, !directToken.isEmpty else { return nil }
-        let ip = directInterfaces.first(where: { $0.address == selectedDirectAddress })?.address
-            ?? directInterfaces.first?.address
-        guard let ip else { return nil }
-        return DirectNetwork.qrURL(ip: ip, port: directPort, token: directToken)
+        Self.activeDirectIP(
+            enabled: directEnabled, token: directToken,
+            interfaces: directInterfaces, selectedAddress: selectedDirectAddress
+        ).map { DirectNetwork.qrURL(ip: $0, port: directPort, token: directToken) }
     }
 }
 
@@ -65,8 +74,7 @@ final class HubViewModel {
     struct ServiceHooks {
         var launchAtLoginStatus: @MainActor () -> SMAppService.Status = { SMAppService.mainApp.status }
         var setLaunchAtLogin: @MainActor (Bool) async throws -> Void = { enabled in
-            if enabled { try SMAppService.mainApp.register() }
-            else { try await SMAppService.mainApp.unregister() }
+            try await LoginItemService.setEnabled(enabled)
         }
         var openLoginItemsSettings: @MainActor () -> Void = { SMAppService.openSystemSettingsLoginItems() }
         var presentError: @MainActor (
@@ -193,24 +201,23 @@ final class HubViewModel {
     }
 
     var directShareURL: String? {
-        guard directEnabled, !directToken.isEmpty else { return nil }
-        let ip = directInterfaces.first(where: { $0.address == selectedDirectAddress })?.address
-            ?? directInterfaces.first?.address
-        guard let ip else { return nil }
-        return DirectNetwork.shareURL(ip: ip, port: directPort, token: directToken)
+        HubState.activeDirectIP(
+            enabled: directEnabled, token: directToken,
+            interfaces: directInterfaces, selectedAddress: selectedDirectAddress
+        ).map { DirectNetwork.shareURL(ip: $0, port: directPort, token: directToken) }
     }
 
     var directQRURL: String? {
-        guard directEnabled, !directToken.isEmpty else { return nil }
-        let ip = directInterfaces.first(where: { $0.address == selectedDirectAddress })?.address
-            ?? directInterfaces.first?.address
-        guard let ip else { return nil }
-        return DirectNetwork.qrURL(ip: ip, port: directPort, token: directToken)
+        HubState.activeDirectIP(
+            enabled: directEnabled, token: directToken,
+            interfaces: directInterfaces, selectedAddress: selectedDirectAddress
+        ).map { DirectNetwork.qrURL(ip: $0, port: directPort, token: directToken) }
     }
 
     init(
         host: HostController,
         updater: AppUpdater? = nil,
+        initialStatus: PlatformStatusCache.Snapshot? = nil,
         onSyncTailnet: @escaping (@escaping @MainActor () -> Void) -> Void,
         onOpenPeer: @escaping (DesktopPeer) -> Void,
         onPeersUpdated: @escaping ([DesktopPeer]) -> Void,
@@ -222,7 +229,7 @@ final class HubViewModel {
         self.onOpenPeer = onOpenPeer
         self.onPeersUpdated = onPeersUpdated
         self.readRecent = readRecent
-        refreshLocal()
+        refreshLocal(status: initialStatus)
     }
 
     deinit {
@@ -288,16 +295,22 @@ final class HubViewModel {
         }
     }
 
-    func refreshLocal() {
+    func refreshLocal(status: PlatformStatusCache.Snapshot? = nil) {
         performBatch {
             deviceName = Host.current().localizedName ?? "Mac"
             remoteURL = host.access?.url.absoluteString
             networkError = host.networkError
             displayError = host.displayError
-            let perms = PlatformPermissions.status()
-            screenRecording = perms["screen"] ?? false
-            accessibility = perms["control"] ?? false
-            launchAtLogin = serviceHooks.launchAtLoginStatus() == .enabled
+            if let status {
+                screenRecording = status.screenRecording
+                accessibility = status.accessibility
+                launchAtLogin = status.launchAtLogin
+            } else {
+                let perms = PlatformPermissions.status()
+                screenRecording = perms["screen"] ?? false
+                accessibility = perms["control"] ?? false
+                launchAtLogin = serviceHooks.launchAtLoginStatus() == .enabled
+            }
             let prevConnections = connections
             connections = host.media.sessionCount
             if prevConnections == 0 && connections > 0 {
@@ -363,21 +376,20 @@ final class HubViewModel {
                 finish()
                 return
             }
-            let onPartial: (@Sendable ([DesktopPeer]) -> Void)?
-            if self.peers.isEmpty {
-                onPartial = { [weak self] partial in
-                    DispatchQueue.main.async {
-                        guard let self, self.refreshInFlight, partial.count > self.peers.count else { return }
-                        let merged = self.reconcileViewing(partial, since: startEpoch)
-                        self.performBatch {
-                            self.discoveryError = nil
-                            self.peers = merged
-                        }
-                        self.onPeersUpdated(merged)
+            let onPartial: @Sendable ([DesktopPeer]) -> Void = { [weak self] partial in
+                DispatchQueue.main.async {
+                    guard let self, self.refreshInFlight else { return }
+                    let updates = Dictionary(uniqueKeysWithValues: partial.map { ($0.id, $0) })
+                    let existingIDs = Set(self.peers.map(\.id))
+                    let found = self.peers.map { updates[$0.id] ?? $0 }
+                        + partial.filter { !existingIDs.contains($0.id) }
+                    let merged = self.reconcileViewing(found, since: startEpoch)
+                    self.performBatch {
+                        self.discoveryError = nil
+                        self.peers = merged
                     }
+                    self.onPeersUpdated(merged)
                 }
-            } else {
-                onPartial = nil
             }
             PeerDiscovery.discover(
                 recent: self.readRecent(),
@@ -603,6 +615,7 @@ final class HubViewModel {
             } catch {
                 caught = error
             }
+            PlatformStatusCache.shared.invalidate()
             self.handleLaunchAtLoginResult(
                 enabled: enabled,
                 error: caught,

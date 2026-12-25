@@ -7,12 +7,14 @@ enum CokacRemoteCLI {
 
     static func shouldHandle(_ args: [String]) -> Bool {
         guard args.count >= 2 else { return false }
-        switch args[1] {
-        case "start", "stop", "url", "status", "update", "display", "direct", "password", "log", "wake", "help", "--help", "-h":
-            return true
-        default:
+        let first = args[1]
+        if ["--headless", "--daemon", "--ui-smoke", "--ui-fuzz"].contains(first) {
             return false
         }
+        if first.hasPrefix("-psn_") || first.hasPrefix("-Apple") || first.hasPrefix("-NS") {
+            return false
+        }
+        return true
     }
 
     static func activateExistingIfRunning() {
@@ -31,6 +33,9 @@ enum CokacRemoteCLI {
 
         let code: Int32
         switch cmd {
+        case "--version":
+            print(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")
+            code = 0
         case "help", "--help", "-h":
             printHelp()
             code = 0
@@ -342,7 +347,7 @@ enum CokacRemoteCLI {
             var cfg = SettingsStore.loadDirectNetwork()
             if let enabled = setEnabled { cfg.enabled = enabled }
             if let port = setPort {
-                guard (1024...65535).contains(port), port != Int(TSAccess.localPort), port != TSAccess.remotePort else {
+                guard DirectNetworkConfig.isValidPort(port) else {
                     return failC("Direct port must be between 1024 and 65535 (excluding 7443 and 17581).")
                 }
                 cfg.port = UInt16(port)
