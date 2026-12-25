@@ -1,0 +1,170 @@
+package cokacremote.viewer
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.widget.ArrayAdapter
+import android.widget.AutoCompleteTextView
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.RadioGroup
+import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+
+/** Asks for the host's address, then shows the host's page full screen. */
+class MainActivity : Activity(), HostPage.Listener {
+    internal var page: HostPage? = null
+        private set
+    internal var leaveDialog: AlertDialog? = null
+        private set
+
+    private var pageUrl = ""
+    private var pageDesktop = false
+    private var lastCrash: Long? = null
+
+    private val preferences by lazy { getSharedPreferences("viewer", MODE_PRIVATE) }
+    private val form by lazy { findViewById<View>(R.id.form) }
+    private val container by lazy { findViewById<ViewGroup>(R.id.page_container) }
+    private val address by lazy { findViewById<AutoCompleteTextView>(R.id.address) }
+    private val message by lazy { findViewById<TextView>(R.id.message) }
+    private val layoutChoice by lazy { findViewById<RadioGroup>(R.id.layout_choice) }
+    private val captureKeys by lazy { findViewById<CheckBox>(R.id.capture_keys) }
+
+    /** A stray back gesture must not end the session. */
+    private val askToLeave = OnBackInvokedCallback {
+        leaveDialog = AlertDialog.Builder(this)
+            .setMessage(R.string.leave_question)
+            .setPositiveButton(R.string.leave) { _, _ -> disconnect() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.main)
+
+        address.setText(hosts().firstOrNull().orEmpty())
+        address.setOnClickListener { address.showDropDown() }
+        address.setOnEditorActionListener { _, _, _ -> submit(); true }
+        findViewById<Button>(R.id.connect).setOnClickListener { submit() }
+        showHosts()
+
+        layoutChoice.check(LAYOUTS[preferences.getInt("layout", 0).coerceIn(LAYOUTS.indices)])
+        captureKeys.isChecked = preferences.getBoolean("captureKeys", true)
+        captureKeys.isEnabled = CAN_CAPTURE_KEYS
+        findViewById<TextView>(R.id.capture_keys_note)
+            .setText(if (CAN_CAPTURE_KEYS) R.string.capture_keys_note else R.string.capture_keys_unavailable)
+
+        // The page makes room for the on-screen keyboard; everything else is drawn over.
+        container.setOnApplyWindowInsetsListener { view, insets ->
+            view.setPadding(0, 0, 0, insets.getInsets(WindowInsets.Type.ime()).bottom)
+            WindowInsets.CONSUMED
+        }
+    }
+
+    override fun onDestroy() {
+        page?.close()
+        super.onDestroy()
+    }
+
+    private fun hosts(): List<String> = preferences.getString("hosts", "").orEmpty().lines().filter { it.isNotEmpty() }
+
+    private fun showHosts() =
+        address.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, hosts()))
+
+    internal fun submit() {
+        val url = normalizeHost(address.text.toString()) ?: return say(getString(R.string.error_address))
+        if (!HostPage.isSupported()) return say(getString(R.string.error_webview))
+        preferences.edit()
+            .putString("hosts", withRecent(hosts(), url).joinToString("\n"))
+            .putInt("layout", LAYOUTS.indexOf(layoutChoice.checkedRadioButtonId))
+            .putBoolean("captureKeys", captureKeys.isChecked)
+            .apply()
+        showHosts()
+        connect(url, wantsDesktop())
+    }
+
+    private fun wantsDesktop(): Boolean = when (layoutChoice.checkedRadioButtonId) {
+        R.id.layout_touch -> false
+        R.id.layout_desktop -> true
+        // Some tablets list a built-in mouse that is not there, so a mouse has to be external.
+        else -> InputDevice.getDeviceIds().any { id ->
+            InputDevice.getDevice(id)?.run {
+                supportsSource(InputDevice.SOURCE_TOUCHPAD) || isExternal && supportsSource(InputDevice.SOURCE_MOUSE)
+            } == true
+        }
+    }
+
+    internal fun connect(url: String, desktop: Boolean) {
+        disconnect()
+        pageUrl = url
+        pageDesktop = desktop
+        page = HostPage(this, url, desktop, this).also {
+            container.addView(it)
+            it.requestFocus()
+        }
+        showPage(true)
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, askToLeave)
+    }
+
+    private fun disconnect(reason: String = "", crashed: Boolean = false) {
+        say(reason)
+        val closing = page ?: return
+        page = null
+        leaveDialog?.dismiss()
+        onBackInvokedDispatcher.unregisterOnBackInvokedCallback(askToLeave)
+        closing.close(crashed)
+        onRemoteShown(false)
+        showPage(false)
+    }
+
+    private fun showPage(shown: Boolean) {
+        container.visibility = if (shown) View.VISIBLE else View.GONE
+        form.visibility = if (shown) View.GONE else View.VISIBLE
+        window.insetsController?.run {
+            systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (shown) hide(WindowInsets.Type.systemBars()) else show(WindowInsets.Type.systemBars())
+        }
+    }
+
+    private fun say(text: String) {
+        message.text = text
+        message.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    override fun onRemoteShown(shown: Boolean) {
+        container.keepScreenOn = shown
+        if (CAN_CAPTURE_KEYS) {
+            window.attributes = window.attributes.apply {
+                setKeyboardCaptureEnabled(shown && captureKeys.isChecked)
+            }
+        }
+    }
+
+    override fun onFailed(reason: String) = disconnect(getString(R.string.error_unreachable, reason))
+
+    override fun onCrashed() {
+        val now = SystemClock.elapsedRealtime()
+        val again = lastCrash?.let { now - it < CRASH_LOOP_MS } == true
+        lastCrash = now
+        disconnect(if (again) getString(R.string.error_crashed) else "", crashed = true)
+        if (!again) connect(pageUrl, pageDesktop)
+    }
+
+    private companion object {
+        const val CRASH_LOOP_MS = 15_000L
+        val LAYOUTS = listOf(R.id.layout_auto, R.id.layout_touch, R.id.layout_desktop)
+
+        /** Android 16 gained keyboard capture in its first minor release, 36.1. */
+        val CAN_CAPTURE_KEYS = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+            Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1
+    }
+}

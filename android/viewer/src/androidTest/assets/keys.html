@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>The viewer's own input code, with a wire that only records</title>
+<main id="viewer"><div id="stage" tabindex="0"></div></main>
+<div id="connection"></div>
+<div id="touchCursor"></div>
+<textarea id="softKeyboard"></textarea>
+<a id="download" href="/api/files/download?token=1" download="ignored">file</a>
+<script type="module">
+  import { installInput } from '/input.js';
+
+  const $ = (id) => document.getElementById(id);
+  const box = { left: 0, top: 0, width: 100, height: 100 };
+  const host = await (await fetch('/api/status')).json();
+  window.wire = [];
+  installInput({
+    stage: $('stage'),
+    zoom: { frame: box, viewport: box },
+    touchViewer: matchMedia('(pointer: coarse)').matches,
+    touchCursor: $('touchCursor'),
+    softKeyboard: $('softKeyboard'),
+    mode: () => 'mouse',
+    getHost: () => host,
+    getSwapCtrlCmd: () => false,
+    send: (event) => { wire.push(event); return true; },
+  });
+  window.keys = () => wire.filter((e) => e.type === 'key').map((e) => `${e.action} ${e.code} ${e.modifiers}`).join(', ');
+  $('connection').hidden = true;
+  $('stage').focus();
+  window.ready = true;
+</script>

@@ -1,4 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Lets the remote screen have Meta+Tab, Alt+Tab and the like (Android 16 QPR2 and later). -->
+    <uses-permission android:name="android.permission.CAPTURE_KEYBOARD" />
+
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/no_backup"
+        android:enableOnBackInvokedCallback="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@style/Viewer">
+        <!-- A session ends when the page does, so nothing that a tablet does in use
+             (turning, resizing, a keyboard coming off) may restart the activity. -->
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="colorMode|density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
 </manifest>

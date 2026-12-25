@@ -11,6 +11,9 @@ class HostAddressTest {
     @Test fun `a port that was typed is kept`() =
         assertEquals("https://my-mac.tail1.ts.net:8443/", normalizeHost("my-mac.tail1.ts.net:8443"))
 
+    @Test fun `the default port is left out, as in the origin of the page`() =
+        assertEquals("https://my-mac.tail1.ts.net/", normalizeHost("https://my-mac.tail1.ts.net:443"))
+
     @Test fun `the path of a display link is kept`() =
         assertEquals("https://my-mac.tail1.ts.net:7443/display/2", normalizeHost("https://My-Mac.tail1.ts.net/display/2"))
 
@@ -33,4 +36,8 @@ class HostAddressTest {
 
     @Test fun `an origin has no path`() =
         assertEquals("https://my-mac.tail1.ts.net:7443", originOf("https://my-mac.tail1.ts.net:7443/display/2"))
+
+    @Test fun `an address of another kind has no origin`() {
+        for (url in listOf("intent://x#Intent;end", "blob:https://a/1", "about:blank", "")) assertEquals("", originOf(url))
+    }
 }
