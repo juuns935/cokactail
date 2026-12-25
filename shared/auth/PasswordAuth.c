@@ -120,23 +120,17 @@ static bool live(const grant *g, uint64_t now) {
     return g->id && now - g->last < SESSION_IDLE && now - g->issued < SESSION_LIMIT;
 }
 
-static bool check_live(tr_auth *a, uint64_t id, bool keep) {
+bool tr_auth_live(tr_auth *a, uint64_t id) {
     if (!a || !id) return false;
     bool ok = false;
     LOCK(a);
     for (size_t i = 0; i < COUNT(a->sessions); i++) {
         grant *g = &a->sessions[i];
-        if (g->id != id) continue;
-        uint64_t now = seconds_now();
-        ok = live(g, now);
-        if (ok && keep) g->last = now;
-        break;
+        if (g->id == id) { ok = live(g, seconds_now()); break; }
     }
     UNLOCK(a);
     return ok;
 }
-bool tr_auth_live(tr_auth *a, uint64_t id) { return check_live(a, id, false); }
-bool tr_auth_keep(tr_auth *a, uint64_t id) { return check_live(a, id, true); }
 
 static bool new_token(char *out) {
     unsigned char bytes[32];
@@ -246,10 +240,7 @@ static int route_locked(tr_auth *a, const char *peer, const char *method, const 
         if (!live(g, now) || strcmp(g->peer, peer)) continue;
         // Native browser download links cannot set a custom request header.
         if (!strcmp(method, "GET") && !strcmp(path, "/api/files/download") &&
-            g->download_until > now && matches(g->download, cookie)) {
-            out->id = g->id;
-            return 0;
-        }
+            g->download_until > now && matches(g->download, cookie)) return 0;
         if (!matches(g->token, session)) continue;
         g->last = now;
         out->id = g->id;

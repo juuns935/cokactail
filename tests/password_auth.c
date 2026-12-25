@@ -63,11 +63,10 @@ int main(void) {
     assert(request(auth, "POST", "/api/auth/download", token, NULL, NULL) == 200);
     assert(sscanf(reply.cookie, TR_AUTH_COOKIE "=%64[0-9a-f]", cookie) == 1);
     assert(strstr(reply.cookie, "Secure; HttpOnly; SameSite=Strict"));
-    assert(request(auth, "GET", "/api/files/download", NULL, cookie, NULL) == 0 && reply.id == id);
-    assert(tr_auth_keep(auth, id));
+    assert(request(auth, "GET", "/api/files/download", NULL, cookie, NULL) == 0);
     assert(request(auth, "GET", "/api/status", NULL, cookie, NULL) == 401);
     assert(request(auth, "POST", "/api/auth/logout", token, NULL, NULL) == 200);
-    assert(!tr_auth_live(auth, id) && !tr_auth_keep(auth, id));
+    assert(!tr_auth_live(auth, id));
     assert(request(auth, "GET", "/api/files/download", NULL, cookie, NULL) == 401);
     assert(request(auth, "GET", "/api/status", token, NULL, NULL) == 401);
     assert(login(auth, password) == 200);

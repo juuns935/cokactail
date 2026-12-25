@@ -284,8 +284,9 @@ void registerTailnetAuth(http::Server& server, HostState& state) {
                                    r.get_header_value(TR_AUTH_HEADER).c_str(), cookie.c_str(),
                                    r.body.data(), r.body.size(), &out);
         r.authId = out.id;
-        // Only discovery routes may proceed without a grant.
-        if (!status && !out.id && !tr_auth_open_route(r.method.c_str(), r.path.c_str())) {
+        // Only discovery routes and cookie-authorized downloads may proceed without a grant.
+        if (!status && !out.id && !tr_auth_open_route(r.method.c_str(), r.path.c_str()) &&
+            !(r.method == "GET" && r.path == "/api/files/download")) {
             status = 401;
             std::snprintf(out.json, sizeof(out.json),
                           "{\"authRequired\":true,\"code\":\"password-required\",\"error\":\"Password required.\"}");
@@ -313,10 +314,9 @@ void registerTailnetAuth(http::Server& server, HostState& state) {
         Req login = r;
         passwordRoute(login, res);
     });
-    // A sign-in can end while the body of a request is still arriving, or a file still leaving. As
-    // long as either goes on, the sign-in is in use: a link downloads on after its page is closed.
+    // A sign-in can end while the body of a request is still arriving.
     server.set_pre_request_handler([&state](Req& r, Res& res) {
-        if (!r.authId || tr_auth_keep(state.auth.get(), r.authId)) return http::Server::HandlerResponse::Unhandled;
+        if (!r.authId || tr_auth_live(state.auth.get(), r.authId)) return http::Server::HandlerResponse::Unhandled;
         res.status = 401;
         res.set_header("Cache-Control", "no-store");
         res.set_content("{\"authRequired\":true,\"code\":\"password-required\",\"error\":\"Authentication expired.\"}",

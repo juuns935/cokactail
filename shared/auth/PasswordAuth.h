@@ -23,8 +23,6 @@ tr_auth *tr_auth_create(const char *record);
 void tr_auth_free(tr_auth *auth);
 void tr_auth_replace(tr_auth *auth, const char *record);
 bool tr_auth_live(tr_auth *auth, uint64_t id);
-// The same, for a request that goes on for longer: a live sign-in also counts as used just now.
-bool tr_auth_keep(tr_auth *auth, uint64_t id);
 bool tr_auth_has_password(tr_auth *auth); // for the local settings UI only
 
 // Routes other CokacRemote hosts on the tailnet call without a password: peer
@@ -35,7 +33,7 @@ bool tr_auth_open_route(const char *method, const char *path);
 
 // Call only after validating Serve, Host and Origin. HTTP 0 means dispatch to
 // the normal API handler. The numeric id is internal and never a credential;
-// it is 0 only for tr_auth_open_route().
+// it is 0 only for tr_auth_open_route() and cookie-authorized downloads.
 typedef struct {
     uint64_t id;
     int retry_after;

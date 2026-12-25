@@ -396,8 +396,9 @@ actor HostHTTPServer {
                 return reply
             }
             grant = result.0
-            // Only discovery routes may proceed without a grant.
-            if grant == nil, !tr_auth_open_route(request.method, request.path) {
+            // Only discovery routes and cookie-authorized downloads may proceed without a grant.
+            if grant == nil, !tr_auth_open_route(request.method, request.path),
+               !(request.method == "GET" && request.path == "/api/files/download") {
                 return .error("Password required.", status: 401, code: "password-required", authRequired: true)
             }
         }

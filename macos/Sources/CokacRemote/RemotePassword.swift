@@ -37,7 +37,7 @@ final class RemotePassword: @unchecked Sendable {
                           bytes.bindMemory(to: CChar.self).baseAddress, bytes.count, &result)
         }
         guard status != 0 else {
-            // Discovery routes carry no grant.
+            // Discovery routes and cookie-authorized downloads carry no grant.
             return (result.id == 0 ? nil : RemoteGrant(store: self, id: result.id), nil)
         }
         var headers: [String: String] = ["cache-control": "no-store"]
