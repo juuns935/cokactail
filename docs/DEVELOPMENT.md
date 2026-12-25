@@ -50,7 +50,7 @@ previous=$(git log -1 --grep='^Import TailRemote' --format=%H)
 git merge "$(scripts/import-tailremote.sh refs/tailremote/vX.Y.Z "$previous")"
 ```
 
-Look at more than the conflicts: new TailRemote code can announce the host on the LAN, turn on Direct Network, contact an update server, or add a request without the `X-CokacRemote-Session` header, and all of that merges silently. `windows/` is imported with its original names until this fork changes it (`RAW` in the script).
+Look at more than the conflicts: new TailRemote code can announce the host on the LAN, turn on Direct Network, contact an update server, or add a request without the `X-CokacRemote-Session` header, and all of that merges silently.
 
 ---
 
