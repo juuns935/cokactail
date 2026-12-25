@@ -1,10 +1,10 @@
 package cokacremote.viewer
 
-import android.accessibilityservice.AccessibilityService
+import android.app.UiAutomation
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.pm.ActivityInfo
-import android.content.res.Configuration
+import android.content.DialogInterface
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.InputDevice
@@ -97,6 +97,11 @@ class ViewerTest {
         key(KeyEvent.ACTION_UP, code, scanCode, meta)
     }
 
+    /** Runs a shell command and waits for it to end. */
+    private fun shell(command: String) {
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
+    }
+
     // Keys
 
     @Test fun aKeyReachesTheHostOnce() {
@@ -130,11 +135,12 @@ class ViewerTest {
         openKeyPage("macos")
         key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 30)
         waitForPage("keys()", "\"down KeyA 0\"")
-        instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+        shell("cmd statusbar expand-notifications")
         try {
+            waitUntil("the app is no longer in front") { !onActivity { it.hasWindowFocus() } }
             waitForPage("keys()", "\"down KeyA 0, up KeyA 0\"")
         } finally {
-            instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            shell("cmd statusbar collapse")
         }
     }
 
@@ -216,23 +222,23 @@ class ViewerTest {
     @Test fun turningTheTabletKeepsTheSession() {
         openKeyPage("macos")
         val before = onActivity { it.page }
-        val turned = onActivity {
-            val landscape = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-            it.requestedOrientation =
-                if (landscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            it.resources.configuration.orientation
+        val orientation = onActivity { it.resources.configuration.orientation }
+        instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_90)
+        try {
+            waitUntil("the tablet is turned") { onActivity { it.resources.configuration.orientation } != orientation }
+            assertSame(before, onActivity { it.page })
+            assertEquals("true", js("window.ready"))
+        } finally {
+            instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
         }
-        waitUntil("the tablet is turned") { onActivity { it.resources.configuration.orientation } != turned }
-        assertSame(before, onActivity { it.page })
-        assertEquals("true", js("window.ready"))
     }
 
     @Test fun backAsksBeforeTheSessionEnds() {
         openKeyPage("macos")
-        instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        shell("input keyevent KEYCODE_BACK")
         waitUntil("the question is shown") { onActivity { it.leaveDialog?.isShowing } == true }
         assertNotNull(onActivity { it.page })
-        onActivity { it.leaveDialog!!.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick() }
+        onActivity { it.leaveDialog!!.getButton(DialogInterface.BUTTON_POSITIVE).performClick() }
         waitUntil("the address form is back") { onActivity { it.page } == null }
     }
 }
