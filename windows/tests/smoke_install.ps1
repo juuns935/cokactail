@@ -170,13 +170,18 @@ Check ((Invoke-Program $Setup '/VERYSILENT', '--remote-unlock') -eq 0) 'setup wi
 Check (@(Get-HostService).Count -eq 1) 'the service is back'
 # If the service cannot be removed, its program has to stay: whatever took its place would run as SYSTEM.
 $access = (& sc.exe sdshow CokacRemote | Where-Object { $_ }) -join ''
-$null = & sc.exe sdset CokacRemote 'D:(A;;CCLCSWLOCRRCWDWO;;;BA)(A;;CCLCSWRPWPDTLOCRSDRCWDWO;;;SY)' # administrators may not stop or delete it
-Check ($LASTEXITCODE -eq 0) 'lock the service'
-Check ((Invoke-Program $exe '--setup', '--uninstall', '/VERYSILENT') -ne 0) 'uninstall reports a service it cannot remove'
-Test-Installed 'after the refused uninstall' $true
-Check (Test-Path -LiteralPath $uninstallKey) 'after the refused uninstall: still in Installed apps'
-$null = & sc.exe sdset CokacRemote $access
-Check ($LASTEXITCODE -eq 0) 'unlock the service'
+foreach ($lock in @(
+    @{ What = 'cannot remove'; Rights = 'CCLCSWLOCRRCWDWO' } # administrators may not stop or delete it
+    @{ What = 'cannot even see'; Rights = 'RCWDWO' }         # nor ask about it
+)) {
+    $null = & sc.exe sdset CokacRemote "D:(A;;$($lock.Rights);;;BA)(A;;CCLCSWRPWPDTLOCRSDRCWDWO;;;SY)"
+    Check ($LASTEXITCODE -eq 0) "lock the service: $($lock.What)"
+    Check ((Invoke-Program $exe '--setup', '--uninstall', '/VERYSILENT') -ne 0) "uninstall reports a service it $($lock.What)"
+    $null = & sc.exe sdset CokacRemote $access # Windows does not list a service to someone who may not ask about it.
+    Check ($LASTEXITCODE -eq 0) "unlock the service: $($lock.What)"
+    Test-Installed "after a service it $($lock.What)" $true
+    Check (Test-Path -LiteralPath $uninstallKey) "after a service it $($lock.What): still in Installed apps"
+}
 
 Check ((Invoke-Program $exe '--setup', '--uninstall', '/VERYSILENT') -eq 0) 'uninstall'
 Check (Wait-Until { -not (Test-Path -LiteralPath $installDir) }) 'uninstall: the folder is gone'

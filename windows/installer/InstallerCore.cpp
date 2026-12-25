@@ -27,11 +27,12 @@ bool isElevated() {
     return tv::fs::isCurrentProcessElevated();
 }
 
+// Only "does not exist" means no: a service that this process may not ask about runs as SYSTEM all the same.
 bool isServiceInstalled() {
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
-    if (!scm) return false;
+    if (!scm) return true;
     SC_HANDLE svc = OpenServiceW(scm, L"CokacRemote", SERVICE_QUERY_STATUS);
-    bool exists = svc != nullptr;
+    bool exists = svc || GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST;
     if (svc) CloseServiceHandle(svc);
     CloseServiceHandle(scm);
     return exists;
