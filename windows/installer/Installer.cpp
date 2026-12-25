@@ -52,7 +52,7 @@ HWND gCloseBtn = nullptr, gRemoteBtn = nullptr, gDesktopBtn = nullptr, gChangeBt
      gPrivacyBtn = nullptr, gActionBtn = nullptr;
 int gDpi = 96, gTextScale = 100;
 bool gDark = false, gHighContrast = false;
-constexpr int kNoteH = 34; // two lines below the remote unlock checkbox
+constexpr int kNoteH = 64; // four lines below the remote unlock checkbox
 COLORREF cBg, cCard, cLine, cInk, cMuted, cAccent, cAccentText, cGood, cWarn;
 ComPtr<ID2D1Factory> gD2D;
 ComPtr<ID2D1DCRenderTarget> gRT;
@@ -624,11 +624,7 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         if (ok) {
             gState = State::Done;
             if (gMode == Mode::Install && gWasUserHostRunning && !gAutoRelaunched) {
-                auto app = tv::fs::join(gInstallDir, L"CokacRemote.exe");
-                if (tv::fs::exists(app)) {
-                    gAutoRelaunched = true;
-                    ShellExecuteW(nullptr, L"open", app.c_str(), L"--tray", gInstallDir.c_str(), SW_SHOWNORMAL);
-                }
+                gAutoRelaunched = startHost(gInstallDir, false);
             }
         } else if (err && *err == L"CANCELLED") {
             gState = State::Ready;
@@ -666,11 +662,7 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         }
         if (id == IdAction) {
             if (gState == State::Done) {
-                if (gMode == Mode::Install) {
-                    auto app = tv::fs::join(gInstallDir, L"CokacRemote.exe");
-                    if (tv::fs::exists(app))
-                        ShellExecuteW(nullptr, L"open", app.c_str(), nullptr, gInstallDir.c_str(), SW_SHOWNORMAL);
-                }
+                if (gMode == Mode::Install) startHost(gInstallDir, true);
                 DestroyWindow(w);
             } else if (gState == State::Error) {
                 DestroyWindow(w);

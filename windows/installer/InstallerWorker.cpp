@@ -48,11 +48,42 @@ bool isRunningAsSystem() {
     return ProcessIdToSessionId(GetCurrentProcessId(), &sessionId) && sessionId == 0;
 }
 
-bool launchTrayInActiveUserSession(const std::wstring &app, const std::wstring &installDir, bool openPanel) {
+HANDLE activeUserToken() {
     DWORD sessionId = WTSGetActiveConsoleSessionId();
-    if (sessionId == 0xFFFFFFFF) return false;
-    HANDLE userToken = nullptr;
-    if (!WTSQueryUserToken(sessionId, &userToken)) return false;
+    HANDLE token = nullptr;
+    if (sessionId == 0xFFFFFFFF || !WTSQueryUserToken(sessionId, &token)) return nullptr;
+    return token;
+}
+
+// The desktop runs with the rights of the signed-in user, without those UAC gave to setup.
+HANDLE desktopUserToken() {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetShellWindow(), &pid);
+    HANDLE process = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+    if (!process) return nullptr;
+    HANDLE token = nullptr, primary = nullptr;
+    if (OpenProcessToken(process, TOKEN_DUPLICATE, &token)) {
+        DuplicateTokenEx(token, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID,
+                         nullptr, SecurityImpersonation, TokenPrimary, &primary);
+        CloseHandle(token);
+    }
+    CloseHandle(process);
+    return primary;
+}
+
+} // namespace
+
+bool startHost(const std::wstring &installDir, bool openPanel) {
+    const auto app = tv::fs::join(installDir, L"CokacRemote.exe");
+    if (!tv::fs::exists(app)) return false;
+    const bool system = isRunningAsSystem();
+    HANDLE userToken = system ? activeUserToken() : isElevated() ? desktopUserToken() : nullptr;
+    if (!userToken) {
+        // Not elevated, or in a session without a desktop.
+        if (system) return false;
+        return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", app.c_str(), openPanel ? nullptr : L"--tray",
+                                                       installDir.c_str(), SW_SHOWNORMAL)) > 32;
+    }
 
     LPVOID envBlock = nullptr;
     const BOOL hasEnv = CreateEnvironmentBlock(&envBlock, userToken, FALSE);
@@ -67,9 +98,11 @@ bool launchTrayInActiveUserSession(const std::wstring &app, const std::wstring &
     si.wShowWindow = SW_SHOWNORMAL;
     PROCESS_INFORMATION pi{};
     const DWORD flags = hasEnv ? CREATE_UNICODE_ENVIRONMENT : 0;
-    const BOOL ok = CreateProcessAsUserW(
-        userToken, app.c_str(), cmd.data(), nullptr, nullptr, FALSE,
-        flags, hasEnv ? envBlock : nullptr, installDir.c_str(), &si, &pi);
+    LPVOID env = hasEnv ? envBlock : nullptr;
+    const BOOL ok = system
+        ? CreateProcessAsUserW(userToken, app.c_str(), cmd.data(), nullptr, nullptr, FALSE,
+                               flags, env, installDir.c_str(), &si, &pi)
+        : CreateProcessWithTokenW(userToken, 0, app.c_str(), cmd.data(), flags, env, installDir.c_str(), &si, &pi);
     if (ok) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
@@ -78,8 +111,6 @@ bool launchTrayInActiveUserSession(const std::wstring &app, const std::wstring &
     CloseHandle(userToken);
     return ok != FALSE;
 }
-
-} // namespace
 
 InstallerLaunchArgs parseInstallerCommandLine(const std::wstring &defaultDir, std::string &langOut) {
     InstallerLaunchArgs out;
@@ -174,17 +205,7 @@ std::optional<int> runInstallerWorkerOrSilent(const InstallerLaunchArgs &args, c
         bool installSvc = args.silentRemoteUnlock.value_or(isServiceInstalled());
         bool ok = args.uninstall ? performUninstall(err, &code)
                                  : performInstall(installDir, installSvc, false, err, &code);
-        if (ok && !args.uninstall) {
-            auto app = tv::fs::join(installDir, L"CokacRemote.exe");
-            if (tv::fs::exists(app)) {
-                if (isRunningAsSystem()) {
-                    launchTrayInActiveUserSession(app, installDir, args.openPanelAfterSilent);
-                } else {
-                    ShellExecuteW(nullptr, L"open", app.c_str(), args.openPanelAfterSilent ? nullptr : L"--tray",
-                                  installDir.c_str(), SW_SHOWNORMAL);
-                }
-            }
-        }
+        if (ok && !args.uninstall) startHost(installDir, args.openPanelAfterSilent);
         return ok ? 0 : static_cast<int>(code ? code : 1u);
     }
     return std::nullopt;
