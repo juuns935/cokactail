@@ -96,6 +96,7 @@ def launch_chrome(
         f"--user-data-dir={profile_dir}",
         "--remote-debugging-port=0",
         "--lang=en-US",
+        "--accept-lang=en-US",
         "--window-size=1280,900",
     ]
     if extra_flags:
