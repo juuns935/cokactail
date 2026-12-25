@@ -3,10 +3,9 @@
 All notable changes are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
-## Merge of TailRemote v2.5.0 (unreleased)
+## CokacRemote 1.4.10 (unreleased)
 
-Everything TailRemote changed from v2.3.1 to v2.5.0, except what this fork leaves out on purpose.
-
+- **TailRemote v2.5.0**: everything TailRemote changed from v2.3.1 to v2.5.0 is in, except what this fork leaves out on purpose. The next six entries describe it.
 - **Binary control messages**: the web viewer and the host exchange keys, text, zoom, cursor and clipboard notices as binary frames. A viewer page left open from an earlier version must be reloaded.
 - **Viewer**: H.265 is chosen automatically on iPhone and iPad, a picture that stands still is brought back, touch scrolling has momentum, and the picture size follows the window without a new connection.
 - **Mac host**: optional HDR, 120 Hz virtual displays, input handled off the main thread, sound and picture on one clock, and steadier bitrate after quiet periods.
@@ -16,9 +15,6 @@ Everything TailRemote changed from v2.3.1 to v2.5.0, except what this fork leave
   - The service that runs the host as SYSTEM, for the lock screen and administrator prompts, is installed only if its box in setup is ticked. TailRemote ticks it by default.
   - A test asks for every API route without the password, and nothing is packaged unless all of them refuse.
   - The media socket, the access log and the time limit on requests to other hosts are the work of imsang27.
-
-## CokacRemote 1.4.10 (unreleased)
-
 - **Remote Unlock and remote access at the login window are removed**: nothing of CokacRemote runs as root any more. A locked Mac can still be unlocked remotely: open its address and type the account password. A Mac that has restarted can be reached only after someone has logged in at it. The menu item, the checkbox and `cokacremote login-window` are gone. If an earlier version had turned these on, this one removes the background service and the root-owned files the first time it starts, and says so if it could not.
 - **Sound without short gaps**: sound packets over 480 bytes, as dense music makes them, were dropped. Packets of up to 1200 bytes are now sent.
 - **A folder drop no longer loses files silently**: if part of a dropped folder cannot be read, the transfer is reported as failed.

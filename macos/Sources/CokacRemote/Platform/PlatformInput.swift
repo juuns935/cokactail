@@ -717,13 +717,13 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
     private static func refreshKeyboardLayoutASCIIMapOnMain() -> [UInt16: TextKeyStroke] {
         if !layoutObserverInstalled {
             layoutObserverInstalled = true
-            DistributedNotificationCenter.default().addObserver(
-                forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
-                object: nil,
-                queue: .main
-            ) { _ in
-                _ = refreshKeyboardLayoutASCIIMapOnMain()
-            }
+            // AppKit holds distributed notifications back while the app is inactive, which is
+            // this app's normal state, unless the observer asks for immediate delivery.
+            CFNotificationCenterAddObserver(
+                CFNotificationCenterGetDistributedCenter(), nil,
+                { _, _, _, _, _ in _ = PlatformInputSession.refreshKeyboardLayoutASCIIMapOnMain() },
+                kTISNotifySelectedKeyboardInputSourceChanged, nil, .deliverImmediately
+            )
         }
         let typesASCII = TISCopyCurrentKeyboardInputSource().map {
             InputSourceSwitcher.isASCIICapable($0.takeRetainedValue())
