@@ -1,7 +1,6 @@
 #include <winsock2.h>
 #include "Host.h"
 #include "HostInternal.h"
-#include "mdns/DirectMdns.h"
 #include "DisplayModes.h"
 #include "Firewall.h"
 #include "Service.h"
@@ -130,7 +129,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     std::atomic_bool directBindPending{false};
     std::unique_ptr<http::Server> directServer;
     std::thread directThread;
-    DirectMdnsAdvertiser directMdns;
 
     auto& mutex = state.mutex;
     auto& net = state.net;
@@ -145,41 +143,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     auto& sessions = state.sessions;
     auto& restorePending = state.restorePending;
     auto& idleSince = state.idleSince;
-
-    auto syncMdnsLocked = [&] {
-        if (test || options || quitting) {
-            directMdns.stop();
-            return;
-        }
-        std::string authority;
-        bool directOn = false;
-        {
-            std::lock_guard lock(mutex);
-            authority = net.authority;
-            directOn = directCfg.enabled;
-        }
-        if (!authority.empty()) {
-            uint16_t servePort = 7443;
-            if (auto colon = authority.rfind(':'); colon != std::string::npos) {
-                unsigned long parsed = std::strtoul(authority.c_str() + colon + 1, nullptr, 10);
-                if (parsed > 0 && parsed <= 65535) servePort = static_cast<uint16_t>(parsed);
-            }
-            directMdns.start(deviceName(), {}, servePort, {}, "https://" + authority);
-            return;
-        }
-        if (directOn && directServer && boundDirectPort > 0) {
-            auto ifaces = listDirectInterfaces();
-            std::string hostIP = ifaces.empty() ? std::string{} : ifaces.front().address;
-            directMdns.start(deviceName(), hostIP, boundDirectPort, "http");
-            return;
-        }
-        directMdns.stop();
-    };
-
-    auto syncMdns = [&] {
-        std::lock_guard dlock(directServerMutex);
-        syncMdnsLocked();
-    };
 
     auto refresh = [&] {
         bool wasConnected = false;
@@ -215,7 +178,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             std::lock_guard lock(mutex);
             net = std::move(current);
         }
-        syncMdns();
     };
     state.available = [test, fixtureWindow, testOutput] {
         auto outputs = displays();
@@ -297,7 +259,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
 
     auto stopDirectServer = [&] {
         std::lock_guard dlock(directServerMutex);
-        directMdns.stop();
         if (directServer) {
             directServer->stop();
         }
@@ -335,7 +296,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                     directError.clear();
                 }
             }
-            syncMdnsLocked();
             return directFirewallSynced || !persist;
         }
         if (directServer && boundDirectPort == next.port) {
@@ -356,7 +316,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                     directError.clear();
                 }
             }
-            syncMdnsLocked();
             return directFirewallSynced || !persist;
         }
 
@@ -400,7 +359,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         boundDirectPort = next.port;
         directBindPending.store(false, std::memory_order_release);
         directThread = std::move(nextThread);
-        syncMdnsLocked();
         directFirewallSynced = syncDirectFirewall(next.port);
         if (!directFirewallSynced && persist) {
             std::string err = "Could not update Windows Firewall rule for port " + std::to_string(next.port);
@@ -631,7 +589,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     stopDirectServer();
     maintenance.request_stop();
     maintenance.join();
-    directMdns.stop();
     updaterMgr.setOnStateChanged(nullptr);
     sessions.clear();
     if (state.accessLog) state.accessLog->flushRepeats();

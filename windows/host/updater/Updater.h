@@ -124,7 +124,7 @@ bool isExecutablePayloadPath(const std::wstring& filePath);
 // Verifies WinVerifyTrust signature and publisher pinning for an update binary.
 bool verifyTrustedUpdateBinary(const std::wstring& filePath, const SignerIdentity& installedSelf);
 
-// Checks https://updates.tailremote.com/latest.json for an update.
+// Checks kManifestUrl for an update.
 CheckResult checkForUpdates(const std::string& resolvedLang, bool manual,
                             const std::string& skippedVersion,
                             const std::wstring& manifestUrlOverride = L"");

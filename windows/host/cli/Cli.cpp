@@ -212,20 +212,14 @@ int runLog(const std::vector<std::string>& args) {
 
 int runDirect(const std::vector<std::string>& args) {
     if (args.size() < 3) {
-        return fail("Usage: cokacremote direct on [--port N] | off | rotate-token");
+        return fail("Usage: cokacremote direct off | rotate-token");
     }
     const std::string& action = args[2];
     auto payloadDoc = MutJsonDoc::object();
     std::optional<bool> setEnabled;
-    std::optional<int> setPort;
     bool rotateToken = false;
     if (action == "on") {
-        setEnabled = true;
-        payloadDoc.root().set("enabled", true);
-        if (auto port = intFlag("--port", args)) {
-            setPort = *port;
-            payloadDoc.root().set("port", *port);
-        }
+        return fail("Direct Network is turned off in CokacRemote: it cannot carry the remote password.");
     } else if (action == "off") {
         setEnabled = false;
         payloadDoc.root().set("enabled", false);
@@ -246,11 +240,6 @@ int runDirect(const std::vector<std::string>& args) {
         }
         DirectConfig cfg = loadDirectConfig();
         if (setEnabled) cfg.enabled = *setEnabled;
-        if (setPort) {
-            if (!isValidDirectPort(*setPort))
-                return fail("Direct port must be between 1024 and 65535 (excluding 7443 and 17581).");
-            cfg.port = static_cast<uint16_t>(*setPort);
-        }
         if (rotateToken || (cfg.enabled && cfg.token.empty())) {
             std::string tokErr;
             cfg.token = generateDirectToken(&tokErr);

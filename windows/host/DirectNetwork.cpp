@@ -153,14 +153,12 @@ bool constantTimeEqual(std::string_view a, std::string_view b) {
     return diff == 0;
 }
 
-DirectConfig parseDirectConfig(JsonVal root, bool tailscaleInstalled) {
+DirectConfig parseDirectConfig(JsonVal root) {
+    // Always off: plain HTTP cannot carry the remote password. The host, the firewall
+    // rules and the command line all read the setting here.
     DirectConfig cfg;
     auto sub = root["directNetwork"];
-    if (!sub.isObject() || !sub["enabled"].isBool()) {
-        cfg.enabled = !tailscaleInstalled;
-        return cfg;
-    }
-    cfg.enabled = sub.boolean("enabled", false);
+    if (!sub.isObject()) return cfg;
     int port = sub.i32("port", int(DirectConfig::kDefaultPort));
     cfg.port = isValidDirectPort(port) ? static_cast<uint16_t>(port) : DirectConfig::kDefaultPort;
     cfg.token = sub.str("token");
@@ -169,7 +167,7 @@ DirectConfig parseDirectConfig(JsonVal root, bool tailscaleInstalled) {
 
 DirectConfig loadDirectConfig() {
     auto doc = settings::read();
-    return parseDirectConfig(doc.root(), isTailscaleInstalled());
+    return parseDirectConfig(doc.root());
 }
 
 bool saveDirectConfig(const DirectConfig& cfg, std::string* err) {

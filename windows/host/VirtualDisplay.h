@@ -32,8 +32,8 @@ DriverSpec mergeRemoteDriverManifest(const DriverSpec& pinned, std::string_view 
 // Returns the compiled-in pinned driver specification.
 DriverSpec pinnedDriverSpec();
 
-// Returns pinned 26.12.3 spec for Windows x64,
-// with approved HTTPS mirror URLs optionally updated from https://updates.tailremote.com/latest.json.
+// Returns pinned 26.12.3 spec for Windows x64, with approved HTTPS mirror URLs optionally
+// updated from the update manifest, which this fork does not have.
 DriverSpec resolveDriverSpec();
 
 // Queries the Virtual Display Driver (Root\MttVDD) device state.
