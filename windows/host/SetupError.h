@@ -66,7 +66,8 @@ inline std::wstring formatSetupError(uint32_t code, bool uninstall = false) {
     case SetupStage::ServiceStart:
         return L"CokacRemote was installed, but Remote Unlock could not start.";
     case SetupStage::ServiceRemove:
-        return L"Could not remove Remote Unlock.";
+        return uninstall ? L"Could not remove Remote Unlock, so nothing was uninstalled. Restart the PC and try again."
+                         : L"Could not remove Remote Unlock.";
     case SetupStage::Uninstall:
         return L"Uninstall could not be completed.";
     case SetupStage::None:

@@ -134,6 +134,17 @@ static bool runHidden(const std::wstring &exe, const std::wstring &cmdLine, DWOR
     return wait == WAIT_OBJECT_0;
 }
 
+// Has the installed host remove its service. Returns 0 or a packed setup error.
+static uint32_t removeService(const std::wstring &hostExe) {
+    DWORD svcCode = 1, launchErr = 0;
+    bool timedOut = false;
+    if (!runHidden(hostExe, L"\"" + hostExe + L"\" --uninstall-service", 15000, &svcCode, &launchErr, &timedOut)) {
+        return tv::packSetupError(tv::SetupStage::ServiceRemove, timedOut ? ERROR_TIMEOUT : launchErr);
+    }
+    if (svcCode == 0 || tv::isPackedSetupError(svcCode)) return svcCode;
+    return tv::packSetupError(tv::SetupStage::ServiceRemove, svcCode);
+}
+
 static void updateSystemPath(const std::wstring &dir, bool add) {
     HKEY key = nullptr;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", 0,
@@ -549,19 +560,7 @@ bool performInstall(const std::wstring &targetDirStr, bool installService, bool 
             return failCode(packed);
         }
     } else if (isServiceInstalled()) {
-        DWORD svcCode = 1, launchErr = 0;
-        bool timedOut = false;
-        if (!runHidden(hostExe, L"\"" + hostExe + L"\" --uninstall-service", 15000, &svcCode, &launchErr, &timedOut)) {
-            uint32_t packed = timedOut
-                ? tv::packSetupError(tv::SetupStage::ServiceRemove, ERROR_TIMEOUT)
-                : tv::packSetupError(tv::SetupStage::ServiceRemove, launchErr);
-            errOut = tv::formatSetupError(packed);
-            return failCode(packed);
-        }
-        if (svcCode != 0) {
-            uint32_t packed = tv::isPackedSetupError(svcCode)
-                ? svcCode
-                : tv::packSetupError(tv::SetupStage::ServiceRemove, svcCode);
+        if (const uint32_t packed = removeService(hostExe)) {
             errOut = tv::formatSetupError(packed);
             return failCode(packed);
         }
@@ -573,8 +572,15 @@ bool performUninstall(std::wstring &errOut, uint32_t *codeOut) {
     if (codeOut) *codeOut = 0;
     std::wstring targetDir = fs::stripTrailingSeparators(fs::normalize(defaultInstallDir()));
     auto hostExe = fs::join(targetDir, L"CokacRemote.exe");
-    if (fs::exists(hostExe)) {
-        runHidden(hostExe, L"\"" + hostExe + L"\" --uninstall-service", 15000);
+    if (fs::exists(hostExe) || isServiceInstalled()) {
+        // Nothing is deleted while the service is there: it would start whatever took the place of
+        // its program, as SYSTEM.
+        const uint32_t packed = removeService(hostExe);
+        if (packed && isServiceInstalled()) {
+            errOut = tv::formatSetupError(packed, true);
+            if (codeOut) *codeOut = packed;
+            return false;
+        }
     }
     stopRunningInstances();
     tv::removeFirewallRules();

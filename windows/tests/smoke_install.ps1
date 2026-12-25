@@ -168,6 +168,16 @@ Test-PasswordSet 'with --no-remote-unlock'
 # Removed while the service is there, so that this proves the service goes as well.
 Check ((Invoke-Program $Setup '/VERYSILENT', '--remote-unlock') -eq 0) 'setup with --remote-unlock again'
 Check (@(Get-HostService).Count -eq 1) 'the service is back'
+# If the service cannot be removed, its program has to stay: whatever took its place would run as SYSTEM.
+$access = (& sc.exe sdshow CokacRemote | Where-Object { $_ }) -join ''
+$null = & sc.exe sdset CokacRemote 'D:(A;;CCLCSWLOCRRCWDWO;;;BA)(A;;CCLCSWRPWPDTLOCRSDRCWDWO;;;SY)' # administrators may not stop or delete it
+Check ($LASTEXITCODE -eq 0) 'lock the service'
+Check ((Invoke-Program $exe '--setup', '--uninstall', '/VERYSILENT') -ne 0) 'uninstall reports a service it cannot remove'
+Test-Installed 'after the refused uninstall' $true
+Check (Test-Path -LiteralPath $uninstallKey) 'after the refused uninstall: still in Installed apps'
+$null = & sc.exe sdset CokacRemote $access
+Check ($LASTEXITCODE -eq 0) 'unlock the service'
+
 Check ((Invoke-Program $exe '--setup', '--uninstall', '/VERYSILENT') -eq 0) 'uninstall'
 Check (Wait-Until { -not (Test-Path -LiteralPath $installDir) }) 'uninstall: the folder is gone'
 if (Test-Path -LiteralPath $installDir) { Get-ChildItem -LiteralPath $installDir -Recurse | ForEach-Object { Write-Host "      left $($_.FullName)" } }
