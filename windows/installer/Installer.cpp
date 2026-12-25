@@ -661,7 +661,7 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM a, LPARAM b) {
             return 0;
         }
         if (id == IdPrivacy) {
-            ShellExecuteW(w, L"open", L"https://github.com/kstost/cokactail/blob/main/SECURITY.md", nullptr, nullptr, SW_SHOWNORMAL);
+            ShellExecuteW(w, L"open", L"https://github.com/juuns935/cokactail/blob/main/SECURITY.md", nullptr, nullptr, SW_SHOWNORMAL);
             return 0;
         }
         if (id == IdAction) {

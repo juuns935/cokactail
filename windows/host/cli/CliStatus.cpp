@@ -307,7 +307,7 @@ int emitStatus(const JsonDoc& statusDoc, bool includePeers) {
         }
     }
     if (!actions.empty() || !hints.empty()) {
-        std::fputs("\nHelp:     https://github.com/kstost/cokactail/blob/main/SKILL.md\n", stdout);
+        std::fputs("\nHelp:     https://github.com/juuns935/cokactail/blob/main/SKILL.md\n", stdout);
     }
     std::fflush(stdout);
     return 0;

@@ -281,14 +281,14 @@ void copyAiPrompt(const std::wstring &context, const std::wstring &rawError, con
     const std::wstring cleanStatus = redactTokens(status);
     std::wstring prompt;
     if (isZh) {
-        prompt = L"参考 https://github.com/kstost/cokactail/blob/main/SKILL.md 排查以下问题：\r\n"
+        prompt = L"参考 https://github.com/juuns935/cokactail/blob/main/SKILL.md 排查以下问题：\r\n"
                  L"平台: Windows\r\n"
                  L"版本: " + ver + L"\r\n"
                  L"场景: " + cleanCtx + L"\r\n"
                  L"错误: " + cleanErr + L"\r\n"
                  L"状态: " + cleanStatus;
     } else {
-        prompt = L"Troubleshoot this issue using https://github.com/kstost/cokactail/blob/main/SKILL.md:\r\n"
+        prompt = L"Troubleshoot this issue using https://github.com/juuns935/cokactail/blob/main/SKILL.md:\r\n"
                  L"Platform: Windows\r\n"
                  L"Version: " + ver + L"\r\n"
                  L"Context: " + cleanCtx + L"\r\n"
