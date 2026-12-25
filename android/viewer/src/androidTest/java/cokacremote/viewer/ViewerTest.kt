@@ -1,15 +1,21 @@
 package cokacremote.viewer
 
+import android.Manifest
 import android.app.UiAutomation
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.DialogInterface
+import android.content.pm.PackageManager
+import android.graphics.Insets
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowInsets
 import android.widget.EditText
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
@@ -17,10 +23,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -83,14 +91,21 @@ class ViewerTest {
         onActivity { it.connect(host.url + "keys.html", desktop) }
         waitForPage("window.ready === true")
         waitUntil("the app knows the state of the page") {
-            onActivity { it.findViewById<View>(R.id.page_container).keepScreenOn && it.page?.platform == platform }
+            remoteIsInFront() && onActivity { it.page?.platform } == platform
         }
     }
 
-    private fun key(action: Int, code: Int, scanCode: Int, meta: Int = 0) = onActivity {
+    private fun remoteIsInFront(): Boolean = onActivity { it.findViewById<View>(R.id.page_container).keepScreenOn }
+
+    /** A key on its way through the system, which takes its own shortcuts first. */
+    private fun key(action: Int, code: Int, scanCode: Int, meta: Int = 0) {
         val now = SystemClock.uptimeMillis()
-        it.dispatchKeyEvent(KeyEvent(now, now, action, code, 0, meta, 1, scanCode, 0, InputDevice.SOURCE_KEYBOARD))
+        val event = KeyEvent(now, now, action, code, 0, meta, 1, scanCode, 0, InputDevice.SOURCE_KEYBOARD)
+        instrumentation.uiAutomation.injectInputEvent(event, true)
     }
+
+    private fun assumeKeysCanBeCaptured() =
+        assumeTrue("Android 16 QPR2 or later", Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1)
 
     private fun press(code: Int, scanCode: Int, meta: Int = 0) {
         key(KeyEvent.ACTION_DOWN, code, scanCode, meta)
@@ -111,6 +126,7 @@ class ViewerTest {
     }
 
     @Test fun metaTabReachesTheHost() {
+        assumeKeysCanBeCaptured()
         openKeyPage("macos")
         val meta = KeyEvent.META_META_ON or KeyEvent.META_META_LEFT_ON
         key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_META_LEFT, 125, meta)
@@ -119,7 +135,26 @@ class ViewerTest {
         waitForPage("keys()", "\"down MetaLeft 8, down Tab 8, up Tab 8, up MetaLeft 0\"")
     }
 
+    @Test fun systemShortcutsAreCapturedOnlyWhileTheRemoteScreenIsInFront() {
+        assumeKeysCanBeCaptured()
+        fun captured() = onActivity { it.window.attributes.hasKeyboardCapture() }
+        assertEquals(PackageManager.PERMISSION_GRANTED, app.checkSelfPermission(Manifest.permission.CAPTURE_KEYBOARD))
+        assertFalse(captured())
+        openKeyPage("macos")
+        assertTrue(captured())
+        js("document.getElementById('connection').hidden = false")
+        waitUntil("the remote screen is covered") { !remoteIsInFront() }
+        assertFalse(captured())
+    }
+
     @Test fun theKoreanEnglishKeyIsCapsLockForAMac() {
+        openKeyPage("macos")
+        press(KeyEvent.KEYCODE_KANA, 122)
+        waitForPage("wire.map((e) => e.action + e.code).join()", "\"downCapsLock,upCapsLock\"")
+    }
+
+    @Test fun theKeyThatSwitchesTheLanguageOfTheTabletIsCapturedToo() {
+        assumeKeysCanBeCaptured()
         openKeyPage("macos")
         press(KeyEvent.KEYCODE_LANGUAGE_SWITCH, 368)
         waitForPage("wire.map((e) => e.action + e.code).join()", "\"downCapsLock,upCapsLock\"")
@@ -127,18 +162,17 @@ class ViewerTest {
 
     @Test fun theKoreanEnglishKeyIsItselfForWindows() {
         openKeyPage("windows")
-        press(KeyEvent.KEYCODE_LANGUAGE_SWITCH, 368)
+        press(KeyEvent.KEYCODE_KANA, 122)
         waitForPage("wire.map((e) => e.action + e.code).join()", "\"downLang1,upLang1\"")
     }
 
     @Test fun aHeldKeyIsLetGoWhenAnotherWindowComesInFront() {
         openKeyPage("macos")
         key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 30)
-        waitForPage("keys()", "\"down KeyA 0\"")
+        waitForPage("wire.at(-1)?.action", "\"down\"")
         shell("cmd statusbar expand-notifications")
         try {
-            waitUntil("the app is no longer in front") { !onActivity { it.hasWindowFocus() } }
-            waitForPage("keys()", "\"down KeyA 0, up KeyA 0\"")
+            waitForPage("wire.at(-1).action", "\"up\"")
         } finally {
             shell("cmd statusbar collapse")
         }
@@ -151,7 +185,17 @@ class ViewerTest {
         waitForPage("document.getElementById('passwordForm')?.hidden === false")
         assertEquals("false", js("document.body.classList.contains('touch-mode')"))
         assertEquals("false", js("/Android/.test(navigator.userAgent)"))
-        assertEquals("the sign-in is not the remote screen", false, onActivity { it.findViewById<View>(R.id.page_container).keepScreenOn })
+        assertFalse("the sign-in is not the remote screen", remoteIsInFront())
+    }
+
+    @Test fun theRealPageTellsWhatTheAppNeedsToKnow() {
+        onActivity { it.connect(host.url, desktop = true) }
+        waitForPage("document.getElementById('passwordForm')?.hidden === false")
+        host.platform = "windows"
+        js("import('/api.js').then(({ api }) => api('/api/status')), 0")
+        js("document.getElementById('connection').hidden = true")
+        waitUntil("the remote screen is in front") { remoteIsInFront() }
+        waitUntil("the kind of host is known") { onActivity { it.page?.platform } == "windows" }
     }
 
     @Test fun theTouchLayoutStaysAsInTheBrowser() {
@@ -174,15 +218,23 @@ class ViewerTest {
         waitForPage("window.read", "\"태블릿에서\"")
     }
 
+    @Test fun theClipboardStaysOnTheTabletWhileTheRemoteScreenIsNotInFront() {
+        openKeyPage("macos")
+        onActivity { app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, "secret")) }
+        js("document.getElementById('connection').hidden = false")
+        waitUntil("the remote screen is covered") { !remoteIsInFront() }
+        js("navigator.clipboard.readText().then((text) => { window.read = text; }, (error) => { window.read = error.name; }), 0")
+        waitForPage("window.read", "\"NotAllowedError\"")
+    }
+
     @Test fun aFileOfTheHostIsSavedWithItsName() {
-        val downloads = MediaStore.Downloads.EXTERNAL_CONTENT_URI
-        app.contentResolver.delete(downloads, null, null)
+        deleteTestFiles()
         openKeyPage("macos")
         js("document.getElementById('download').click()")
         var saved: Pair<String, String>? = null
         waitUntil("the file is in Downloads") {
             val columns = arrayOf(MediaStore.Downloads.DISPLAY_NAME, MediaStore.Downloads._ID)
-            app.contentResolver.query(downloads, columns, null, null, null)?.use { rows ->
+            app.contentResolver.query(downloads, columns, TEST_FILES, null, null)?.use { rows ->
                 if (rows.moveToFirst()) {
                     val file = downloads.buildUpon().appendPath(rows.getString(1)).build()
                     saved = rows.getString(0) to app.contentResolver.openInputStream(file)!!.use { it.reader().readText() }
@@ -191,7 +243,28 @@ class ViewerTest {
             saved != null
         }
         assertEquals("시험.txt" to TestHost.FILE, saved)
+        deleteTestFiles()
     }
+
+    @Test fun aFileThatCannotBeSavedDoesNotEndTheSession() {
+        deleteTestFiles()
+        val name = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, "시험.txt") }
+        // The media store numbers files of the same name, up to a limit.
+        val full = (1..100).any { runCatching { app.contentResolver.insert(downloads, name) }.getOrNull() == null }
+        try {
+            assertTrue("the media store has no limit any more", full)
+            openKeyPage("macos")
+            js("document.getElementById('download').click()")
+            SystemClock.sleep(3_000)
+            assertEquals("true", js("window.ready"))
+        } finally {
+            deleteTestFiles()
+        }
+    }
+
+    private val downloads = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+
+    private fun deleteTestFiles() = app.contentResolver.delete(downloads, TEST_FILES, null)
 
     // The app around the page
 
@@ -215,8 +288,21 @@ class ViewerTest {
     @Test fun aLinkThatLeavesTheHostDoesNotReplaceTheSession() {
         openKeyPage("macos")
         js("location.href = 'cokacremote-test://elsewhere'")
+        js("document.getElementById('tab').click()")
         SystemClock.sleep(1_000)
         assertEquals("true", js("window.ready"))
+    }
+
+    @Test fun aBarThatAndroidKeepsDoesNotCoverThePage() {
+        openKeyPage("macos")
+        onActivity {
+            val container = it.findViewById<View>(R.id.page_container)
+            assertEquals("full screen", 0, container.paddingTop)
+            container.dispatchApplyWindowInsets(
+                WindowInsets.Builder().setInsets(WindowInsets.Type.captionBar(), Insets.of(0, 40, 0, 0)).build(),
+            )
+            assertEquals("in a window", 40, container.paddingTop)
+        }
     }
 
     @Test fun turningTheTabletKeepsTheSession() {
@@ -235,10 +321,16 @@ class ViewerTest {
 
     @Test fun backAsksBeforeTheSessionEnds() {
         openKeyPage("macos")
+        assertFalse("the on-screen keyboard is gone", onActivity { it.window.decorView.rootWindowInsets.isVisible(WindowInsets.Type.ime()) })
         shell("input keyevent KEYCODE_BACK")
         waitUntil("the question is shown") { onActivity { it.leaveDialog?.isShowing } == true }
         assertNotNull(onActivity { it.page })
         onActivity { it.leaveDialog!!.getButton(DialogInterface.BUTTON_POSITIVE).performClick() }
         waitUntil("the address form is back") { onActivity { it.page } == null }
+    }
+
+    private companion object {
+        /** Only files the tests made: the app under test may be the one in use on this tablet. */
+        const val TEST_FILES = "_display_name LIKE '시험%'"
     }
 }

@@ -36,11 +36,13 @@ function openPage({ desktop = false, status = { platform: 'macos' }, statusOk = 
       observe() {}
     },
     DOMException,
+    location: { origin: 'https://host:7443' },
   });
   vm.runInContext(`(${source})(${desktop})`, context);
   return {
     window, sent, elements, navigator: context.navigator,
     loaded: () => listeners.DOMContentLoaded(),
+    clicked: (event) => listeners.click(event),
     changed: () => observe(),
     reply: (message) => window.cokacAndroid.onmessage({ data: JSON.stringify(message) }),
   };
@@ -94,10 +96,37 @@ test('touch mode leaves the pointer as the tablet reports it', () => {
   assert.equal(window.matchMedia('(pointer: fine)').matches, false);
 });
 
-test('copied text goes to the app', async () => {
+test('copied text goes to the app, and the copy is done when the app says so', async () => {
   const page = openPage();
-  await page.navigator.clipboard.writeText('가나다');
-  assert.deepEqual(page.sent, [{ type: 'clipboardWrite', text: '가나다' }]);
+  let done = false;
+  const copy = page.navigator.clipboard.writeText('가나다').then(() => { done = true; });
+  assert.deepEqual(page.sent, [{ type: 'clipboardWrite', id: 1, text: '가나다' }]);
+  await settle();
+  assert.equal(done, false);
+  page.reply({ id: 1, text: '' });
+  await copy;
+});
+
+test('a copy the tablet could not take fails, so the page does not count it as copied', async () => {
+  const page = openPage();
+  const copy = page.navigator.clipboard.writeText('too much');
+  page.reply({ id: 1, text: null });
+  await assert.rejects(copy, { name: 'NotAllowedError' });
+});
+
+test('a link that opens another tab of the host is stopped, as it would end the session', () => {
+  const page = openPage();
+  const click = (origin, target) => {
+    let stopped = false;
+    page.clicked({
+      target: { closest: () => (target === '_blank' ? { origin } : null) },
+      preventDefault: () => { stopped = true; },
+    });
+    return stopped;
+  };
+  assert.equal(click('https://host:7443', '_blank'), true);
+  assert.equal(click('https://github.com', '_blank'), false);
+  assert.equal(click('https://host:7443', ''), false);
 });
 
 test('each clipboard read gets its own answer', async () => {
