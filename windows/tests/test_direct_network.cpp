@@ -133,9 +133,9 @@ int main() {
         for (const auto& [k, v] : props) {
             CHECK(k != "token");
         }
-        CHECK(buildDirectMdnsInstanceName("My.PC") == L"My-PC._tailremote._tcp.local");
+        CHECK(buildDirectMdnsInstanceName("My.PC") == L"My-PC._cokacremote._tcp.local");
 
-        const std::string instanceLabel = "TailRemoteTest-" + std::to_string(GetCurrentProcessId());
+        const std::string instanceLabel = "CokacRemoteTest-" + std::to_string(GetCurrentProcessId());
         const std::wstring expectedInstance = buildDirectMdnsInstanceName(instanceLabel);
 
         DirectMdnsAdvertiser adv;
@@ -253,7 +253,7 @@ int main() {
             CHECK(k != "host" && k != "port" && k != "scheme" && k != "token");
         }
 
-        const std::string tsLabel = "TailRemoteTS-" + std::to_string(GetCurrentProcessId());
+        const std::string tsLabel = "CokacRemoteTS-" + std::to_string(GetCurrentProcessId());
         const std::wstring tsExpected = buildDirectMdnsInstanceName(tsLabel);
         CHECK(adv.start(tsLabel, {}, 7443, {}, serveUrl));
         CHECK(adv.isAdvertising());

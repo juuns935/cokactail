@@ -83,7 +83,7 @@ static std::vector<TailnetPeer> sweepDesktops(
         if (!connect) return std::nullopt;
         const auto started = std::chrono::steady_clock::now();
         auto response = requestOnConnection(connect, name, L"/api/device", false);
-        if (response.isObject() && response.root().str("service") == "tailremote") {
+        if (response.isObject() && response.root().str("service") == "cokacremote") {
             double elapsedMs = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - started).count();
             bool viewing = response.root().boolean("viewing", false);

@@ -151,7 +151,7 @@ int main() {
     state.localHost = "127.0.0.1:" + std::to_string(mainPort);
     state.local = [&](const Req& r) {
         if (r.get_header_value("Host") != state.localHost || r.has_header("X-Forwarded-For")) return false;
-        return constantTimeEqual(r.get_header_value("X-TailRemote-Local"), state.localKey);
+        return constantTimeEqual(r.get_header_value("X-CokacRemote-Local"), state.localKey);
     };
 
     registerTailnetAuth(mainSrv, state);
@@ -196,7 +196,7 @@ int main() {
         std::vector<std::thread> callers;
         for (int i = 0; i < 8; ++i) callers.emplace_back([&] {
             auto response = rawRequest(mainPort, "GET", "/api/peers", state.localHost,
-                                       {{"X-TailRemote-Local", state.localKey}});
+                                       {{"X-CokacRemote-Local", state.localKey}});
             if (response.status == 200) ++successes;
         });
         for (auto& caller : callers) caller.join();
@@ -206,7 +206,7 @@ int main() {
         }
         // 1. Local panel request -> 200
         auto rLocal = rawRequest(mainPort, "GET", "/api/peers", state.localHost,
-                                 {{"X-TailRemote-Local", state.localKey}});
+                                 {{"X-CokacRemote-Local", state.localKey}});
         auto localJson = JsonDoc::parse(rLocal.body);
         if (rLocal.status != 200 || !localJson || !localJson.root().isArray()) {
             std::fprintf(stderr, "FAIL: local /api/peers status=%d body=%s\n", rLocal.status, rLocal.body.c_str());
@@ -219,14 +219,14 @@ int main() {
             rc = 1; break;
         }
         auto manual = rawRequest(mainPort, "GET", "/api/peers?refresh=1", state.localHost,
-                                  {{"X-TailRemote-Local", state.localKey}});
+                                  {{"X-CokacRemote-Local", state.localKey}});
         if (manual.status != 200) {
             std::fprintf(stderr, "FAIL: manual refresh status=%d\n", manual.status);
             rc = 1; break;
         }
         for (int i = 0; i < 8; ++i)
             rawRequest(mainPort, "GET", "/api/peers?refresh=1", state.localHost,
-                       {{"X-TailRemote-Local", state.localKey}});
+                       {{"X-CokacRemote-Local", state.localKey}});
         for (int i = 0; i < 500 && slow.probes < 2 * probesPerSweep; ++i) Sleep(10);
         Sleep(400);
         if (slow.probes != 2 * probesPerSweep) {
@@ -235,7 +235,7 @@ int main() {
         }
         Sleep(150);
         auto stale = rawRequest(mainPort, "GET", "/api/peers", state.localHost,
-                                 {{"X-TailRemote-Local", state.localKey}});
+                                 {{"X-CokacRemote-Local", state.localKey}});
         if (stale.status != 200) {
             std::fprintf(stderr, "FAIL: stale refresh status=%d\n", stale.status);
             rc = 1; break;

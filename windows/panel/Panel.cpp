@@ -117,7 +117,7 @@ static int hitControl(POINT pt) {
 
 static LRESULT onCreate(HWND w) {
     window = w;
-    SetPropW(w, L"TailRemote.ApiPort", reinterpret_cast<HANDLE>(static_cast<uintptr_t>(panel::apiPort())));
+    SetPropW(w, L"CokacRemote.ApiPort", reinterpret_cast<HANDLE>(static_cast<uintptr_t>(panel::apiPort())));
     dpi = GetDpiForWindow(w);
     ensureD2D();
     colors();
@@ -417,7 +417,7 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
     case WM_TIMER:
         return handlePanelTimer(w, a);
     case WM_DESTROY:
-        RemovePropW(w, L"TailRemote.ApiPort");
+        RemovePropW(w, L"CokacRemote.ApiPort");
         for (UINT_PTR tid : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 11u, 12u, 13u, 14u})
             KillTimer(w, tid);
         if (portWindow && IsWindow(portWindow))
@@ -452,8 +452,8 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
         startupShowVddGuide = true;
 
     std::wstring mutexName = panel::isIsolated()
-        ? (L"Local\\TailRemote.NativePanel." + std::to_wstring(panel::apiPort()))
-        : L"Local\\TailRemote.NativePanel";
+        ? (L"Local\\CokacRemote.NativePanel." + std::to_wstring(panel::apiPort()))
+        : L"Local\\CokacRemote.NativePanel";
     HANDLE mutex = CreateMutexW(nullptr, FALSE, mutexName.c_str());
     if (!mutex)
         return 1;
@@ -496,7 +496,7 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
     RECT work{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     auto w = CreateWindowExW(
-        0, mainClass, L"TailRemote",
+        0, mainClass, L"CokacRemote",
         WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT, std::min<int>(initW, work.right - work.left),
         std::min<int>(initH, work.bottom - work.top), nullptr, nullptr, instance, nullptr);

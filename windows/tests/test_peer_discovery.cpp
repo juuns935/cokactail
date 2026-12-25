@@ -27,7 +27,7 @@ http::ClientResponse request(int port, const std::string& key, const wchar_t* pa
     opts.path = path;
     opts.method = wake ? L"POST" : L"GET";
     opts.body = wake ? R"({"peer":"peer-discovery-target"})" : "";
-    auto headers = L"X-TailRemote-Local: " + std::wstring(key.begin(), key.end()) +
+    auto headers = L"X-CokacRemote-Local: " + std::wstring(key.begin(), key.end()) +
                    L"\r\nOrigin: http://127.0.0.1:" + std::to_wstring(port) + L"\r\n";
     opts.headers = headers.c_str();
     return http::requestDirect(L"127.0.0.1", static_cast<uint16_t>(port), opts);
@@ -63,7 +63,7 @@ int main(int argc, char** argv) {
     state.localHost = "127.0.0.1:" + std::to_string(state.port);
     state.local = [&](const Req& req) {
         return req.get_header_value("Host") == state.localHost &&
-               req.get_header_value("X-TailRemote-Local") == state.localKey;
+               req.get_header_value("X-CokacRemote-Local") == state.localKey;
     };
     registerTailnetAuth(server, state);
     registerPeersRoute(server, state);
