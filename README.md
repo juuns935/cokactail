@@ -11,7 +11,7 @@ CokacRemote is a modified version of **[TailRemote](https://github.com/LewisOrto
 - **Tailscale only.** Direct Network (LAN / other VPN) mode is disabled, because it would carry the password over plain HTTP.
 - **No auto-update.** The host never contacts an update server. New versions are published as [releases](https://github.com/kstost/cokactail/releases) of this repository.
 - **Locale packs are served by the host** instead of a CDN.
-- **macOS only.** Upstream's Windows and Linux hosts are not part of this fork.
+- **macOS only.** Upstream's Linux host is not part of this fork, and its Windows host is here only as unmodified source.
 - **Renamed** (app, command `cokacremote`, bundle identifier `com.cokacdir.cokacremote`) so it does not collide with, or pass for, the original.
 
 Upstream's native iOS, Android and Steam apps are not expected to work with this fork, since they do not know the password step. Use a browser.
@@ -53,7 +53,7 @@ The host starts when you log in, so a Mac that has just restarted can be reached
 
 CokacRemote supports **macOS only** (Apple Silicon or [Intel source build](docs/DEVELOPMENT.md#macos), macOS 13.0 or later). That is the host: the Mac you connect to. The device you connect from can be anything with a browser and Tailscale, including Windows, Linux, iOS and Android.
 
-TailRemote, the project this is forked from, also has Windows and Linux hosts. Their sources were removed from this repository in 1.3.0; they are in upstream TailRemote, and in this repository's history up to the tag `cokacremote-v1.1.0`.
+TailRemote, the project this is forked from, also has Windows and Linux hosts. The Linux host is not in this repository. `windows/` holds the Windows host of TailRemote v2.5.0 unmodified: it has **no remote password**, and no build of it is released from here.
 
 ## Disclaimer
 

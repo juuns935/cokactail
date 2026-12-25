@@ -3,19 +3,15 @@
 All notable changes are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
-## Merge of TailRemote v2.5.0 (unreleased)
+## CokacRemote 1.4.10 (unreleased)
 
-Everything TailRemote changed from v2.3.1 to v2.5.0, except what this fork leaves out on purpose.
-
+- **TailRemote v2.5.0**: everything TailRemote changed from v2.3.1 to v2.5.0 is in, except what this fork leaves out on purpose. The next six entries describe it.
 - **Binary control messages**: the web viewer and the host exchange keys, text, zoom, cursor and clipboard notices as binary frames. A viewer page left open from an earlier version must be reloaded.
 - **Viewer**: H.265 is chosen automatically on iPhone and iPad, a picture that stands still is brought back, touch scrolling has momentum, and the picture size follows the window without a new connection.
 - **Mac host**: optional HDR, 120 Hz virtual displays, input handled off the main thread, sound and picture on one clock, and steadier bitrate after quiet periods.
 - **Typed text and input sources**: text from a phone keyboard is entered as key presses, as TailRemote does, only while the Mac's input source types Latin letters. With one such as Korean it is entered as text, so that it is not turned into Hangul.
 - **Left out**: announcing the host on the local network, Direct Network by default, update checks, Remote Unlock, the banner for the TailRemote iOS app, the Linux host, and the DMG compression that only macOS 14 and later can open.
 - **`windows/` is back as TailRemote has it**: unmodified, without the remote password, and not released from here.
-
-## CokacRemote 1.4.10 (unreleased)
-
 - **Remote Unlock and remote access at the login window are removed**: nothing of CokacRemote runs as root any more. A locked Mac can still be unlocked remotely: open its address and type the account password. A Mac that has restarted can be reached only after someone has logged in at it. The menu item, the checkbox and `cokacremote login-window` are gone. If an earlier version had turned these on, this one removes the background service and the root-owned files the first time it starts, and says so if it could not.
 - **Sound without short gaps**: sound packets over 480 bytes, as dense music makes them, were dropped. Packets of up to 1200 bytes are now sent.
 - **A folder drop no longer loses files silently**: if part of a dropped folder cannot be read, the transfer is reported as failed.
