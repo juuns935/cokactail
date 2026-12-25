@@ -4,6 +4,8 @@ import Security
 
 struct DirectNetworkConfig: Equatable, Sendable {
     static let defaultPort: UInt16 = 7444
+    /// Its pages come over plain HTTP. The server refuses to listen for it too.
+    static let offReason = "Direct Network is turned off in CokacRemote: it cannot carry the remote password."
 
     static func isValidPort(_ port: Int) -> Bool {
         (1024...65535).contains(port) && port != Int(TSAccess.localPort) && port != TSAccess.remotePort
@@ -411,25 +413,15 @@ enum SettingsStore {
         return support.appending(path: "CokacRemote/settings.json")
     }
 
-    static func loadDirectNetwork(
-        from url: URL = defaultURL,
-        // TailRemote turns Direct Network on where Tailscale is missing. This fork never does.
-        tailscaleInstalled: () -> Bool = { true }
-    ) -> DirectNetworkConfig {
-        let root = readDictionary(from: url)
-        if let sub = root["directNetwork"] as? [String: Any] {
-            if var decoded = DirectNetworkConfig(dictionary: sub) {
-                if decoded.port == 0 { decoded.port = DirectNetworkConfig.defaultPort }
-                return decoded
-            }
-            if let enabled = JSONObject.bool(sub, "enabled") {
-                let port = JSONObject.int(sub, "port").flatMap { (1...65535).contains($0) ? UInt16($0) : nil }
-                    ?? DirectNetworkConfig.defaultPort
-                let token = (sub["token"] as? String) ?? ""
-                return DirectNetworkConfig(enabled: enabled, port: port, token: token)
-            }
+    /// Always off, whatever the file says.
+    static func loadDirectNetwork(from url: URL = defaultURL) -> DirectNetworkConfig {
+        guard let sub = readDictionary(from: url)["directNetwork"] as? [String: Any],
+              var decoded = DirectNetworkConfig(dictionary: sub) else {
+            return DirectNetworkConfig()
         }
-        return DirectNetworkConfig(enabled: !tailscaleInstalled())
+        if decoded.port == 0 { decoded.port = DirectNetworkConfig.defaultPort }
+        decoded.enabled = false
+        return decoded
     }
 
     static func saveDirectNetwork(_ config: DirectNetworkConfig, to url: URL = defaultURL) throws {

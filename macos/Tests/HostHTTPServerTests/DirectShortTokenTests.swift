@@ -441,33 +441,8 @@ final class DirectShortTokenTests: XCTestCase {
         XCTAssertEqual(res.status, 200)
     }
 
-    func testFirstRunDirectNetworkDefaultDependsOnTailscaleInstallation() throws {
-        let dir = root.appendingPathComponent("first-run-default", isDirectory: true)
-        let file = dir.appendingPathComponent("settings.json")
-
-        let unsetNoTS = SettingsStore.loadDirectNetwork(from: file, tailscaleInstalled: { false })
-        XCTAssertTrue(unsetNoTS.enabled)
-        XCTAssertEqual(unsetNoTS.port, DirectNetworkConfig.defaultPort)
-
-        let unsetWithTS = SettingsStore.loadDirectNetwork(from: file, tailscaleInstalled: { true })
-        XCTAssertFalse(unsetWithTS.enabled)
-        XCTAssertEqual(unsetWithTS.port, DirectNetworkConfig.defaultPort)
-
-        try SettingsStore.saveDirectNetwork(DirectNetworkConfig(enabled: false, port: 7444, token: "A3K9M7"), to: file)
-        let explicitFalseNoTS = SettingsStore.loadDirectNetwork(from: file, tailscaleInstalled: { false })
-        XCTAssertFalse(explicitFalseNoTS.enabled)
-        XCTAssertEqual(explicitFalseNoTS.token, "A3K9M7")
-
-        try Data("{\"directNetwork\":{\"enabled\":false}}".utf8).write(to: file)
-        let partialFalseNoTS = SettingsStore.loadDirectNetwork(from: file, tailscaleInstalled: { false })
-        XCTAssertFalse(partialFalseNoTS.enabled)
-        XCTAssertEqual(partialFalseNoTS.port, DirectNetworkConfig.defaultPort)
-
-        try SettingsStore.saveDirectNetwork(DirectNetworkConfig(enabled: true, port: 8444, token: "B4M7N9"), to: file)
-        let explicitTrueWithTS = SettingsStore.loadDirectNetwork(from: file, tailscaleInstalled: { true })
-        XCTAssertTrue(explicitTrueWithTS.enabled)
-        XCTAssertEqual(explicitTrueWithTS.port, 8444)
-
+    func testTailscaleInstallationIsFound() throws {
+        let dir = root.appendingPathComponent("tailscale-binary", isDirectory: true)
         let missingBin = dir.appendingPathComponent("missing-tailscale").path
         XCTAssertFalse(TSAccess.isInstalled(candidates: [missingBin]))
 

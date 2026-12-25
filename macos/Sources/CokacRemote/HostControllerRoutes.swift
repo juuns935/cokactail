@@ -81,9 +81,22 @@ extension HostController {
         return status
     }
 
+    /// Other hosts pass a wake on to this one without its password, once per wake. More than
+    /// that from one caller is no longer somebody waking a device.
+    private func limitOpenWake(_ req: HostRequest) throws {
+        guard !req.local, req.grant == nil else { return }
+        let caller = req.clientIP ?? "", now = ProcessInfo.processInfo.systemUptime
+        openWakes.removeAll { now - $0.at > 60 }
+        guard openWakes.filter({ $0.caller == caller }).count < 20 else {
+            throw PlatformError("Too many wake requests. Try again in a minute.", status: 429)
+        }
+        openWakes.append((caller, now))
+    }
+
     @inline(never)
     func handleWake(_ req: HostRequest) async throws -> Any {
         guard !req.direct else { throw PlatformError("Tailnet access required.", status: 403) }
+        try limitOpenWake(req)
         let body = try JSONObject.decode(req.body)
         let localName = deviceName
         if req.local, let peerQuery = try JSONObject.optString(body, "peer"), !peerQuery.isEmpty {

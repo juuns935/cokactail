@@ -314,28 +314,17 @@ enum CokacRemoteCLI {
     }
 
     @inline(never)
-    private static func runDirect(args: [String]) -> Int32 {
+    static func runDirect(args: [String]) -> Int32 {
         guard let action = args.first else {
-            return failC("Usage: cokacremote direct on [--port N] | off | rotate-token")
+            return failC("Usage: cokacremote direct off | rotate-token")
         }
-        var setEnabled: Bool?
-        var setPort: Int?
-        var rotateToken = false
         let json: String
         switch action {
         case "on":
-            setEnabled = true
-            setPort = intFlag("--port", in: args)
-            if let p = setPort {
-                json = "{\"enabled\":true,\"port\":" + String(p) + "}"
-            } else {
-                json = "{\"enabled\":true}"
-            }
+            return fail(DirectNetworkConfig.offReason)
         case "off":
-            setEnabled = false
             json = "{\"enabled\":false}"
         case "rotate-token":
-            rotateToken = true
             json = "{\"rotateToken\":true}"
         default:
             return fail("Unknown direct subcommand: " + action)
@@ -345,28 +334,13 @@ enum CokacRemoteCLI {
         switch result {
         case .notRunning:
             var cfg = SettingsStore.loadDirectNetwork()
-            if let enabled = setEnabled { cfg.enabled = enabled }
-            if let port = setPort {
-                guard DirectNetworkConfig.isValidPort(port) else {
-                    return failC("Direct port must be between 1024 and 65535 (excluding 7443 and 17581).")
-                }
-                cfg.port = UInt16(port)
-            }
-            if rotateToken || (cfg.enabled && cfg.token.isEmpty) {
-                cfg.token = DirectNetworkConfig.generateToken()
-            }
+            if action == "rotate-token" { cfg.token = DirectNetworkConfig.generateToken() }
             do {
                 try SettingsStore.saveDirectNetwork(cfg)
             } catch {
                 return fail(error.localizedDescription)
             }
-            var urls: [String] = []
-            for iface in DirectNetwork.interfaces() {
-                urls.append(DirectNetwork.shareURL(ip: iface.address, port: cfg.port, token: cfg.token))
-            }
-            let state = cfg.enabled ? "enabled" : "disabled"
-            outKV("Direct:   ", state + " (port " + String(cfg.port) + "; starts on next `cokacremote start`)")
-            if cfg.enabled, !urls.isEmpty { printSectionC("URLs:", urls) }
+            outKV("Direct:   ", "disabled (port " + String(cfg.port) + ")")
             return 0
         case .transportError(let message):
             return fail(message)
@@ -481,7 +455,7 @@ enum CokacRemoteCLI {
         let tailscaleReady = url?.isEmpty == false && networkError == nil
         let directReady = directEnabled && boolVal(direct, "listening") && !directURLs.isEmpty && direct?["error"] == nil
         if !tailscaleReady && !directReady {
-            actions.append(rawStr(direct, "error") ?? networkError ?? "Connect Tailscale and enable HTTPS on your tailnet, or enable Direct Network (`cokacremote direct on`).")
+            actions.append(rawStr(direct, "error") ?? networkError ?? "Connect Tailscale and enable HTTPS on your tailnet.")
         }
         if displays.isEmpty {
             actions.append("No display detected. Run `cokacremote display add --width 1920 --height 1080 --hidpi` to create a virtual display.")
