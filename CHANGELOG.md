@@ -5,18 +5,19 @@ Each release section is the single source of truth for GitHub Release notes (ext
 
 ## CokacRemote 1.4.10 (unreleased)
 
-- **TailRemote v2.5.0**: everything TailRemote changed from v2.3.1 to v2.5.0 is in, except what this fork leaves out on purpose. The next eight entries describe it.
+- **TailRemote v2.5.0**: everything TailRemote changed from v2.3.1 to v2.5.0 is in, except what this fork leaves out on purpose. The next six entries describe it.
 - **Binary control messages**: the web viewer and the host exchange keys, text, zoom, cursor and clipboard notices as binary frames. A viewer page left open from an earlier version must be reloaded.
 - **Viewer**: H.265 is chosen automatically on iPhone and iPad, a picture that stands still is brought back, touch scrolling has momentum, and the picture size follows the window without a new connection.
 - **Mac host**: optional HDR, 120 Hz virtual displays, input handled off the main thread, sound and picture on one clock, and steadier bitrate after quiet periods.
 - **Typed text and input sources**: text from a phone keyboard is entered as key presses, as TailRemote does, only while the Mac's input source types Latin letters. With one such as Korean it is entered as text, so that it is not turned into Hangul.
 - **Left out**: announcing the host on the local network, Direct Network by default, update checks, Remote Unlock, the banner for the TailRemote iOS app, the Linux host, and the DMG compression that only macOS 14 and later can open.
-- **Direct Network cannot be switched on, nor appear to be**: the host already refused to listen for it. `cokacremote direct on` now says so instead of saving the setting and printing addresses that did not work, and a settings file that has it on is read as off.
-- **Wake requests without the password are limited**: other hosts pass a wake on to this one without its password. One address can now do that 20 times a minute, no longer without end.
 - **The Windows host is back** for Windows 11 (x64), taken from TailRemote v2.5.0 with this fork's remote password, Tailscale-only access, access log and no updates. GitHub Actions makes an unsigned installer and a ZIP; there is no release yet. See [windows/README.md](windows/README.md).
   - The service that runs the host as SYSTEM, for the lock screen and administrator prompts, is installed only if its box in setup is ticked. TailRemote ticks it by default.
   - A test asks for the API routes without the password, and nothing is packaged unless they refuse.
   - The media socket, the access log and the time limit on requests to other hosts are the work of imsang27.
+- **An upload ends with its sign-in**: signing out or changing the password while a file or folder was on its way did not stop it, and it was still saved. It is now refused, and what had arrived is removed.
+- **Direct Network cannot be switched on, nor appear to be**: the host already refused to listen for it. `cokacremote direct on` now says so instead of saving the setting and printing addresses that did not work, and a settings file that has it on is read as off.
+- **Wake requests without the password are limited**: other hosts pass a wake on to this one without its password. One address can now do that 20 times a minute, no longer without end.
 - **Remote Unlock and remote access at the login window are removed**: nothing of CokacRemote runs as root any more. A locked Mac can still be unlocked remotely: open its address and type the account password. A Mac that has restarted can be reached only after someone has logged in at it. The menu item, the checkbox and `cokacremote login-window` are gone. If an earlier version had turned these on, this one removes the background service and the root-owned files the first time it starts, and says so if it could not.
 - **Sound without short gaps**: sound packets over 480 bytes, as dense music makes them, were dropped. Packets of up to 1200 bytes are now sent.
 - **A folder drop no longer loses files silently**: if part of a dropped folder cannot be read, the transfer is reported as failed.

@@ -7,12 +7,13 @@ import XCTest
 final class ForkPolicyTests: XCTestCase {
     private var root: URL!
     private var settings: URL { root.appendingPathComponent("settings.json") }
+    private var uploads: URL { root.appendingPathComponent("uploads") }
     private var server: HostHTTPServer?
     private var runTask: Task<Void, Error>?
 
     override func setUp() async throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("CokacRemote-policy-\(UUID())")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: uploads, withIntermediateDirectories: true)
         // Nothing here may touch the settings of the Mac the tests run on.
         setenv("COKACREMOTE_SETTINGS_PATH", settings.path, 1)
     }
@@ -26,9 +27,14 @@ final class ForkPolicyTests: XCTestCase {
 
     /// The server as the app sets it up, reached by Tailscale at mac.ts.net.
     private func startServer(_ host: HostController) async throws -> (server: HostHTTPServer, port: UInt16) {
+        let transfer = await MainActor.run { PlatformTransfer() }
         let server = HostHTTPServer(
             webRoot: root, port: 0, handler: { await host.handle($0) },
-            createUpload: { _, _, _, _, _, _ in throw PlatformError("unused", status: 500) },
+            createUpload: { [uploads] name, destination, path, id, isDirectory, _ in
+                try transfer.createUploadFileWithLease(
+                    filename: name, destination: destination, relativePath: path, transferId: id,
+                    isDirectory: isDirectory, baseDirectoryOverride: uploads)
+            },
             downloadLookup: { _ in nil }, tailscaleProxyVerifier: { _, _, _ in true },
             passwordSettingsURL: settings
         )
@@ -132,6 +138,63 @@ final class ForkPolicyTests: XCTestCase {
             if reply.status != 401 { open.append(route) }
         }
         XCTAssertEqual(open, ["GET /api/control-state", "GET /api/device", "POST /api/control-state", "POST /api/wake"])
+    }
+
+    /// A request whose sign-in ends while its body is on the way is refused, and leaves nothing.
+    func testARequestEndsWithItsSignIn() async throws {
+        let host = await MainActor.run { HostController() }
+        let (server, port) = try await startServer(host)
+        let verifier = try XCTUnwrap(RemotePassword.verifier(for: "correct horse"))
+        try await server.setPassword(verifier)
+        let remote = ["Host": "mac.ts.net:7443", "Origin": "https://mac.ts.net:7443", "X-Forwarded-For": "100.64.0.9"]
+        func signIn() throws -> [String: String] {
+            let reply = try call("POST", "/api/auth/password", on: port, headers: remote, body: "correct horse")
+            return remote.merging(["X-CokacRemote-Session": try XCTUnwrap(reply.json["session"] as? String)]) { $1 }
+        }
+        func arrived() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: uploads.path).sorted() }
+
+        let kinds: [(path: String, headers: [String: String])] = [
+            ("/api/files/upload", ["X-Filename": "late"]),
+            ("/api/files/upload", ["X-Filename": "late", "X-Entry-Type": "directory"]),
+            ("/api/offer", [:]),
+        ]
+        for kind in kinds {
+            for ending in ["nothing", "sign-out", "password change", "sign-out after the last piece"] {
+                let label = "\(kind), \(ending)"
+                let signedIn = try signIn()
+                let client = try TCPClient(port: port)
+                var lines = ["POST \(kind.path) HTTP/1.1", "Connection: close", "Transfer-Encoding: chunked"]
+                for (name, value) in signedIn.merging(kind.headers, uniquingKeysWith: { $1 }) { lines.append("\(name): \(value)") }
+                // Enough for the first piece to be written before the sign-in ends.
+                let piece = String(repeating: "x", count: 100_000)
+                try client.write(lines.joined(separator: "\r\n") + "\r\n\r\n186a0\r\n\(piece)\r\n")
+                if ending == "sign-out after the last piece" { try client.write("5\r\nhello\r\n") }
+                if kind.headers == ["X-Filename": "late"] {
+                    for _ in 0..<200 where try arrived().isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+                    XCTAssertEqual(try arrived(), ["late"], label)
+                } else {
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                if ending == "password change" { try await server.setPassword(verifier) }
+                if ending.hasPrefix("sign-out") {
+                    XCTAssertEqual(try call("POST", "/api/auth/logout", on: port, headers: signedIn).status, 200)
+                }
+                if ending != "sign-out after the last piece" { try client.write("5\r\nhello\r\n") }
+                try client.write("0\r\n\r\n")
+                let reply = try client.response()
+                if ending == "nothing" {
+                    // The offer is not JSON, so a request that gets this far is refused for that.
+                    XCTAssertEqual(reply.status, kind.path == "/api/offer" ? 400 : 200, label)
+                    XCTAssertEqual(try arrived(), kind.path == "/api/offer" ? [] : ["late"], label)
+                    try? FileManager.default.removeItem(at: uploads.appendingPathComponent("late"))
+                } else {
+                    XCTAssertEqual(reply.status, 401, label)
+                    XCTAssertEqual(reply.json["code"] as? String, "password-required", label)
+                    XCTAssertEqual(try arrived(), [], label)
+                    try? FileManager.default.removeItem(at: uploads.appendingPathComponent("late"))
+                }
+            }
+        }
     }
 
     @MainActor
