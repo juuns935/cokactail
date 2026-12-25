@@ -1,5 +1,6 @@
 #include "Firewall.h"
 #include "ProtectedFs.h"
+#include "SetupError.h"
 #include "VirtualDisplay.h"
 #include "updater/Updater.h"
 #include "../installer/InstallerInternal.h"
@@ -261,6 +262,23 @@ int main() {
         CHECK(std::wstring(updater::kManifestUrl).find(L"://") == std::wstring::npos);
         const auto check = updater::checkForUpdates("en", true, "");
         CHECK(!check.ok && !check.updateAvailable);
+    }
+
+    // A refused uninstall names what helps. Restarting does so only after a time-out.
+    {
+        const auto refused = [](uint32_t winErr, SetupStage stage = SetupStage::ServiceRemove) {
+            return formatSetupError(packSetupError(stage, winErr), true);
+        };
+        const auto says = [](const std::wstring& text, const wchar_t* part) { return text.find(part) != std::wstring::npos; };
+        for (const uint32_t winErr : {ERROR_TIMEOUT, ERROR_SERVICE_REQUEST_TIMEOUT, ERROR_SERVICE_CANNOT_ACCEPT_CTRL})
+            CHECK(says(refused(winErr), L"Restart the PC"));
+        for (const uint32_t winErr : {ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND}) {
+            CHECK(says(refused(winErr), L"Install CokacRemote again"));
+            CHECK(!says(refused(winErr), L"Restart"));
+        }
+        CHECK(says(refused(ERROR_ACCESS_DENIED), L"Windows error 5."));
+        CHECK(!says(refused(ERROR_ACCESS_DENIED), L"Restart"));
+        CHECK(says(refused(ERROR_ACCESS_DENIED, SetupStage::ServiceOpenScm), L"nothing was uninstalled"));
     }
 
     // 2. VDD manifest URL & SHA-256 pinning
