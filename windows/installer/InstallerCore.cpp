@@ -646,8 +646,9 @@ bool performUninstall(std::wstring &errOut, uint32_t *codeOut) {
         STARTUPINFOW si{};
         si.cb = sizeof(si);
         PROCESS_INFORMATION pi{};
+        // Not DETACHED_PROCESS: without a console PowerShell ends at once and deletes nothing.
         if (CreateProcessW(psExe.c_str(), cleanup.commandLine.data(), nullptr, nullptr, FALSE,
-                           DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                           CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
                            cleanup.environmentBlock.data(), nullptr, &si, &pi)) {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
