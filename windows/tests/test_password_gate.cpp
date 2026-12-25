@@ -77,6 +77,7 @@ const std::pair<const char*, const char*> kGated[] = {
     {"POST", "/api/sessions/abc/stream"}, {"POST", "/api/sessions/abc/display"}, {"DELETE", "/api/sessions/abc"},
     {"POST", "/api/update/check"}, {"POST", "/api/update/install"},
     {"POST", "/api/auth/download"}, {"POST", "/api/auth/ping"}, {"POST", "/api/auth/logout"},
+    {"POST", "/api/password"}, {"POST", "/api/settings"}, {"POST", "/api/direct"}, {"POST", "/api/auth"},
     // Other spellings of a gated path, and one no handler exists for: refused by default.
     {"GET", "/%61pi/status"}, {"GET", "/api/%73tatus"}, {"GET", "/api/added-later"},
 };

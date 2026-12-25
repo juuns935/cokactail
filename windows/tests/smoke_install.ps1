@@ -130,7 +130,7 @@ Check ((Invoke-Host '/api/password' (Get-LocalKeyHeader) $record).Status -eq '20
 # What a person gets who opens setup and presses Install without touching the boxes.
 Start-Process -FilePath $Setup
 $script:window = [IntPtr]::Zero
-$opened = Wait-Until { ($script:window = [Smoke.User32]::FindWindowW('CokacRemote.SetupWindow', $null)) -ne [IntPtr]::Zero }
+$opened = Wait-Until { ($script:window = [Smoke.User32]::FindWindowW('CokacRemote.SetupWindow', [NullString]::Value)) -ne [IntPtr]::Zero }
 Check $opened 'the setup window opens'
 if ($opened) {
     $press = { [void][Smoke.User32]::PostMessageW($script:window, 0x0111, [IntPtr]15, [IntPtr]0) } # WM_COMMAND, IdAction
@@ -147,7 +147,7 @@ if ($opened) {
     Start-Sleep 2
     Save-Screenshot 'setup-done'
     & $press # Opens the panel and closes setup.
-    Check (Wait-Until { [Smoke.User32]::FindWindowW('CokacRemote.SetupWindow', $null) -eq [IntPtr]::Zero }) 'the setup window closes'
+    Check (Wait-Until { [Smoke.User32]::FindWindowW('CokacRemote.SetupWindow', [NullString]::Value) -eq [IntPtr]::Zero }) 'the setup window closes'
     Test-Installed 'setup window' $false
     Test-PasswordSet 'setup window'
     Start-Sleep 3
@@ -165,6 +165,9 @@ Check ((Invoke-Program $Setup '/VERYSILENT', '--no-remote-unlock') -eq 0) 'setup
 Test-Installed 'with --no-remote-unlock' $false
 Test-PasswordSet 'with --no-remote-unlock'
 
+# Removed while the service is there, so that this proves the service goes as well.
+Check ((Invoke-Program $Setup '/VERYSILENT', '--remote-unlock') -eq 0) 'setup with --remote-unlock again'
+Check (@(Get-HostService).Count -eq 1) 'the service is back'
 Check ((Invoke-Program $exe '--setup', '--uninstall', '/VERYSILENT') -eq 0) 'uninstall'
 Check (Wait-Until { -not (Test-Path -LiteralPath $installDir) }) 'uninstall: the folder is gone'
 if (Test-Path -LiteralPath $installDir) { Get-ChildItem -LiteralPath $installDir -Recurse | ForEach-Object { Write-Host "      left $($_.FullName)" } }

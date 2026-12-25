@@ -31,7 +31,7 @@ Everything above describes the macOS host. The Linux host of upstream TailRemote
 
 ### Windows
 
-The Windows host has the same remote password, limits on wrong passwords, session tokens, Tailscale-only access and access log. `windows/tests/test_password_gate.cpp` asks for every API route the way another device would, without the password, and no package is made unless all of them refuse. What differs:
+The Windows host has the same remote password, limits on wrong passwords, session tokens, Tailscale-only access and access log. `windows/tests/test_password_gate.cpp` asks for the API routes the way another device would, without the password, and no package is made unless every one refuses, apart from the three named above that need none. What differs:
 
 - **Media socket**: Windows has no `IP_BOUND_IF`. The socket is bound to this PC's Tailscale address instead of to all addresses, and a session is refused if that address is gone. Packets whose source is not a Tailscale address are dropped as on macOS.
 - **Local programs**: the panel and the command line reach the host with a key in `%ProgramData%\CokacRemote`, which only your account, administrators and SYSTEM can read. A program running in your account can read it too, and could change the remote password.

@@ -68,6 +68,7 @@ jobs:
 
   build-windows:
     name: Build Windows x64
+    needs: tailrtc-windows
     runs-on: windows-latest
     steps:
       - name: Checkout repository

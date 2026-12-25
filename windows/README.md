@@ -27,11 +27,11 @@ The service also sets the Windows policy that lets services send Ctrl+Alt+Del (`
 
 The remote password, the limits on wrong passwords, Tailscale only and the access log apply just as without it. What it adds to the risk is in [SECURITY.md](../SECURITY.md#windows).
 
-To change it later, use the switch in the panel's settings, or run setup again with `/VERYSILENT --remote-unlock` or `/VERYSILENT --no-remote-unlock`. Setup over an earlier version keeps what is there.
+To change it later, use the switch in the settings of the installed panel (not of one started from the ZIP), or run setup again with `/VERYSILENT --remote-unlock` or `/VERYSILENT --no-remote-unlock`. Setup over an earlier version keeps what is there.
 
 ## What has been tested
 
-For every change GitHub Actions builds the host on Windows Server 2025 and runs the unit tests, the HTTP contract tests, `test_password_gate`, which asks for every API route without the password, and `smoke_install.ps1`, which installs, updates and uninstalls the package with and without remote unlock. Only then are the packages uploaded.
+For every change GitHub Actions builds the host on Windows Server 2025 and runs the unit tests, the HTTP contract tests, `test_password_gate`, which asks for the API routes without the password, and `smoke_install.ps1`, which installs, updates and uninstalls the package with and without remote unlock. Only then are the packages uploaded.
 
 Not tested there, since it has no Tailscale, sound or graphics hardware: a remote session on a real Windows 11 PC, hardware encoding, sound, typing Korean, the lock screen, and virtual displays.
 
