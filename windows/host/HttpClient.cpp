@@ -2,7 +2,7 @@
 #include "WinFs.h"
 #include <windows.h>
 #include <winhttp.h>
-#include <atomic>
+#include <algorithm>
 #include <memory>
 
 namespace tv::http {
@@ -16,48 +16,6 @@ struct CrackedUrl {
     INTERNET_PORT port = INTERNET_DEFAULT_HTTPS_PORT;
     bool secure = true;
     bool ok = false;
-};
-
-// Owns a request and closes it when the deadline passes, which is how WinHTTP lets another
-// thread end a blocking call.
-class RequestHandle {
-public:
-    RequestHandle(HINTERNET handle, uint32_t deadlineMs) : handle_(handle), raw_(handle) {
-        if (!handle || deadlineMs == 0) return;
-        timer_ = CreateThreadpoolTimer([](PTP_CALLBACK_INSTANCE, PVOID self, PTP_TIMER) {
-            auto* request = static_cast<RequestHandle*>(self);
-            request->expired_.store(true, std::memory_order_release);
-            request->close();
-        }, this, nullptr);
-        if (!timer_) { close(); return; }
-        ULARGE_INTEGER due{};
-        due.QuadPart = static_cast<ULONGLONG>(-static_cast<LONGLONG>(deadlineMs) * 10000);
-        FILETIME ft{due.LowPart, due.HighPart};
-        SetThreadpoolTimer(timer_, &ft, 0, 0);
-    }
-    ~RequestHandle() {
-        if (timer_) {
-            SetThreadpoolTimer(timer_, nullptr, 0, 0);
-            WaitForThreadpoolTimerCallbacks(timer_, TRUE);
-            CloseThreadpoolTimer(timer_);
-        }
-        close();
-    }
-    RequestHandle(const RequestHandle&) = delete;
-    RequestHandle& operator=(const RequestHandle&) = delete;
-    // Null once the deadline has passed, so that a closed handle is not used again.
-    HINTERNET get() const { return expired() ? nullptr : raw_; }
-    bool expired() const { return expired_.load(std::memory_order_acquire); }
-    explicit operator bool() const { return handle_.load(std::memory_order_acquire) != nullptr; }
-
-private:
-    void close() {
-        if (HINTERNET h = handle_.exchange(nullptr, std::memory_order_acq_rel)) WinHttpCloseHandle(h);
-    }
-    std::atomic<HINTERNET> handle_;
-    HINTERNET raw_;
-    std::atomic_bool expired_{false};
-    PTP_TIMER timer_ = nullptr;
 };
 
 CrackedUrl crackUrl(const std::wstring& url) {
@@ -187,9 +145,10 @@ ClientResponse Connection::send(const RequestOptions& opts) const {
         return res;
     }
     DWORD flags = opts.secure ? WINHTTP_FLAG_SECURE : 0;
-    RequestHandle req(WinHttpOpenRequest(conn_, opts.method, opts.path, nullptr,
-                                         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags),
-                      opts.deadlineMs);
+    const uint64_t deadline = opts.deadlineMs ? GetTickCount64() + opts.deadlineMs : UINT64_MAX;
+    HttpHandle req(WinHttpOpenRequest(conn_, opts.method, opts.path, nullptr,
+                                      WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags),
+                   WinHttpCloseHandle);
     if (!req) {
         res.winHttpError = GetLastError();
         return res;
@@ -197,6 +156,12 @@ ClientResponse Connection::send(const RequestOptions& opts) const {
     DWORD redirects = opts.followRedirects ? WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP
                                            : WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     if (!WinHttpSetOption(req.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirects, sizeof(redirects))) {
+        res.winHttpError = GetLastError();
+        return res;
+    }
+    // Limits all response headers together, however slowly they arrive.
+    DWORD headerMs = opts.deadlineMs;
+    if (headerMs && !WinHttpSetOption(req.get(), WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, &headerMs, sizeof(headerMs))) {
         res.winHttpError = GetLastError();
         return res;
     }
@@ -230,7 +195,17 @@ ClientResponse Connection::send(const RequestOptions& opts) const {
         if (opts.shouldCancel && opts.shouldCancel()) {
             return res;
         }
-        if (!WinHttpReadData(req.get(), buf, sizeof(buf), &count)) {
+        if (GetTickCount64() >= deadline) {
+            res.winHttpError = ERROR_WINHTTP_TIMEOUT;
+            return res;
+        }
+        // Reading only what has arrived keeps a trickle from holding one read past the deadline.
+        if (!WinHttpQueryDataAvailable(req.get(), &count)) {
+            res.winHttpError = GetLastError();
+            return res;
+        }
+        if (count == 0) break;
+        if (!WinHttpReadData(req.get(), buf, std::min<DWORD>(count, sizeof(buf)), &count)) {
             res.winHttpError = GetLastError();
             return res;
         }
