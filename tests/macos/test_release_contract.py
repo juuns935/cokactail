@@ -8,8 +8,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RELEASE_SH = REPO_ROOT / "macos" / "release.sh"
+BUILD_SH = REPO_ROOT / "macos" / "build.sh"
 TEAM_ID = "ABCDE12345"
 DEV_ID = f"Developer ID Application: CokacRemote Test ({TEAM_ID})"
+LOCAL_ID = "CokacRemote Local Signing"
 
 
 def _write_exe(path: Path, content: str) -> None:
@@ -249,6 +251,70 @@ class MacOSReleaseContractTest(unittest.TestCase):
         dmg_wrong_team = f"{dmg_no_ts}\nTimestamp=Dec 15, 2026 at 00:00:00".replace(TEAM_ID, "OTHER99999")
         proc_dmg_team, _, _ = self._run_release({}, {"STUB_CODESIGN_DMG_META": dmg_wrong_team})
         self.assertNotEqual(proc_dmg_team.returncode, 0)
+
+
+class MacOSBuildSigningContractTest(unittest.TestCase):
+    """macOS keeps an app's privacy permissions across updates only while its signer stays the same."""
+
+    def _sign_with_build(self, signing_env: str | None, env_overrides: dict[str, str]):
+        with tempfile.TemporaryDirectory(prefix="cokacremote-build-test-") as tmp:
+            root = Path(tmp)
+            macos_dir = root / "macos"
+            stub_bin = root / "stub-bin"
+            for d in (macos_dir, stub_bin, root / "scripts", root / "web"):
+                d.mkdir(parents=True)
+
+            shutil.copy2(BUILD_SH, macos_dir / "build.sh")
+            shutil.copytree(REPO_ROOT / "macos" / "Packaging", macos_dir / "Packaging")
+            for name in ("LICENSE", "NOTICE.md", "THIRD_PARTY_LICENSES.md"):
+                (root / name).write_text(name, encoding="utf-8")
+            if signing_env is not None:
+                (root / "scripts" / "signing.env").write_text(signing_env, encoding="utf-8")
+
+            log_file = root / "calls.log"
+            _write_exe(
+                stub_bin / "swift",
+                """
+                #!/bin/bash
+                mkdir -p "$PWD/.build/products"
+                printf 'binary' > "$PWD/.build/products/CokacRemote"
+                [[ "$*" == *--show-bin-path* ]] && echo "$PWD/.build/products"
+                exit 0
+                """,
+            )
+            _write_exe(stub_bin / "xcrun", "#!/bin/bash\necho 15.0\n")
+            _write_exe(stub_bin / "security", "#!/bin/bash\necho '     0 valid identities found'\n")
+            _write_exe(stub_bin / "codesign", f'#!/bin/bash\nprintf \'%s\\n\' "$*" >> "{log_file}"\n')
+
+            proc = subprocess.run(
+                ["bash", str(macos_dir / "build.sh"), "--debug"],
+                cwd=macos_dir,
+                env={"PATH": f"{stub_bin}:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(root), **env_overrides},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return proc.stderr, log_file.read_text(encoding="utf-8")
+
+    def test_saved_identity_signs_every_build(self):
+        stderr, calls = self._sign_with_build(f'SIGN_IDENTITY="{LOCAL_ID}"\n', {})
+        self.assertIn(f"--force --sign {LOCAL_ID} ", calls)
+        self.assertNotIn("WARNING", stderr)
+
+    def test_environment_identity_wins_over_saved_identity(self):
+        _, calls = self._sign_with_build(f'SIGN_IDENTITY="{LOCAL_ID}"\n', {"SIGN_IDENTITY": DEV_ID})
+        self.assertIn(f"--force --sign {DEV_ID} ", calls)
+        self.assertNotIn(LOCAL_ID, calls)
+
+    def test_ad_hoc_build_warns_that_permissions_are_lost(self):
+        for env_overrides in ({}, {"SIGN_IDENTITY": "-"}):
+            with self.subTest(env_overrides=env_overrides):
+                stderr, calls = self._sign_with_build(None, env_overrides)
+                self.assertIn("--force --sign - ", calls)
+                self.assertIn("WARNING", stderr)
+                self.assertIn("Screen Recording", stderr)
+                self.assertIn("Accessibility", stderr)
 
 
 if __name__ == "__main__":
