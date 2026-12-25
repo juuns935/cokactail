@@ -2,12 +2,9 @@
 #include "WinFs.h"
 #include <windows.h>
 #include <winhttp.h>
-#include <memory>
 
 namespace tv::http {
 namespace {
-
-using HttpHandle = std::unique_ptr<void, decltype(&WinHttpCloseHandle)>;
 
 struct CrackedUrl {
     std::wstring host;
@@ -42,14 +39,14 @@ CrackedUrl crackUrl(const std::wstring& url) {
     return out;
 }
 
-HttpHandle openSession(const wchar_t* userAgent, DWORD flags = 0) {
+HINTERNET openSession(const wchar_t* userAgent) {
     HINTERNET h = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, flags);
+                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
     if (!h) {
         h = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, flags);
+                        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
     }
-    return HttpHandle(h, WinHttpCloseHandle);
+    return h;
 }
 
 // One request of an asynchronous session, waited for step by step. Only in that mode does
@@ -122,58 +119,29 @@ private:
     DWORD error_ = 0, failure_ = 0, bytesRead_ = 0;
 };
 
-bool openGetRequest(const std::wstring& url,
-                    const wchar_t* userAgent,
-                    const wchar_t* extraHeaders,
-                    int connectTimeoutMs,
-                    int recvTimeoutMs,
-                    HttpHandle& sessionOut,
-                    HttpHandle& connOut,
-                    HttpHandle& reqOut,
-                    std::string& error) {
-    auto u = crackUrl(url);
+// Gets a whole reply with status 200, also from where it redirects to.
+bool get(const std::wstring& url, RequestOptions opts, const wchar_t* userAgent,
+         int connectTimeoutMs, int recvTimeoutMs, ClientResponse& res, std::string& error) {
+    const auto u = crackUrl(url);
     if (!u.ok) {
         error = "Invalid URL";
         return false;
     }
-    sessionOut = openSession(userAgent);
-    if (!sessionOut) {
-        error = "WinHTTP init failed";
+    opts.path = u.pathAndQuery.c_str();
+    opts.secure = u.secure;
+    opts.followRedirects = true;
+    const Session session(false, connectTimeoutMs, connectTimeoutMs, connectTimeoutMs, recvTimeoutMs, userAgent);
+    res = session.connect(u.host.c_str(), u.port).send(opts);
+    if (res.status != 0 && res.status != 200) {
+        error = "HTTP " + std::to_string(res.status);
         return false;
     }
-    WinHttpSetTimeouts(sessionOut.get(), connectTimeoutMs, connectTimeoutMs, connectTimeoutMs, recvTimeoutMs);
-    connOut = HttpHandle(WinHttpConnect(sessionOut.get(), u.host.c_str(), u.port, 0), WinHttpCloseHandle);
-    if (!connOut) {
-        error = "Connection failed";
+    if (!res.transportOk) {
+        error = "Network request failed (error " + std::to_string(res.winHttpError) + ")";
         return false;
     }
-    DWORD flags = u.secure ? WINHTTP_FLAG_SECURE : 0;
-    reqOut = HttpHandle(WinHttpOpenRequest(connOut.get(), L"GET", u.pathAndQuery.c_str(), nullptr,
-                                           WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags),
-                        WinHttpCloseHandle);
-    if (!reqOut) {
-        error = "Request init failed";
-        return false;
-    }
-    DWORD redirects = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
-    if (!WinHttpSetOption(reqOut.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirects, sizeof(redirects))) {
-        error = "Request config failed";
-        return false;
-    }
-
-    if (!WinHttpSendRequest(reqOut.get(),
-                            extraHeaders ? extraHeaders : WINHTTP_NO_ADDITIONAL_HEADERS,
-                            extraHeaders ? DWORD(-1) : 0,
-                            WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
-        !WinHttpReceiveResponse(reqOut.get(), nullptr)) {
-        error = "Network request failed (error " + std::to_string(GetLastError()) + ")";
-        return false;
-    }
-    DWORD status = 0, sz = sizeof(status);
-    if (!WinHttpQueryHeaders(reqOut.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX) ||
-        status != 200) {
-        error = "HTTP " + std::to_string(status);
+    if (res.truncated) {
+        error = "Response exceeds size limit";
         return false;
     }
     return true;
@@ -252,6 +220,7 @@ ClientResponse Connection::send(const RequestOptions& opts) const {
             res.responseHeader = hdrBuf;
         }
     }
+    uint64_t received = 0;
     for (;;) {
         if (opts.shouldCancel && opts.shouldCancel()) {
             return res;
@@ -262,12 +231,18 @@ ClientResponse Connection::send(const RequestOptions& opts) const {
         }
         const DWORD count = req.bytesRead();
         if (count == 0) break;
-        if (res.body.size() + count > opts.maxBytes) {
+        received += count;
+        if (received > opts.maxBytes) {
             res.truncated = true;
             res.transportOk = true;
             return res;
         }
-        res.body.append(buf, count);
+        if (!opts.onData) {
+            res.body.append(buf, count);
+        } else if (!opts.onData(res, {buf, count})) {
+            res.winHttpError = ERROR_CANCELLED;
+            return res;
+        }
     }
     res.transportOk = true;
     return res;
@@ -282,8 +257,7 @@ Session::Session(bool noProxy,
     if (noProxy) {
         session_ = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, WINHTTP_FLAG_ASYNC);
     } else {
-        auto h = openSession(userAgent, WINHTTP_FLAG_ASYNC);
-        session_ = h.release();
+        session_ = openSession(userAgent);
     }
     if (session_) {
         WinHttpSetTimeouts(session_, resolveTimeoutMs, connectTimeoutMs, sendTimeoutMs, recvTimeoutMs);
@@ -360,29 +334,15 @@ bool getString(const std::wstring& url,
                const wchar_t* extraHeaders,
                size_t maxBytes,
                int connectTimeoutMs,
-               int recvTimeoutMs) {
-    HttpHandle session(nullptr, WinHttpCloseHandle);
-    HttpHandle conn(nullptr, WinHttpCloseHandle);
-    HttpHandle req(nullptr, WinHttpCloseHandle);
-    if (!openGetRequest(url, userAgent, extraHeaders, connectTimeoutMs, recvTimeoutMs,
-                        session, conn, req, error)) {
-        return false;
-    }
-    body.clear();
-    char buf[8192];
-    for (;;) {
-        DWORD read = 0;
-        if (!WinHttpReadData(req.get(), buf, sizeof(buf), &read)) {
-            error = "Download interrupted";
-            return false;
-        }
-        if (read == 0) break;
-        if (body.size() + read > maxBytes) {
-            error = "Response exceeds size limit";
-            return false;
-        }
-        body.append(buf, read);
-    }
+               int recvTimeoutMs,
+               uint32_t deadlineMs) {
+    RequestOptions opts;
+    opts.headers = extraHeaders;
+    opts.maxBytes = maxBytes;
+    opts.deadlineMs = deadlineMs;
+    ClientResponse res;
+    if (!get(url, std::move(opts), userAgent, connectTimeoutMs, recvTimeoutMs, res, error)) return false;
+    body = std::move(res.body);
     return true;
 }
 
@@ -393,77 +353,45 @@ bool downloadFile(const std::wstring& url,
                   uint64_t maxBytes,
                   int connectTimeoutMs,
                   int recvTimeoutMs,
-                  const std::function<void(uint64_t downloaded, uint64_t total)>& onProgress) {
-    HttpHandle session(nullptr, WinHttpCloseHandle);
-    HttpHandle conn(nullptr, WinHttpCloseHandle);
-    HttpHandle req(nullptr, WinHttpCloseHandle);
-    if (!openGetRequest(url, userAgent, nullptr, connectTimeoutMs, recvTimeoutMs,
-                        session, conn, req, error)) {
-        return false;
-    }
-    uint64_t contentLength = 0;
-    {
-        wchar_t clBuf[64]{};
-        DWORD clBytes = sizeof(clBuf);
-        if (WinHttpQueryHeaders(req.get(), WINHTTP_QUERY_CONTENT_LENGTH,
-                                WINHTTP_HEADER_NAME_BY_INDEX, clBuf, &clBytes, WINHTTP_NO_HEADER_INDEX)) {
-            contentLength = _wcstoui64(clBuf, nullptr, 10);
-        }
-    }
-    std::wstring part = dest + L".part";
+                  const std::function<void(uint64_t downloaded, uint64_t total)>& onProgress,
+                  uint32_t deadlineMs) {
+    const std::wstring part = dest + L".part";
     tv::fs::removePath(part);
     tv::fs::removePath(dest);
-    {
-        HANDLE f = CreateFileW(part.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (f == INVALID_HANDLE_VALUE) {
-            error = "Could not create temporary file";
-            return false;
-        }
-        auto closeAndRemove = [&] {
-            CloseHandle(f);
-            tv::fs::removePath(part);
-        };
-        char buf[32768];
-        DWORD read = 0;
-        uint64_t total = 0;
-        while (true) {
-            if (!WinHttpReadData(req.get(), buf, sizeof(buf), &read)) {
-                closeAndRemove();
-                error = "Download interrupted";
-                return false;
-            }
-            if (read == 0) break;
-            total += read;
-            if (total > maxBytes) {
-                closeAndRemove();
-                error = "Downloaded file exceeds size limit";
-                return false;
-            }
-            DWORD writtenTotal = 0;
-            while (writtenTotal < read) {
-                DWORD written = 0;
-                if (!WriteFile(f, buf + writtenTotal, read - writtenTotal, &written, nullptr) || written == 0) {
-                    closeAndRemove();
-                    error = "Disk write failed";
-                    return false;
-                }
-                writtenTotal += written;
-            }
-            if (onProgress) onProgress(total, contentLength);
-        }
-        if (total == 0) {
-            closeAndRemove();
-            error = "Downloaded file is empty";
-            return false;
-        }
-        CloseHandle(f);
-    }
-    if (!MoveFileExW(part.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        tv::fs::removePath(part);
-        error = "Could not finalize downloaded file";
+    HANDLE f = CreateFileW(part.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) {
+        error = "Could not create temporary file";
         return false;
     }
-    return true;
+    uint64_t total = 0;
+    bool written = true;
+    RequestOptions opts;
+    opts.maxBytes = static_cast<size_t>(maxBytes);
+    opts.deadlineMs = deadlineMs;
+    opts.responseHeaderName = L"Content-Length";
+    opts.onData = [&](const ClientResponse& head, std::string_view piece) {
+        if (head.status != 200) return false;
+        DWORD count = 0;
+        written = WriteFile(f, piece.data(), static_cast<DWORD>(piece.size()), &count, nullptr) && count == piece.size();
+        if (!written) return false;
+        total += piece.size();
+        if (onProgress) onProgress(total, _wcstoui64(head.responseHeader.c_str(), nullptr, 10));
+        return true;
+    };
+    ClientResponse res;
+    bool ok = get(url, std::move(opts), userAgent, connectTimeoutMs, recvTimeoutMs, res, error);
+    CloseHandle(f);
+    if (!written) {
+        error = "Disk write failed";
+    } else if (ok && total == 0) {
+        error = "Downloaded file is empty";
+        ok = false;
+    } else if (ok && !MoveFileExW(part.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        error = "Could not finalize downloaded file";
+        ok = false;
+    }
+    if (!ok) tv::fs::removePath(part);
+    return ok;
 }
 
 } // namespace tv::http

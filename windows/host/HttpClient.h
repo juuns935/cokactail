@@ -6,6 +6,8 @@
 
 namespace tv::http {
 
+struct ClientResponse;
+
 struct RequestOptions {
     const wchar_t* method = L"GET";
     const wchar_t* path = L"/";
@@ -19,6 +21,9 @@ struct RequestOptions {
     uint32_t deadlineMs = 0;
     const wchar_t* responseHeaderName = nullptr;
     std::function<bool()> shouldCancel = nullptr;
+    // Takes the reply piece by piece, which then stays out of the response's body. `head` already
+    // has the status and the header asked for. Returning false gives up on the reply.
+    std::function<bool(const ClientResponse& head, std::string_view piece)> onData = nullptr;
 };
 
 struct ClientResponse {
@@ -101,7 +106,8 @@ bool getString(const std::wstring& url,
                const wchar_t* extraHeaders = L"Accept: application/json\r\nCache-Control: no-cache\r\n",
                size_t maxBytes = 2 * 1024 * 1024,
                int connectTimeoutMs = 10000,
-               int recvTimeoutMs = 15000);
+               int recvTimeoutMs = 15000,
+               uint32_t deadlineMs = 30000);
 
 bool downloadFile(const std::wstring& url,
                   const std::wstring& dest,
@@ -110,6 +116,7 @@ bool downloadFile(const std::wstring& url,
                   uint64_t maxBytes = 256ULL * 1024ULL * 1024ULL,
                   int connectTimeoutMs = 10000,
                   int recvTimeoutMs = 30000,
-                  const std::function<void(uint64_t downloaded, uint64_t total)>& onProgress = nullptr);
+                  const std::function<void(uint64_t downloaded, uint64_t total)>& onProgress = nullptr,
+                  uint32_t deadlineMs = 5 * 60 * 1000);
 
 } // namespace tv::http

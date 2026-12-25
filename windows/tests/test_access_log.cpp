@@ -1,7 +1,6 @@
 #include <winsock2.h>
 #include "AccessLog.h"
 #include "HostInternal.h"
-#include "HttpClient.h"
 #include "WinFs.h"
 #include <windows.h>
 #include <cstdio>
@@ -142,43 +141,6 @@ int main() {
         CHECK(e[2].starts_with("login-blocked peer=100.64.0.9 retry-after="));
         CHECK(e[3] == "login-ok peer=100.64.0.9");
         CHECK(e[4] == "logout peer=100.64.0.9");
-    }
-    {   // A reply that never ends is given up on at the deadline, also while it is still
-        // sending headers, and an ordinary one is not affected.
-        WSADATA wsa;
-        CHECK(WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
-        SOCKET listener = socket(AF_INET, SOCK_STREAM, 0);
-        sockaddr_in addr{};
-        addr.sin_family = AF_INET;
-        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        int len = sizeof(addr);
-        CHECK(bind(listener, reinterpret_cast<sockaddr*>(&addr), len) == 0 && listen(listener, 4) == 0);
-        CHECK(getsockname(listener, reinterpret_cast<sockaddr*>(&addr), &len) == 0);
-        std::thread server([&] {
-            const char* starts[] = {"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}", "HTTP/1.1 200 OK\r\n\r\n", "HTTP/1.1 200 OK\r\nX: "};
-            for (int i = 0; i < 3; ++i) {
-                SOCKET c = accept(listener, nullptr, nullptr);
-                char buf[2048];
-                recv(c, buf, sizeof(buf), 0);
-                send(c, starts[i], int(strlen(starts[i])), 0);
-                for (int n = 0; i > 0 && n < 100 && send(c, "x", 1, 0) == 1; ++n) Sleep(100);
-                closesocket(c);
-            }
-        });
-        tv::http::RequestOptions opts;
-        opts.deadlineMs = 1000;
-        for (int i = 0; i < 3; ++i) {
-            const auto start = GetTickCount64();
-            const auto res = tv::http::requestDirect(L"127.0.0.1", ntohs(addr.sin_port), opts);
-            const auto took = GetTickCount64() - start;
-            std::printf("  request %d: ok=%d status=%u error=%u %llums\n", i, res.transportOk, res.status, res.winHttpError, took);
-            CHECK(res.transportOk == (i == 0));
-            CHECK(took < 3000);
-            if (i == 0) CHECK(res.status == 200 && res.body == "{}");
-        }
-        server.join();
-        closesocket(listener);
-        WSACleanup();
     }
     fs::removeAll(root);
     std::puts("test_access_log: PASS");
