@@ -89,6 +89,7 @@ final class HostController {
 
     @inline(never)
     private func buildNextDirectConfig(enabled: Bool?, port: UInt16?, rotateToken: Bool) throws -> DirectNetworkConfig {
+        guard enabled != true else { throw PlatformError(DirectNetworkConfig.offReason, status: 403) }
         var next = directConfig
         if let enabled { next.enabled = enabled }
         if let port {

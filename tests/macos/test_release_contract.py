@@ -1,3 +1,4 @@
+import re
 import shutil
 import stat
 import subprocess
@@ -318,6 +319,27 @@ class MacOSBuildSigningContractTest(unittest.TestCase):
                 self.assertIn("WARNING", stderr)
                 self.assertIn("Screen Recording", stderr)
                 self.assertIn("Accessibility", stderr)
+
+
+class ForkPolicyContractTest(unittest.TestCase):
+    """What this fork leaves out must not come back with a TailRemote merge."""
+
+    def _files_with(self, pattern: str) -> list[str]:
+        sources = REPO_ROOT / "macos" / "Sources"
+        return sorted(p.name for p in sources.rglob("*.swift") if re.search(pattern, p.read_text(encoding="utf-8")))
+
+    def test_updates_are_never_looked_for(self):
+        updater = (REPO_ROOT / "macos/Sources/CokacRemote/Updater.swift").read_text(encoding="utf-8")
+        self.assertIn('static let manifestURL = URL(string: "disabled:', updater)
+        self.assertEqual(self._files_with(r"AppUpdater\(\s*manifestURL"), [])
+        self.assertEqual(self._files_with(r"tailremote\.com"), [])
+
+    def test_the_host_is_not_announced_on_the_lan(self):
+        self.assertEqual(self._files_with(r"NetService|DNSServiceRegister|\._tcp"), [])
+
+    def test_nothing_is_installed_as_root(self):
+        # OldRootParts takes away what earlier versions had installed.
+        self.assertEqual(self._files_with(r"SMAppService\.daemon|SMJobBless|AuthorizationExecute"), ["OldRootParts.swift"])
 
 
 if __name__ == "__main__":
