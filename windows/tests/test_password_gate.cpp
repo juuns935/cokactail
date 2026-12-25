@@ -233,6 +233,17 @@ int main() {
         signIn();
     }
 
+    // Other hosts pass a wake on without the password, but not without end.
+    const auto wake = [&](const char* peer, const char* extra = "") {
+        return request("POST", "/api/wake", "{}", {}, peer, extra).status;
+    };
+    for (int i = 1; i <= 20; ++i) check(wake("100.64.0.98") == 400, "wake request " + std::to_string(i));
+    check(wake("100.64.0.98") == 429, "wake request 21 waits");
+    check(wake("100.64.0.99") == 400, "wake request from another device");
+    local = true;
+    check(wake("100.64.0.98", "Origin: http://win.ts.net:7443\r\n") == 400, "wake request from this PC");
+    local = false;
+
     // The password changes while the body of an accepted request is still on its way.
     const auto late = request("POST", "/api/sessions/abc/audio", "{}", token, "100.64.0.99", {},
                               [&] { tr_auth_replace(state.auth.get(), verifier("another horse").c_str()); });

@@ -400,12 +400,25 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
     });
     srv.Post("/api/wake", [&, isDirect](const Req& r, Res& res) {
         if (isDirect) return replyError(res, "Tailnet access required.", 403);
+        const bool hostLocal = local(r);
+        if (!hostLocal) {
+            // Other hosts pass a wake on to this one without its password, once per wake. More than
+            // that from one caller is no longer somebody waking a device.
+            const auto caller = peerIP(r);
+            const auto now = std::chrono::steady_clock::now();
+            std::lock_guard lock(mutex);
+            std::erase_if(state.openWakes, [&](const auto& w) { return now - w.second > std::chrono::seconds(60); });
+            if (std::count_if(state.openWakes.begin(), state.openWakes.end(),
+                              [&](const auto& w) { return w.first == caller; }) >= 20) {
+                return replyError(res, "Too many wake requests. Try again in a minute.", 429);
+            }
+            state.openWakes.emplace_back(caller, now);
+        }
         auto bodyDoc = parseBody(r.body);
         if (!bodyDoc || !bodyDoc.root().isObject()) {
             return replyError(res, "Invalid JSON body.", 400);
         }
         auto body = bodyDoc.root();
-        const bool hostLocal = local(r);
         const std::string peerQuery = hostLocal ? body.str("peer") : std::string();
         if (!peerQuery.empty()) {
             auto cached = wol::findCachedPeer(peerQuery);

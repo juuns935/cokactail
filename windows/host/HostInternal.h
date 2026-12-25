@@ -18,6 +18,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace tv::host_detail {
@@ -49,6 +50,7 @@ struct HostState {
     uint64_t lastSessionErrorAtMs = 0;
     std::string lastVddInstallError;
     AuthFailures authFailures;
+    std::vector<std::pair<std::string, std::chrono::steady_clock::time_point>> openWakes; // of the last minute
     std::unique_ptr<tr_auth, decltype(&tr_auth_free)> auth{nullptr, tr_auth_free};
     Rtc rtc;
     Transfer transfer;
