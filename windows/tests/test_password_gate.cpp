@@ -211,6 +211,28 @@ int main() {
         }
     }
 
+    // So does a download, which a link starts with a cookie in place of the token.
+    {
+        constexpr size_t size = 64 << 20; // More than the connection holds on its way.
+        HANDLE f = CreateFileW(fs::join(root, L"\u6587\u4ef6 caf\u00e9.png").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        LARGE_INTEGER end{};
+        end.QuadPart = size;
+        check(f != INVALID_HANDLE_VALUE && SetFilePointerEx(f, end, nullptr, FILE_BEGIN) && SetEndOfFile(f), "write the file to download");
+        CloseHandle(f);
+        const auto download = [&](const std::function<void()>& during) {
+            const auto ticket = request("POST", "/api/auth/download", {}, token).head;
+            const auto from = ticket.find(TR_AUTH_COOKIE "=");
+            check(from != std::string::npos, "ticket for a download");
+            const auto cookie = from == std::string::npos ? "" : ticket.substr(from, ticket.find(';', from) - from);
+            return request("GET", "/api/files/download?token=known", {}, {}, "100.64.0.99", "Cookie: " + cookie + "\r\n", during);
+        };
+        const auto whole = download({});
+        check(whole.status == 200 && whole.body.size() == size, "download -> " + std::to_string(whole.body.size()));
+        const auto ended = download([&] { check(request("POST", "/api/auth/logout", {}, token).status == 200, "sign out"); });
+        check(ended.status == 200 && ended.body.size() < size, "signed out during a download -> " + std::to_string(ended.body.size()));
+        signIn();
+    }
+
     // The password changes while the body of an accepted request is still on its way.
     const auto late = request("POST", "/api/sessions/abc/audio", "{}", token, "100.64.0.99", {},
                               [&] { tr_auth_replace(state.auth.get(), verifier("another horse").c_str()); });

@@ -487,6 +487,14 @@ void Server::serve(SOCKET s, std::string peer, int port) {
                 else if (!preRequest || preRequest(req, res) == HandlerResponse::Unhandled) route->handler(req, res);
             }
         }
+        if (res.provider && preRequest) {
+            res.provider = [&, send = std::move(res.provider)](const Sink& sink) {
+                return send([&](const char* p, size_t n) {
+                    Response out;
+                    return preRequest(req, out) == HandlerResponse::Unhandled && sink(p, n);
+                });
+            };
+        }
         close |= !consumed;
         if (!respond(s, res, req.method == "HEAD", close)) break;
         if (close) { lingerClose(s); break; }

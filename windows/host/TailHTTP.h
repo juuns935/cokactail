@@ -73,7 +73,8 @@ public:
     void Post(std::string path, StreamHandler h) { routes.push_back({"POST", std::move(path), {}, std::move(h)}); }
     void set_pre_routing_handler(PreRoute h) { pre = std::move(h); }
     // Runs once the body has arrived, which can be long after the pre-routing handler ran. For a
-    // route that takes the body as a stream it runs for every piece and at the end.
+    // route that takes the body as a stream it runs for every piece and at the end, and for a file
+    // in the reply before every piece.
     void set_pre_request_handler(PreRoute h) { preRequest = std::move(h); }
     void mount(const std::wstring& path);
     int bind_to_any_port(const char* address) { return bind(address, 0); }

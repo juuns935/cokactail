@@ -14,6 +14,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 - **The Windows host is back** for Windows 11 (x64), taken from TailRemote v2.5.0 with this fork's remote password, Tailscale-only access, access log and no updates. GitHub Actions makes an unsigned installer and a ZIP; there is no release yet. See [windows/README.md](windows/README.md).
   - The service that runs the host as SYSTEM, for the lock screen and administrator prompts, is installed only if its box in setup is ticked. TailRemote ticks it by default.
   - A test asks for the API routes without the password, and nothing is packaged unless they refuse.
+  - Signing out or changing the password ends a download too, not only an upload. A Mac host still sends a download that has started to its end.
   - The media socket, the access log and the time limit on requests to other hosts are the work of imsang27.
 - **An upload ends with its sign-in**: signing out or changing the password while a file or folder was on its way did not stop it, and it was still saved. It is now refused, and what had arrived is removed.
 - **Direct Network cannot be switched on, nor appear to be**: the host already refused to listen for it. `cokacremote direct on` now says so instead of saving the setting and printing addresses that did not work, and a settings file that has it on is read as off.
