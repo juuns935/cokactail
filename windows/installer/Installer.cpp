@@ -40,7 +40,7 @@ enum class State { Ready, Working, Done, Error };
 
 Mode gMode = Mode::Install;
 State gState = State::Ready;
-bool gOptRemoteUnlock = true;
+bool gOptRemoteUnlock = false; // runs the whole host as SYSTEM, so only when asked for
 bool gOptDesktopShortcut = false;
 bool gWasUserHostRunning = false;
 bool gAutoRelaunched = false;
@@ -52,6 +52,7 @@ HWND gCloseBtn = nullptr, gRemoteBtn = nullptr, gDesktopBtn = nullptr, gChangeBt
      gPrivacyBtn = nullptr, gActionBtn = nullptr;
 int gDpi = 96, gTextScale = 100;
 bool gDark = false, gHighContrast = false;
+constexpr int kNoteH = 34; // two lines below the remote unlock checkbox
 COLORREF cBg, cCard, cLine, cInk, cMuted, cAccent, cAccentText, cGood, cWarn;
 ComPtr<ID2D1Factory> gD2D;
 ComPtr<ID2D1DCRenderTarget> gRT;
@@ -340,8 +341,8 @@ void layoutControls() {
     ShowWindow(gChangeBtn, showOpts ? SW_SHOWNA : SW_HIDE);
     if (showOpts) {
         MoveWindow(gRemoteBtn, px(48), px(118), cw - px(96), px(28), TRUE);
-        MoveWindow(gDesktopBtn, px(48), px(154), cw - px(96), px(28), TRUE);
-        MoveWindow(gChangeBtn, cw - px(48) - px(68), px(206), px(68), px(22), TRUE);
+        MoveWindow(gDesktopBtn, px(48), px(154 + kNoteH), cw - px(96), px(28), TRUE);
+        MoveWindow(gChangeBtn, cw - px(48) - px(68), px(206 + kNoteH), px(68), px(22), TRUE);
     }
     ShowWindow(gPrivacyBtn, gMode == Mode::Install ? SW_SHOWNA : SW_HIDE);
     MoveWindow(gPrivacyBtn, px(28), ch - px(58), px(128), px(28), TRUE);
@@ -466,16 +467,18 @@ void paintWindow() {
         drawText(sub, gFmtSub.Get(), pxf(86.0f), pxf(53.0f), float(cw) - pxf(116.0f), pxf(20.0f), cMuted);
 
         // Middle card
-        float cardY = pxf(100.0f), cardH = pxf(144.0f);
+        float cardY = pxf(100.0f), cardH = pxf(144.0f + kNoteH);
         fillRoundRect(pxf(28.0f), cardY, float(cw) - pxf(56.0f), cardH, pxf(14.0f), cCard, cLine,
                       gDark ? 0.75f : 1.0f);
 
         if (gState == State::Ready) {
             if (gMode == Mode::Install) {
                 auto divBr = makeBrush(cLine, gDark ? 0.55f : 0.8f);
-                gRT->DrawLine(D2D1::Point2F(pxf(48.0f), pxf(195.0f)),
-                              D2D1::Point2F(float(cw) - pxf(48.0f), pxf(195.0f)), divBr.Get(), 1.0f);
-                drawText(gInstallDir, gFmtMono.Get(), pxf(48.0f), pxf(207.0f), float(cw) - pxf(174.0f), pxf(20.0f),
+                drawText(T(i18n::Key::InstRemoteUnlockNote), gFmtSmall.Get(), pxf(74.0f), pxf(146.0f),
+                         float(cw) - pxf(122.0f), pxf(float(kNoteH)), cMuted, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+                gRT->DrawLine(D2D1::Point2F(pxf(48.0f), pxf(195.0f + kNoteH)),
+                              D2D1::Point2F(float(cw) - pxf(48.0f), pxf(195.0f + kNoteH)), divBr.Get(), 1.0f);
+                drawText(gInstallDir, gFmtMono.Get(), pxf(48.0f), pxf(207.0f + kNoteH), float(cw) - pxf(174.0f), pxf(20.0f),
                          cMuted);
             } else {
                 drawText(gInstallDir, gFmtMono.Get(), pxf(48.0f), pxf(160.0f), float(cw) - pxf(96.0f), pxf(22.0f),
@@ -701,6 +704,7 @@ int installer::runInstaller(HINSTANCE instance, int show) {
         return *rc;
     }
 
+    gOptRemoteUnlock = isServiceInstalled(); // setup over an earlier version keeps what was chosen
     WNDCLASSW wc{};
     wc.lpfnWndProc = wndProc;
     wc.hInstance = instance;
@@ -715,7 +719,7 @@ int installer::runInstaller(HINSTANCE instance, int show) {
                  nullptr, &sc, &sz);
     gTextScale = std::clamp<int>(sc, 100, 225);
 
-    int w = px(480), h = px(330);
+    int w = px(480), h = px(330 + kNoteH);
     RECT work{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     int x = work.left + (work.right - work.left - w) / 2;

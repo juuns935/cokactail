@@ -90,6 +90,7 @@ enum class Key {
     // Native Installer UI
     InstSubtitle,
     InstRemoteUnlockOpt,
+    InstRemoteUnlockNote,
     InstDesktopShortcutOpt,
     InstChangeFolder,
     InstPrivacyLink,
