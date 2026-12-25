@@ -381,8 +381,12 @@ bool downloadFile(const std::wstring& url,
     ClientResponse res;
     bool ok = get(url, std::move(opts), userAgent, connectTimeoutMs, recvTimeoutMs, res, error);
     CloseHandle(f);
+    const uint64_t expected = _wcstoui64(res.responseHeader.c_str(), nullptr, 10);
     if (!written) {
         error = "Disk write failed";
+    } else if (ok && expected && total != expected) {
+        error = "Download interrupted"; // WinHTTP takes a reply that was cut short for a finished one.
+        ok = false;
     } else if (ok && total == 0) {
         error = "Downloaded file is empty";
         ok = false;

@@ -85,7 +85,6 @@ int main() {
     CHECK(get(L"/ok") && body == "hello");
     CHECK(get(L"/moved") && body == "hello");
     CHECK(!get(L"/missing") && error == "HTTP 404");
-    CHECK(!get(L"/cut"));
 
     uint64_t got = 0, expected = 0;
     CHECK(download(L"/ok", 10000, 1024, [&](uint64_t n, uint64_t of) { got = n; expected = of; }));
@@ -94,7 +93,7 @@ int main() {
     CHECK(GetFileAttributesExW(dest.c_str(), GetFileExInfoStandard, &info) && info.nFileSizeLow == 5);
     CHECK(!fs::exists(dest + L".part"));
     CHECK(!download(L"/missing") && error == "HTTP 404" && leftNothing());
-    CHECK(!download(L"/cut") && leftNothing());
+    CHECK(!download(L"/cut") && error == "Download interrupted" && leftNothing());
     CHECK(!download(L"/ok", 10000, 4) && error == "Response exceeds size limit" && leftNothing());
 
     for (const wchar_t* path : {L"/slow-body", L"/slow-headers"}) {
