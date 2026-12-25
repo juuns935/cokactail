@@ -159,14 +159,35 @@ int main() {
 
     const auto wrong = request("POST", "/api/auth/password", "wrong horse");
     check(wrong.status == 401 && wrong.code() == "password-invalid", "wrong password");
-    const auto login = request("POST", "/api/auth/password", "correct horse");
-    const std::string token = JsonDoc::parse(login.body).root().str("session");
-    check(login.status == 200 && token.size() == 64, "right password");
+    std::string token;
+    const auto signIn = [&] {
+        const auto login = request("POST", "/api/auth/password", "correct horse");
+        token = JsonDoc::parse(login.body).root().str("session");
+        check(login.status == 200 && token.size() == 64, "right password");
+    };
+    signIn();
     check(request("GET", "/api/sessions/abc/stats", {}, token).status == 404, "signed in");
     check(request("GET", "/api/sessions/abc/stats", {}, token, "100.64.0.98").status == 401, "token from another device");
     check(request("GET", "/api/sessions/abc/stats", {}, token, "100.64.0.97").status == 403, "device that is not a peer");
     check(request("GET", "/api/sessions/abc/stats", {}, token, "100.64.0.99", "Tailscale-Funnel-Request: ?1\r\n").status == 403,
           "request through Tailscale Funnel");
+
+    // An upload acts while its body arrives. It ends, and leaves nothing, when the sign-in does.
+    const auto uploaded = fs::join(root, L"upload");
+    for (const char* type : {"file", "directory"}) {
+        const auto upload = [&](const std::function<void()>& beforeBody = {}) {
+            return request("POST", "/api/files/upload", "hello", token, "100.64.0.99",
+                           std::string("X-Filename: upload\r\nX-Entry-Type: ") + type + "\r\n", beforeBody);
+        };
+        check(upload().status == 200 && fs::exists(uploaded), std::string("upload a ") + type);
+        fs::removeAll(uploaded);
+        const auto ended = upload([&] { tr_auth_replace(state.auth.get(), verifier("correct horse").c_str()); });
+        check(ended.status == 401 && ended.code() == "password-required",
+              std::string("signed out before the ") + type + " arrived -> " + std::to_string(ended.status));
+        check(!fs::exists(uploaded), std::string("signed out before the ") + type + " arrived: nothing is left");
+        fs::removeAll(uploaded);
+        signIn();
+    }
 
     // The password changes while the body of an accepted request is still on its way.
     const auto late = request("POST", "/api/sessions/abc/audio", "{}", token, "100.64.0.99", {},

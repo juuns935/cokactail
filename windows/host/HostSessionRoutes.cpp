@@ -494,7 +494,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         std::string uploadErr;
         int uploadStatus = 500;
         if (entryType == "directory") {
-            reader([](const char*, size_t) { return true; });
+            if (!reader([](const char*, size_t) { return true; })) return replyError(res, "File upload failed", 400);
             if (!transfer.createUploadDirectory(filename, destination, upload, &uploadErr, relativePath, transferId, &uploadStatus, destinationPath)) {
                 replyError(res, uploadErr.empty() ? "Could not create destination directory" : uploadErr, uploadStatus);
                 return;

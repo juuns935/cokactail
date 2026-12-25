@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <optional>
 #include <thread>
 
 namespace tv::http {
@@ -459,8 +460,20 @@ void Server::serve(SOCKET s, std::string peer, int port) {
             });
             if (route == routes.end()) {
                 if (method != "GET" || !staticFile(req.path, res)) res.status = 404;
-            } else if (route->stream) route->stream(req, res, read);
-            else {
+            } else if (route->stream) {
+                // Such a route acts while the body arrives, so it is checked for every piece and at the end.
+                std::optional<Response> refused;
+                auto allowed = [&] {
+                    Response out;
+                    if (!preRequest || preRequest(req, out) == HandlerResponse::Unhandled) return true;
+                    refused = std::move(out);
+                    return false;
+                };
+                route->stream(req, res, [&](const Sink& sink) {
+                    return read([&](const char* p, size_t n){ return allowed() && sink(p, n); }) && allowed();
+                });
+                if (refused) res = std::move(*refused);
+            } else {
                 bool ok = (method == "GET");
                 if (!ok) {
                     input.headerDeadline = GetTickCount64() + 30000;
