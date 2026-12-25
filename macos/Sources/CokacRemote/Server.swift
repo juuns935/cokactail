@@ -442,7 +442,16 @@ actor HostHTTPServer {
 
     // MARK: - Shared File & API Handlers
 
-    private nonisolated func handleFileUpload(_ request: HTTPRequest) async -> HostResponse {
+    private static let signInEnded = HostResponse.error(
+        "Authentication expired.", status: 401, code: "password-required", authRequired: true)
+
+    private nonisolated func handleFileUpload(_ request: HTTPRequest, grant: RemoteGrant?) async -> HostResponse {
+        /// An upload is stored while it arrives, so the sign-in is checked for every piece and at the end.
+        func nextChunk() async throws -> Data? {
+            let chunk = try await request.nextBodyChunk()
+            if let grant, !grant.valid { throw CancellationError() }
+            return chunk
+        }
         let filename = request.headers["x-filename"] ?? "file"
         let relativePath = request.headers["x-relative-path"]
         let transferId = request.headers["x-transfer-id"]
@@ -450,11 +459,13 @@ actor HostHTTPServer {
         let destination = (request.headers["x-destination"] ?? "downloads").lowercased()
         let destinationPath = request.headers["x-destination-path"]
         do {
+            // A folder is made only when its request is complete.
+            if isDirectory { while try await nextChunk() != nil {} }
             let (targetURL, handle, storedPath, releaseLease) = try await createUpload(filename, destination, relativePath, transferId, isDirectory, destinationPath)
             defer { releaseLease?() }
             var bytesWritten: Int64 = 0
             if isDirectory || handle == nil {
-                while (try await request.nextBodyChunk()) != nil {}
+                while try await nextChunk() != nil {}
                 return try .json([
                     "name": targetURL.lastPathComponent,
                     "path": storedPath,
@@ -466,7 +477,7 @@ actor HostHTTPServer {
             let writeThreshold = 65536
             var pending = Data()
             do {
-                while let chunk = try await request.nextBodyChunk() {
+                while let chunk = try await nextChunk() {
                     try await pacer.pace(bytes: chunk.count)
                     let batch: Data
                     if pending.isEmpty && chunk.count >= writeThreshold {
@@ -499,6 +510,8 @@ actor HostHTTPServer {
                 "destination": destination,
                 "size": bytesWritten
             ])
+        } catch where grant?.valid == false {
+            return Self.signInEnded
         } catch let error as TailHTTPConnection.FramingError {
             return .error("Invalid HTTP request body.", status: error.status)
         } catch let error as PlatformError {
@@ -583,7 +596,7 @@ actor HostHTTPServer {
             guard originMatches(request.headers["origin"], expected: origin) else {
                 return .error("Open this action from CokacRemote.", status: 403)
             }
-            return await handleFileUpload(request)
+            return await handleFileUpload(request, grant: grant)
         }
         if request.path == "/api/files/download" && request.method == "GET" {
             return await handleFileDownload(request)
@@ -607,7 +620,7 @@ actor HostHTTPServer {
                     hostHeader: hostHeader,
                     query: request.query, grant: grant
                 )
-                if let grant, !grant.valid { return .error("Authentication expired.", status: 401, code: "password-required", authRequired: true) }
+                if let grant, !grant.valid { return Self.signInEnded }
                 return try await handler(input)
             } catch HTTPBodyError.payloadTooLarge {
                 return .error("Request body too large.", status: 413)
