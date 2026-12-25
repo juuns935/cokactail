@@ -37,10 +37,17 @@ This work was modified from TailRemote starting on **19 December 2026**. In summ
 The exact changes are the commits after `fcf3144` in this repository, and are
 summarized in [CHANGELOG.md](CHANGELOG.md).
 
-The modified program is a macOS host. The Linux host of the original program was
-removed in version 1.3.0. `windows/`, `tests/windows/` and `tests/gui/` are the files
-of TailRemote v2.5.0, unmodified and under their original names: they do not have the
-changes listed above, such as the remote password, and are not released from here.
+The modified program has a macOS host and a Windows host. The Linux host of the
+original program was removed in version 1.3.0.
+
+The Windows host (`windows/`, `tests/windows/`, `tests/gui/`) is that of TailRemote
+v2.5.0, modified on 26 December 2026. Its remote password and the other changes
+listed above come from version 1.1.0 of this program, written by its author. The media
+socket's tie to the Tailscale address, the access log and the time limit on requests to
+other hosts were written by imsang27 for kstost/cokactail
+(<https://github.com/kstost/cokactail/pull/1>); those commits keep their author. The
+later commits leave the SYSTEM service out unless it is asked for, remove Direct
+Network's port and announcement, and add the test of the remote password.
 
 ## License
 
@@ -58,6 +65,7 @@ The full license text is in [LICENSE](LICENSE). Notices for third-party code are
 ## Source code
 
 The complete corresponding source of this version is this repository:
+<https://github.com/juuns935/cokactail>. It is a fork of
 <https://github.com/kstost/cokactail>.
 
 The optional macOS viewer app, CokacRemote Viewer, is a separate program with its

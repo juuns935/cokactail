@@ -38,6 +38,10 @@ SIGN_IDENTITY="CokacRemote Local Signing"
 
 macOS asks one last time when you switch from an ad hoc build, or from a build with another signer. If the old entry is on but has no effect, remove it in System Settings and add the app again.
 
+### Windows
+
+See [windows/README.md](../windows/README.md#command-line-build). `.github/workflows/build-windows.yml` builds, tests and packages the host for every change to it.
+
 ---
 
 ## Merging a TailRemote release

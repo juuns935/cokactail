@@ -15,23 +15,33 @@ CokacRemote is designed around peer-to-peer, end-to-end encrypted remote access:
 - **Direct Mode (LAN / VPN)**: Serves the web UI, authentication, and signaling over plain HTTP (no built-in TLS) using a host-generated access token, per-IP rate limiting, and `HttpOnly`/`SameSite` session cookies, with WebRTC DTLS/SRTP for media and data. Because HTTP authentication and WebRTC signaling are unencrypted, an active or passive attacker on an untrusted LAN can intercept the access token or session cookie, or perform a man-in-the-middle attack on signaling SDP (including DTLS fingerprints). Use Direct Mode only on a trusted private LAN or inside an encrypted VPN/mesh tunnel, and never expose the Direct Mode port to the public internet or untrusted networks.
 - **Nothing runs as root**: the host is an ordinary app of the logged-in user. Versions up to 1.4.8 could install a root daemon (Remote Unlock) and a root copy of the host for the login window; this version removes both when it starts, and says so if it could not. Their old log, if any, stays in `/Library/Logs/CokacRemote` (delete it with `sudo rm -r /Library/Logs/CokacRemote`).
 
-## Access Log (macOS)
+## Access Log
 
-The macOS host keeps a record of who reached it and when, so that sign-in attempts you did not make are visible. Read it with `cokacremote log [N]`, in Console.app under Log Reports, or directly at `~/Library/Logs/CokacRemote/access.log`.
+The host keeps a record of who reached it and when, so that sign-in attempts you did not make are visible. Read it with `cokacremote log [N]`, or directly at `~/Library/Logs/CokacRemote/access.log` (also in Console.app under Log Reports) or, on Windows, `%ProgramData%\CokacRemote\Logs\access.log`.
 
 - **Recorded**: the host starting; each sign-in that worked (`login-ok`) or failed (`login-failed`); attempts refused while too many wrong passwords are being counted (`login-blocked`) or because no password is set (`login-refused`); sign-outs; password changes; connections that passed the password check but could not be started (`session-failed`, with the reason); and each remote session starting and ending, with its length and, when it was closed because the sign-in ended, the reason. Each line has the local time and the other device's tailnet address, and for sessions its Tailscale name.
 - **Never recorded**: passwords (right or wrong), session tokens, anything shown on the screen or typed, clipboard contents, and file names.
-- **Storage**: a text file readable only by your user (`0600`, in a `0700` folder). Nothing in it is ever deleted: when the file reaches about 1 MB it is set aside in the same folder under a name that carries the time (`access.log.20261220-213005-123`) and a new one is started. The files set aside stay until you remove them yourself, and `cokacremote log` reads back through them. Nothing is sent anywhere.
+- **Storage**: a text file readable only by your user (`0600`, in a `0700` folder). Nothing in it is ever deleted: when the file reaches about 1 MB it is set aside in the same folder under a name that carries the time (`access.log.20261220-213005-123`) and a new one is started. The files set aside stay until you remove them yourself, and `cokacremote log` reads back through them. On Windows the folder has the same private permissions as the settings file next to it. Nothing is sent anywhere.
 - **Repeated attempts are counted, not listed**: a sign-in attempt that fails or is refused can be made without limit by any device on the tailnet, so only the first from an address is written at once; while they continue, one line a minute gives their number (`login-blocked peer=... repeated=412 within=60s`). Otherwise such attempts could make the log grow without limit. Sign-ins that worked, sign-outs and sessions are always written one by one.
 - **Limits**: someone with access to your user account on the host can read, edit or delete the file, so it is evidence against remote intruders, not against a compromised host. Requests that never try to sign in, such as a peer listing this device, are not recorded.
 
 ## Platform Coverage
 
-CokacRemote is a macOS host only, and everything above describes that host. The Linux host of upstream TailRemote is not part of this project. `windows/` holds the unmodified Windows host of TailRemote v2.5.0, which has **no remote password** and none of the other protections described here; do not use a build of it as CokacRemote.
+Everything above describes the macOS host. The Linux host of upstream TailRemote is not part of this project.
+
+### Windows
+
+The Windows host has the same remote password, limits on wrong passwords, session tokens, Tailscale-only access and access log. `windows/tests/test_password_gate.cpp` asks for every API route the way another device would, without the password, and no package is made unless all of them refuse. What differs:
+
+- **Media socket**: Windows has no `IP_BOUND_IF`. The socket is bound to this PC's Tailscale address instead of to all addresses, and a session is refused if that address is gone. Packets whose source is not a Tailscale address are dropped as on macOS.
+- **Local programs**: the panel and the command line reach the host with a key in `%ProgramData%\CokacRemote`, which only your account, administrators and SYSTEM can read. A program running in your account can read it too, and could change the remote password.
+- **Remote unlock (off by default)**: a box in setup that installs a Windows service and runs the whole host as SYSTEM, so that the lock screen and administrator (UAC) prompts can be controlled. [windows/README.md](windows/README.md#remote-unlock) lists what runs. The remote password and Tailscale still protect it, but a flaw in the host then gives away the whole PC rather than your account. Because of the key above, a program running in your account could also use the host to confirm an administrator prompt, so UAC no longer holds such a program back. Leave it off unless you need it, and if you use it, choose a long password that is used nowhere else.
+- **Firewall**: setup adds a rule that lets in UDP for `CokacRemote.exe`. No TCP port is opened.
+- **Unsigned**: the packages are not code-signed, so Windows cannot tell you who made them. Compare them with `SHA256SUMS.txt` of the workflow run they came from.
 
 ## Releases, Updates & Privacy
 
-- CokacRemote has no update feed: the host never contacts an update server. Builds are published as GitHub releases of `https://github.com/kstost/cokactail`, signed with a Developer ID certificate and notarized by Apple, with SHA-256 checksums in `SHA256SUMS.txt` and the git tag they were built from.
+- CokacRemote has no update feed: the host never contacts an update server. macOS builds are published as GitHub releases of `https://github.com/kstost/cokactail`, signed with a Developer ID certificate and notarized by Apple, with SHA-256 checksums in `SHA256SUMS.txt` and the git tag they were built from.
 - CokacRemote collects zero telemetry, analytics, or user data. All video, audio, and input stays peer-to-peer on your own network.
 
 ## Reporting a Vulnerability

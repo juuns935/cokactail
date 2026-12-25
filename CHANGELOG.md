@@ -12,7 +12,10 @@ Everything TailRemote changed from v2.3.1 to v2.5.0, except what this fork leave
 - **Mac host**: optional HDR, 120 Hz virtual displays, input handled off the main thread, sound and picture on one clock, and steadier bitrate after quiet periods.
 - **Typed text and input sources**: text from a phone keyboard is entered as key presses, as TailRemote does, only while the Mac's input source types Latin letters. With one such as Korean it is entered as text, so that it is not turned into Hangul.
 - **Left out**: announcing the host on the local network, Direct Network by default, update checks, Remote Unlock, the banner for the TailRemote iOS app, the Linux host, and the DMG compression that only macOS 14 and later can open.
-- **`windows/` is back as TailRemote has it**: unmodified, without the remote password, and not released from here.
+- **The Windows host is back** for Windows 11 (x64), taken from TailRemote v2.5.0 with this fork's remote password, Tailscale-only access, access log and no updates. GitHub Actions makes an unsigned installer and a ZIP; there is no release yet. See [windows/README.md](windows/README.md).
+  - The service that runs the host as SYSTEM, for the lock screen and administrator prompts, is installed only if its box in setup is ticked. TailRemote ticks it by default.
+  - A test asks for every API route without the password, and nothing is packaged unless all of them refuse.
+  - The media socket, the access log and the time limit on requests to other hosts are the work of imsang27.
 
 ## CokacRemote 1.4.10 (unreleased)
 
