@@ -145,6 +145,12 @@ int tailrtc_renegotiate_offer(tailrtc_t *rtc,
  * Returns 0 on success, negative on error or if DataChannel is not open.
  */
 int tailrtc_send_datachannel(tailrtc_t *rtc, const char *utf8, size_t len);
+int tailrtc_send_datachannel_binary(tailrtc_t *rtc, const uint8_t *data, size_t len);
+
+#define TAILRTC_AUDIO_MAX_PAYLOAD 1200u
+
+/* Sets the shared nanosecond capture clock before media transmission. */
+void tailrtc_set_media_clock(tailrtc_t *rtc, uint64_t host_time_ns);
 
 /*
  * Enqueues an encoded Opus audio packet into the priority audio ring (zero malloc,

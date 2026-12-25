@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inputSender } from '../web/input-sender.js';
+import { inputSender, decodeHostMessage } from '../web/input-sender.js';
 
 test('inputSender encodes IntlBackslash, IntlRo, and IntlYen into binary key frames', () => {
   const frames = [];
@@ -35,6 +35,24 @@ test('inputSender encodes IntlBackslash, IntlRo, and IntlYen into binary key fra
     { tag: 0x05, mods: 1, repeat: 0, len: 7, code: 'IntlYen' },
     { tag: 0x06, mods: 0, repeat: 0, len: 7, code: 'IntlYen' },
   ]);
+});
+
+test('inputSender encodes IME DOM codes in binary key frames', () => {
+  const frames = [];
+  const send = inputSender({
+    readyState: 'open', bufferedAmount: 0,
+    send(data) { frames.push(new Uint8Array(data).slice()); },
+  });
+  const decoder = new TextDecoder();
+  for (const code of ['Lang1', 'Lang2', 'KanaMode', 'Convert', 'NonConvert']) {
+    frames.length = 0;
+    send({ type: 'key', action: 'down', code, modifiers: 0, repeat: false });
+    send({ type: 'key', action: 'up', code, modifiers: 0, repeat: false });
+    assert.deepEqual(frames.map(frame => ({
+      op: frame[0], modifiers: frame[1], repeat: frame[2],
+      length: frame[3], code: decoder.decode(frame.subarray(4)),
+    })), [5, 6].map(op => ({op, modifiers: 0, repeat: 0, length: code.length, code})));
+  }
 });
 
 test('inputSender keeps drag moves on reliable channel and flushes pending drag move before mouse-up', () => {
@@ -147,7 +165,7 @@ test('inputSender flushes pending drag move before key and JSON control boundari
 
   assert.deepEqual(
     relFrames.map((f) => (typeof f === 'string' ? 'json' : f[0])),
-    [0x02, 0x01, 0x01, 0x06, 0x01, 'json'],
+    [0x02, 0x01, 0x01, 0x06, 0x01, 0x08],
   );
   const beforeKeyView = new DataView(relFrames[2].buffer, relFrames[2].byteOffset, relFrames[2].byteLength);
   assert.equal(beforeKeyView.getUint16(2, true), Math.round(0.3 * 65535));
@@ -447,5 +465,161 @@ test('inputSender forwards repeated edge-pinned moves while deduplicating interi
     send({ type: 'pointer', action: 'move', button: 0, buttons: 0, x, y, modifiers: 0 });
     assert.equal(frames.length, before + 2);
   }
+  send.cancelPending();
+});
+
+test('inputSender encodes binary text (0x07) and magnify (0x08), and decodeHostMessage parses 0x10..0x16', () => {
+  const frames = [];
+  const channel = {
+    readyState: 'open',
+    bufferedAmount: 0,
+    send(data) {
+      frames.push(new Uint8Array(data.slice ? data.slice(0) : data));
+    },
+  };
+  const send = inputSender(channel);
+  send({ type: 'text', text: '你好🚀' });
+  send({ type: 'magnify', phase: 'change', x: 0.25, y: 0.75, amount: 0.125 });
+
+  assert.equal(frames.length, 2);
+  assert.equal(frames[0][0], 0x07);
+  const tView = new DataView(frames[0].buffer, frames[0].byteOffset, frames[0].byteLength);
+  const tLen = tView.getUint16(1, true);
+  assert.equal(new TextDecoder().decode(frames[0].subarray(3, 3 + tLen)), '你好🚀');
+
+  assert.equal(frames[1][0], 0x08);
+  assert.equal(frames[1].byteLength, 11);
+  const mView = new DataView(frames[1].buffer, frames[1].byteOffset, frames[1].byteLength);
+  assert.equal(mView.getUint8(1), 1);
+  assert.equal(mView.getUint8(2), 1);
+  assert.equal(mView.getUint16(3, true), Math.round(0.25 * 65535));
+  assert.equal(mView.getUint16(5, true), Math.round(0.75 * 65535));
+  assert.equal(mView.getFloat32(7, true), 0.125);
+
+  assert.deepEqual(decodeHostMessage(new Uint8Array([0x10, 1])), { type: 'cursor-embedded', embedded: true });
+  assert.deepEqual(decodeHostMessage(new Uint8Array([0x10, 0])), { type: 'cursor-embedded', embedded: false });
+  assert.deepEqual(decodeHostMessage(new Uint8Array([0x11, 7, ...new TextEncoder().encode('pointer')])), {
+    type: 'cursor-shape',
+    cursor: 'pointer',
+  });
+  const clipBytes = new TextEncoder().encode('hello 世界');
+  const clipBuf = new ArrayBuffer(6 + clipBytes.length);
+  const clipView = new DataView(clipBuf);
+  clipView.setUint8(0, 0x12);
+  clipView.setUint8(1, 0);
+  clipView.setUint32(2, clipBytes.length, true);
+  new Uint8Array(clipBuf, 6).set(clipBytes);
+  assert.deepEqual(decodeHostMessage(clipBuf), { type: 'clipboard-text', text: 'hello 世界' });
+  assert.deepEqual(decodeHostMessage(new Uint8Array([0x12, 1, 0, 0, 0, 0])), { type: 'clipboard-text', fetch: true });
+
+  const tok = new TextEncoder().encode('tok1');
+  const nam = new TextEncoder().encode('a.png');
+  const fileBuf = new ArrayBuffer(3 + 8 + 2 + tok.length + 2 + nam.length);
+  const fView = new DataView(fileBuf);
+  fView.setUint8(0, 0x13);
+  fView.setUint16(1, 1, true);
+  fView.setUint32(3, 4096, true);
+  fView.setUint32(7, 0, true);
+  fView.setUint16(11, tok.length, true);
+  new Uint8Array(fileBuf, 13).set(tok);
+  fView.setUint16(13 + tok.length, nam.length, true);
+  new Uint8Array(fileBuf, 15 + tok.length).set(nam);
+  assert.deepEqual(decodeHostMessage(fileBuf), {
+    type: 'clipboard-file',
+    files: [{ size: 4096, token: 'tok1', name: 'a.png' }],
+  });
+
+  assert.deepEqual(decodeHostMessage(new Uint8Array([0x14, 0])), { type: 'sas-result', ok: false });
+  assert.deepEqual(decodeHostMessage(new Uint8Array([0x14, 1])), { type: 'sas-result', ok: true });
+  assert.deepEqual(decodeHostMessage(new Uint8Array([0x15])), { type: 'clipboard-rich' });
+
+  const av = new TextEncoder().encode('2.4.0');
+  const er = new TextEncoder().encode('boom');
+  const nt = new TextEncoder().encode('Release notes');
+  const updBuf = new ArrayBuffer(3 + 2 + av.length + 2 + er.length + 2 + nt.length);
+  const uView = new DataView(updBuf);
+  uView.setUint8(0, 0x16);
+  uView.setUint8(1, 6);
+  uView.setUint8(2, 42);
+  uView.setUint16(3, av.length, true);
+  new Uint8Array(updBuf, 5).set(av);
+  uView.setUint16(5 + av.length, er.length, true);
+  new Uint8Array(updBuf, 7 + av.length).set(er);
+  uView.setUint16(7 + av.length + er.length, nt.length, true);
+  new Uint8Array(updBuf, 9 + av.length + er.length).set(nt);
+  assert.deepEqual(decodeHostMessage(updBuf), {
+    type: 'host-update-state',
+    update: { state: 'error', progress: 0.42, available: '2.4.0', error: 'boom', notes: 'Release notes' },
+  });
+
+  // Truncated / unknown frames safely return null.
+  assert.equal(decodeHostMessage(new Uint8Array([])), null);
+  assert.equal(decodeHostMessage(new Uint8Array([0x17, 7, 1, 2, 3, 4])), null);
+  assert.equal(decodeHostMessage(new Uint8Array([0x10])), null);
+  assert.equal(decodeHostMessage(new Uint8Array([0x11, 10, 65])), null);
+  assert.equal(decodeHostMessage(new Uint8Array([0x12, 0, 5, 0, 0, 0, 65])), null);
+  assert.equal(decodeHostMessage(new Uint8Array([0x13, 1, 0, 1, 2])), null);
+  assert.equal(decodeHostMessage(new Uint8Array([0x16, 9, 0, 0, 0, 0])), null);
+  assert.equal(decodeHostMessage(new Uint8Array([0xff])), null);
+});
+
+test('inputSender sends plain ASCII sas over reliable channel and flushes pending input', async () => {
+  const relFrames = [];
+  const unrelFrames = [];
+  const channel = {
+    readyState: 'open',
+    bufferedAmount: 0,
+    send(data) {
+      relFrames.push(typeof data === 'string' ? data : new Uint8Array(data.slice(0)));
+    },
+  };
+  const mouseChannel = {
+    readyState: 'open',
+    bufferedAmount: 0,
+    send(data) {
+      unrelFrames.push(typeof data === 'string' ? data : new Uint8Array(data.slice(0)));
+    },
+  };
+  const send = inputSender(channel, mouseChannel);
+
+  // Direct SAS sends exact ASCII token on reliable channel only.
+  assert.equal(send({ type: 'sas' }), true);
+  assert.deepEqual(relFrames, ['sas']);
+  assert.equal(unrelFrames.length, 0);
+
+  // Pending hover move flushes reliably before SAS and cancels tail-settle timer.
+  relFrames.length = 0;
+  unrelFrames.length = 0;
+  send({ type: 'pointer', action: 'move', button: 0, buttons: 0, x: 0.4, y: 0.5, modifiers: 0 });
+  const unrelCountAfterHover = unrelFrames.length;
+  assert.equal(relFrames.length, 0);
+
+  assert.equal(send({ type: 'sas' }), true);
+  assert.equal(relFrames.length, 2);
+  assert.equal(relFrames[0][0], 0x01); // reliable move barrier flushed by sas
+  assert.equal(relFrames[1], 'sas');
+
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(unrelFrames.length, unrelCountAfterHover);
+
+  // Backpressured coalesced wheel flushes before SAS.
+  relFrames.length = 0;
+  channel.bufferedAmount = 1024;
+  send({ type: 'wheel', dx: 0, dy: 120, modifiers: 0, pixel: false });
+  channel.bufferedAmount = 0;
+  assert.equal(relFrames.length, 0);
+
+  assert.equal(send({ type: 'sas' }), true);
+  assert.equal(relFrames.length, 2);
+  assert.equal(relFrames[0][0], 0x04); // flushed coalesced wheel
+  assert.equal(relFrames[1], 'sas');
+
+  // Reliable channel closed: returns false and never falls back to mouseChannel.
+  relFrames.length = 0;
+  unrelFrames.length = 0;
+  channel.readyState = 'closed';
+  assert.equal(send({ type: 'sas' }), false);
+  assert.equal(relFrames.length, 0);
+  assert.equal(unrelFrames.length, 0);
   send.cancelPending();
 });

@@ -171,6 +171,8 @@ final class HubViewController: NSViewController {
         emptyIconView.contentTintColor = .secondaryLabelColor
         emptyIconView.setContentHuggingPriority(.required, for: .horizontal)
         emptyIconView.setContentCompressionResistancePriority(.required, for: .horizontal)
+        emptyTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        emptySubtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         emptySubtitleLabel.preferredMaxLayoutWidth = 380
         emptyAICopyButton.isHidden = true
         emptyAICopyButton.onClick = { [weak self] in self?.model.copyTroubleshootingForAI(.discovery) }
@@ -192,7 +194,7 @@ final class HubViewController: NSViewController {
 
         footerUpdateBox.translatesAutoresizingMaskIntoConstraints = false
         footerUpdateBox.setContentHuggingPriority(.required, for: .horizontal)
-        footerUpdateBox.setContentCompressionResistancePriority(.required, for: .horizontal)
+        footerUpdateBox.setContentCompressionResistancePriority(.init(490), for: .horizontal)
         footerUpdateBox.pinSize(height: 24)
 
         displayErrorLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -201,7 +203,9 @@ final class HubViewController: NSViewController {
             cb.target = self
             cb.action = action
             cb.translatesAutoresizingMaskIntoConstraints = false
+            cb.lineBreakMode = .byTruncatingTail
             cb.setContentHuggingPriority(.required, for: .horizontal)
+            cb.setContentCompressionResistancePriority(.init(480), for: .horizontal)
         }
 
         let footerStack = HubTheme.makeStack([
@@ -322,9 +326,11 @@ final class HubViewController: NSViewController {
             let tunRequired = error == TSAccess.AccessError.tunRequired.errorDescription
             emptyIconView.image = HubTheme.symbolImage("wifi.exclamationmark", size: 22, weight: .regular)
             emptyTitleLabel.stringValue = lang.t("devices.errorTitle")
-            emptySubtitleLabel.stringValue = tunRequired
-                ? lang.t("tailscale.tunRequired")
-                : (showAI ? lang.t("ai.tailscaleFailed") : error)
+            if error == TSAccess.AccessError.notInstalled.errorDescription {
+                emptySubtitleLabel.stringValue = lang.t("tailscale.notInstalled")
+            } else {
+                emptySubtitleLabel.stringValue = tunRequired ? lang.t("tailscale.tunRequired") : (showAI ? lang.t("ai.tailscaleFailed") : error)
+            }
             emptyAICopyButton.isHidden = !showAI
             if showAI {
                 configureAICopyButton(emptyAICopyButton, copied: state.aiCopiedTarget == .discovery, lang: lang)

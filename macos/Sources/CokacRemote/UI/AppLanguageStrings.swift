@@ -34,7 +34,7 @@ extension AppLanguage {
         "alert.remoteUnlockFailed": "Could not update Remote Unlock",
         "alert.launchAtLoginSummary": "macOS could not update the login item for CokacRemote.",
         "alert.remoteUnlockSummary": "macOS could not update the Remote Unlock background service.",
-        "alert.loginItemRequiresApproval": "Allow CokacRemote in System Settings → General → Login Items, then try again.",
+        "alert.loginItemRequiresApproval": "Enable CokacRemote under Allow in the Background (or Background App Activity) in System Settings → General → Login Items & Extensions, then try again.",
         "ai.directFailed": "Direct network couldn’t start on this port.",
         "ai.tailscaleFailed": "Tailscale connection hit an unexpected issue.",
         "tailscale.tunRequired": "Tailscale requires TUN mode (userspace unsupported).",
@@ -53,6 +53,7 @@ extension AppLanguage {
     menu.checkUpdates
     menu.updateAvailable
     menu.quit
+    menu.trayQuit
     status.connected
     status.ready
     status.setupNeeded
@@ -71,6 +72,8 @@ extension AppLanguage {
     share.copyLink
     tailscale.httpsRequired
     tailscale.openConsole
+    tailscale.getTailscale
+    tailscale.notInstalled
     direct.title
     direct.active
     direct.inactive
@@ -119,14 +122,15 @@ extension AppLanguage {
         CokacRemote · Local
         CokacRemote · {count} connected
         Looking for desktops…
-        No other CokacRemote desktops online
+        No other desktops online
         {name} · Controlling this Mac
         {name} · Unavailable
-        Open CokacRemote…
+        Show Window
         Connect to Tailscale
         Check for Updates…
         Update Available (v{version})…
         Quit CokacRemote
+        Quit
         {count} connected
         Ready
         Setup needed
@@ -145,6 +149,8 @@ extension AppLanguage {
         Copy Link
         Enable HTTPS Certificates in Tailscale Admin
         Open Console
+        Get Tailscale
+        Tailscale isn’t installed.
         Direct Network
         All interfaces active · choose an address to share
         Also allow Wi-Fi, EasyTier, NetBird, or WireGuard
@@ -155,9 +161,9 @@ extension AppLanguage {
         1024-65535 (excluding 7443 and 17581)
         Enter a port between 1024 and 65535 (not 7443 or 17581).
         My Devices
-        Looking for your other Macs…
+        Looking for your other devices…
         No other devices yet
-        Open CokacRemote on another Mac to connect in one click, or scan the QR code above from your phone.
+        Open CokacRemote on another computer to connect in one click, or scan the QR code above from your phone.
         Controlling this Mac
         Online
         Offline
@@ -191,14 +197,15 @@ extension AppLanguage {
         CokacRemote · 仅本地
         CokacRemote · {count} 个连接
         正在查找设备…
-        暂无其他在线的 CokacRemote 设备
+        暂无其他在线设备
         {name} · 正在控制此 Mac
         {name} · 不可用
-        打开 CokacRemote…
+        显示窗口
         连接 Tailscale
         检查更新…
         发现新版本 (v{version})…
         退出 CokacRemote
+        退出
         {count} 个连接
         就绪
         待授权
@@ -217,6 +224,8 @@ extension AppLanguage {
         复制链接
         请在 Tailscale 控制台开启 HTTPS 证书
         打开控制台
+        获取 Tailscale
+        尚未安装 Tailscale。
         直连网络
         所有网络已就绪 · 选择要共享的地址
         同时支持 Wi-Fi、EasyTier、NetBird 或 WireGuard
@@ -263,14 +272,15 @@ extension AppLanguage {
         CokacRemote · 僅本機
         CokacRemote · {count} 個已連線
         正在搜尋裝置…
-        目前無其他線上 CokacRemote 裝置
+        暫無其他線上裝置
         {name} · 正在控制此 Mac
         {name} · 無法使用
-        開啟 CokacRemote…
+        顯示視窗
         連線至 Tailscale
         檢查更新…
         有新版本可用 (v{version})…
         結束 CokacRemote
+        結束
         {count} 個已連線
         就緒
         待授權
@@ -289,6 +299,8 @@ extension AppLanguage {
         複製連結
         請在 Tailscale 管理主控台開啟 HTTPS 憑證
         開啟主控台
+        取得 Tailscale
+        尚未安裝 Tailscale。
         直連網路
         所有介面已啟用 · 選擇要分享的位址
         同時支援 Wi-Fi、EasyTier、NetBird 或 WireGuard
@@ -335,14 +347,15 @@ extension AppLanguage {
         CokacRemote · ローカル
         CokacRemote · {count} 件接続中
         デバイスを検索中…
-        他にオンラインの CokacRemote デバイスはありません
+        他にオンラインのデスクトップはありません
         {name} · この Mac を操作中
         {name} · 利用不可
-        CokacRemote を開く…
+        ウィンドウを表示
         Tailscale に接続
         アップデートを確認…
         アップデートあり (v{version})…
         CokacRemote を終了
+        終了
         {count} 件接続中
         準備完了
         設定が必要
@@ -361,6 +374,8 @@ extension AppLanguage {
         リンクをコピー
         Tailscale 管理画面で HTTPS 証明書を有効にしてください
         管理画面を開く
+        Tailscale を入手
+        Tailscale がインストールされていません。
         ダイレクト接続
         全インターフェース有効 · 共有するアドレスを選択
         Wi-Fi、EasyTier、NetBird、WireGuard にも対応
@@ -373,7 +388,7 @@ extension AppLanguage {
         マイデバイス
         他のデバイスを検索中…
         他のデバイスはありません
-        別の Mac で CokacRemote を開いてワンクリックで接続するか、スマホで上の QR コードを読み取ってください。
+        別のコンピューターで CokacRemote を開いてワンクリックで接続するか、スマホで上の QR コードを読み取ってください。
         この Mac を操作中
         オンライン
         オフライン
@@ -407,14 +422,15 @@ extension AppLanguage {
         CokacRemote · 로컬
         CokacRemote · {count}개 연결됨
         기기 검색 중…
-        온라인 상태인 다른 CokacRemote 기기가 없습니다
+        온라인 상태인 다른 데스크톱 없음
         {name} · 이 Mac 제어 중
         {name} · 사용 불가
-        CokacRemote 열기…
+        창 표시
         Tailscale 연결
         업데이트 확인…
         업데이트 가능 (v{version})…
         CokacRemote 종료
+        종료
         {count}개 연결됨
         준비됨
         설정 필요
@@ -433,6 +449,8 @@ extension AppLanguage {
         링크 복사
         Tailscale 관리 콘솔에서 HTTPS 인증서를 활성화하세요
         콘솔 열기
+        Tailscale 받기
+        Tailscale이 설치되어 있지 않습니다.
         직접 연결
         모든 네트워크 활성 · 공유할 주소 선택
         Wi-Fi, EasyTier, NetBird, WireGuard 연결도 허용
@@ -443,9 +461,9 @@ extension AppLanguage {
         1024-65535 (7443, 17581 제외)
         1024~65535 사이의 포트를 입력하세요 (7443, 17581 제외).
         내 기기
-        다른 Mac 검색 중…
+        다른 기기 검색 중…
         다른 기기가 아직 없습니다
-        다른 Mac에서 CokacRemote를 열어 원클릭으로 연결하거나 위 QR 코드를 스캔하세요.
+        다른 컴퓨터에서 CokacRemote를 열어 원클릭으로 연결하거나 위 QR 코드를 스캔하세요.
         이 Mac 제어 중
         온라인
         오프라인
@@ -479,14 +497,15 @@ extension AppLanguage {
         CokacRemote · Lokal
         CokacRemote · {count} verbunden
         Suche nach Desktops…
-        Keine weiteren CokacRemote-Geräte online
+        Keine weiteren Desktops online
         {name} · Steuert diesen Mac
         {name} · Nicht verfügbar
-        CokacRemote öffnen…
+        Fenster anzeigen
         Mit Tailscale verbinden
         Nach Updates suchen…
         Update verfügbar (v{version})…
         CokacRemote beenden
+        Beenden
         {count} verbunden
         Bereit
         Einrichtung nötig
@@ -505,6 +524,8 @@ extension AppLanguage {
         Link kopieren
         HTTPS-Zertifikate in der Tailscale-Konsole aktivieren
         Konsole öffnen
+        Tailscale herunterladen
+        Tailscale ist nicht installiert.
         Direktnetzwerk
         Alle Schnittstellen aktiv · Adresse zum Teilen wählen
         Auch WLAN, EasyTier, NetBird oder WireGuard zulassen
@@ -515,9 +536,9 @@ extension AppLanguage {
         1024-65535 (ohne 7443 und 17581)
         Gib einen Port zwischen 1024 und 65535 ein (nicht 7443 oder 17581).
         Meine Geräte
-        Suche nach anderen Macs…
+        Suche nach anderen Geräten…
         Noch keine anderen Geräte
-        Öffne CokacRemote auf einem anderen Mac oder scanne oben den QR-Code.
+        Öffne CokacRemote auf einem anderen Computer oder scanne oben den QR-Code.
         Steuert diesen Mac
         Online
         Offline
@@ -551,14 +572,15 @@ extension AppLanguage {
         CokacRemote · Local
         CokacRemote · {count} connecté(s)
         Recherche d’appareils…
-        Aucun autre appareil CokacRemote en ligne
+        Aucun autre bureau en ligne
         {name} · Contrôle ce Mac
         {name} · Indisponible
-        Ouvrir CokacRemote…
+        Afficher la fenêtre
         Se connecter à Tailscale
         Rechercher des mises à jour…
         Mise à jour disponible (v{version})…
         Quitter CokacRemote
+        Quitter
         {count} connecté(s)
         Prêt
         À configurer
@@ -577,6 +599,8 @@ extension AppLanguage {
         Copier le lien
         Activez les certificats HTTPS dans la console Tailscale
         Ouvrir la console
+        Télécharger Tailscale
+        Tailscale n’est pas installé.
         Réseau direct
         Toutes les interfaces actives · choisissez une adresse
         Autoriser aussi Wi-Fi, EasyTier, NetBird ou WireGuard
@@ -587,9 +611,9 @@ extension AppLanguage {
         1024-65535 (hors 7443 et 17581)
         Saisissez un port entre 1024 et 65535 (hors 7443 et 17581).
         Mes appareils
-        Recherche d’autres Mac…
+        Recherche d’autres appareils…
         Aucun autre appareil
-        Ouvrez CokacRemote sur un autre Mac ou scannez le QR code ci-dessus.
+        Ouvrez CokacRemote sur un autre ordinateur ou scannez le QR code ci-dessus.
         Contrôle ce Mac
         En ligne
         Hors ligne
@@ -623,14 +647,15 @@ extension AppLanguage {
         CokacRemote · Local
         CokacRemote · {count} conectado(s)
         Buscando equipos…
-        No hay otros equipos CokacRemote en línea
+        No hay otros escritorios en línea
         {name} · Controlando este Mac
         {name} · No disponible
-        Abrir CokacRemote…
+        Mostrar ventana
         Conectar a Tailscale
         Buscar actualizaciones…
         Actualización disponible (v{version})…
         Salir de CokacRemote
+        Salir
         {count} conectado(s)
         Listo
         Sin configurar
@@ -649,6 +674,8 @@ extension AppLanguage {
         Copiar enlace
         Activa los certificados HTTPS en la consola de Tailscale
         Abrir consola
+        Descargar Tailscale
+        Tailscale no está instalado.
         Red directa
         Todas las interfaces activas · elige una dirección
         Permitir también Wi-Fi, EasyTier, NetBird o WireGuard
@@ -659,9 +686,9 @@ extension AppLanguage {
         1024-65535 (excepto 7443 y 17581)
         Introduce un puerto entre 1024 y 65535 (excepto 7443 y 17581).
         Mis dispositivos
-        Buscando otros Mac…
+        Buscando otros dispositivos…
         Aún no hay otros dispositivos
-        Abre CokacRemote en otro Mac o escanea el código QR de arriba con tu teléfono.
+        Abre CokacRemote en otro equipo o escanea el código QR de arriba con tu teléfono.
         Controlando este Mac
         En línea
         Sin conexión
@@ -695,14 +722,15 @@ extension AppLanguage {
         CokacRemote · Local
         CokacRemote · {count} conectado(s)
         Procurando computadores…
-        Nenhum outro computador CokacRemote online
+        Nenhum outro desktop online
         {name} · Controlando este Mac
         {name} · Indisponível
-        Abrir CokacRemote…
+        Mostrar janela
         Conectar ao Tailscale
         Verificar atualizações…
         Atualização disponível (v{version})…
         Encerrar CokacRemote
+        Sair
         {count} conectado(s)
         Pronto
         Configurar
@@ -721,6 +749,8 @@ extension AppLanguage {
         Copiar link
         Ative os certificados HTTPS no console do Tailscale
         Abrir console
+        Baixar Tailscale
+        O Tailscale não está instalado.
         Rede direta
         Todas as interfaces ativas · escolha um endereço
         Permitir também Wi-Fi, EasyTier, NetBird ou WireGuard
@@ -731,9 +761,9 @@ extension AppLanguage {
         1024-65535 (exceto 7443 e 17581)
         Digite uma porta entre 1024 e 65535 (exceto 7443 e 17581).
         Meus dispositivos
-        Procurando seus outros Macs…
+        Procurando outros dispositivos…
         Ainda não há outros dispositivos
-        Abra o CokacRemote em outro Mac para conectar com um clique, ou escaneie o código QR acima.
+        Abra o CokacRemote em outro computador para conectar com um clique, ou escaneie o código QR acima.
         Controlando este Mac
         Online
         Offline

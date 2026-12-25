@@ -1,8 +1,34 @@
-import { localizeError, localizeUnexpectedResponse } from './i18n.js';
+import { localizeError, localizeUnexpectedResponse, t } from './i18n.js';
 
 const CLIENT_ID_KEY = 'cokacremote.clientId';
 const CLIENT_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
 let cachedClientId = '';
+
+function resolveStorage(kind) {
+  if (kind === 'localStorage') return localStorage;
+  if (kind === 'sessionStorage') return sessionStorage;
+  return null;
+}
+
+export function readStorage(kind, key) {
+  try {
+    return resolveStorage(kind)?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeStorage(kind, key, value) {
+  try {
+    resolveStorage(kind)?.setItem(key, value);
+  } catch {}
+}
+
+export function removeStorage(kind, key) {
+  try {
+    resolveStorage(kind)?.removeItem(key);
+  } catch {}
+}
 
 function generateClientId() {
   const c = globalThis.crypto;
@@ -47,31 +73,47 @@ export async function api(path, method = 'GET', body, { signal } = {}) {
     return initial;
   }
   let response;
-  if (method === 'GET' && path === '/api/status' && body === undefined && window.__trStatusFetch) {
-    const prefetched = window.__trStatusFetch;
-    window.__trStatusFetch = null;
-    response = await prefetched;
-  } else {
-    response = await fetch(path, {
-      method,
-      cache: 'no-store',
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal,
-    });
+  let text;
+  try {
+    if (method === 'GET' && path === '/api/status' && body === undefined && window.__trStatusFetch) {
+      const prefetched = window.__trStatusFetch;
+      window.__trStatusFetch = null;
+      response = await prefetched;
+    } else {
+      response = await fetch(path, {
+        method,
+        cache: 'no-store',
+        headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal,
+      });
+    }
+    text = await response.text();
+  } catch (err) {
+    if (err instanceof TypeError) {
+      const error = new Error(t('conn.lost'));
+      error.detail = err.message || String(err);
+      error.cause = err;
+      throw error;
+    }
+    throw err;
   }
-  const text = await response.text();
   let data;
   try {
     data = text ? JSON.parse(text) : {};
   } catch {
-    throw new Error(localizeUnexpectedResponse(response.status));
+    const error = new Error(localizeUnexpectedResponse(response.status));
+    error.status = response.status;
+    error.detail = `Unexpected response (HTTP ${response.status})`;
+    throw error;
   }
   if (!response.ok) {
-    const error = new Error(localizeError(data.error, data.code, response.status));
+    const rawError = typeof data.error === 'string' ? data.error.trim() : '';
+    const error = new Error(localizeError(rawError, data.code, response.status));
     error.status = response.status;
     error.code = data.code;
     error.authRequired = Boolean(data.authRequired);
+    error.detail = rawError || `HTTP ${response.status}`;
     throw error;
   }
   return data;
