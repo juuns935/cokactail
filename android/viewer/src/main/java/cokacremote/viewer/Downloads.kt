@@ -38,7 +38,9 @@ internal fun saveDownload(context: Context, url: String, contentDisposition: Str
         try {
             download(app, url, cookie, name)
             say(R.string.download_done)
-        } catch (_: IOException) {
+        } catch (_: Exception) {
+            // Not only IOException: the media store throws others, for one when it runs out
+            // of numbers to put after a name. Uncaught, it would take the session down.
             say(R.string.download_failed)
         }
     }
@@ -62,7 +64,7 @@ private fun download(context: Context, url: String, cookie: String?, name: Strin
             val output = resolver.openOutputStream(file) ?: throw IOException("No file")
             output.use { connection.inputStream.copyTo(it) }
             resolver.update(file, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
-        } catch (e: IOException) {
+        } catch (e: Exception) {
             resolver.delete(file, null, null)
             throw e
         }
