@@ -7,14 +7,20 @@ This document covers building CokacRemote from source, signing/notarizing macOS 
 ## Build from Source
 
 ### macOS
-Requires Xcode Command Line Tools (Swift 5.10+) on Apple Silicon (macOS 13.0+):
+Requires Xcode Command Line Tools (Swift 5.10+) and CMake on Apple Silicon or Intel (macOS 13.0+):
 
 ```sh
+./tailrtc/scripts/build_mbedtls_min.sh
 ./macos/install.sh
 open ~/Applications/CokacRemote.app
 ```
 
-This builds `CokacRemote.app`, installs it to `~/Applications/CokacRemote.app`, and symlinks the CLI to `/opt/homebrew/bin/cokacremote`.
+This builds `CokacRemote.app`, installs it to `~/Applications/CokacRemote.app`, and symlinks the CLI to `/opt/homebrew/bin/cokacremote` or `~/.local/bin/cokacremote`.
+
+To build for Intel from Apple Silicon, run `ARCH=x86_64 ./macos/build.sh`.
+This builds a separate Mbed TLS under `tailrtc/.deps/mbedtls-min-x86_64`
+unless you supply a matching `TAILRTC_MBEDTLS_PREFIX`. Copy
+`macos/.build/CokacRemote.app` to the Intel Mac before building another architecture.
 
 Settings are persisted in `~/Library/Application Support/CokacRemote/settings.json`.
 
