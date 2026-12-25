@@ -50,9 +50,9 @@ def main():
             payload.write_bytes(struct.pack('<4sBIQ', b'TRL1', 48, FILTER['dict_size'], len(raw)) +
                                 lzma.compress(raw, format=lzma.FORMAT_RAW, filters=filters))
             subprocess.run([harness, '--verify-trl1', str(payload), str(rawpath)], check=True)
-        bundle = root / 'TailRemote'
+        bundle = root / 'CokacRemote'
         bundle.mkdir()
-        (bundle / 'TailRemote.exe').write_bytes(pe)
+        (bundle / 'CokacRemote.exe').write_bytes(pe)
         (bundle / '测试.txt').write_bytes(code)
         portable_zip(bundle, root / 'portable.zip')
         print('PASS: TRL2, TRL1, pdata, fuzz and Zopfli ZIP contracts')

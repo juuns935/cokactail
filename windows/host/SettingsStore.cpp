@@ -34,7 +34,7 @@ std::wstring knownFolderPath(REFKNOWNFOLDERID id, HANDLE token = nullptr) {
         return {};
     std::wstring dir(p);
     CoTaskMemFree(p);
-    return fs::join(fs::join(dir, L"TailRemote"), L"settings.json");
+    return fs::join(fs::join(dir, L"CokacRemote"), L"settings.json");
 }
 
 // Resolves the logged-in user's LocalAppData settings path even when running as SYSTEM
@@ -88,7 +88,7 @@ std::wstring sidToString(PSID sid) {
     return out;
 }
 
-constexpr wchar_t kServiceUserKey[] = L"SOFTWARE\\TailRemote\\ServiceUser";
+constexpr wchar_t kServiceUserKey[] = L"SOFTWARE\\CokacRemote\\ServiceUser";
 
 std::vector<BYTE> savedServiceUserSid() {
     DWORD size = SECURITY_MAX_SID_SIZE;

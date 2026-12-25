@@ -175,7 +175,7 @@ std::optional<int> runInstallerWorkerOrSilent(const InstallerLaunchArgs &args, c
         bool ok = args.uninstall ? performUninstall(err, &code)
                                  : performInstall(installDir, installSvc, false, err, &code);
         if (ok && !args.uninstall) {
-            auto app = tv::fs::join(installDir, L"TailRemote.exe");
+            auto app = tv::fs::join(installDir, L"CokacRemote.exe");
             if (tv::fs::exists(app)) {
                 if (isRunningAsSystem()) {
                     launchTrayInActiveUserSession(app, installDir, args.openPanelAfterSilent);
