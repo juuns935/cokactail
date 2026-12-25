@@ -143,6 +143,15 @@ int main() {
     std::atomic<bool> trustedProxy{true};
     state.tailscaleProxyVerifier = [&](int, int) { return trustedProxy.load(); };
 
+    // The remote requests below come from a device that has signed in.
+    char record[TR_AUTH_RECORD_CAP]{};
+    CHECK(tr_password_hash("correct horse", 13, record));
+    state.auth.reset(tr_auth_create(record));
+    tr_auth_reply login{};
+    CHECK(tr_auth_route(state.auth.get(), "100.64.0.99", "POST", "/api/auth/password", "", "",
+                        "correct horse", 13, &login) == 200);
+    const std::string session = JsonDoc::parse(login.json).root().str("session");
+
     http::Server mainSrv;
     CHECK(mainSrv.wsaOk());
     const int mainPort = mainSrv.bind_to_any_port("127.0.0.1");
@@ -249,7 +258,7 @@ int main() {
 
         // 2. Tailscale-authenticated remote request -> 200
         auto rTailnet = rawRequest(mainPort, "GET", "/api/peers", "win.ts.net:7443",
-                                   {{"X-Forwarded-For", "100.64.0.99"}});
+                                   {{"X-Forwarded-For", "100.64.0.99"}, {TR_AUTH_HEADER, session}});
         auto tailnetJson = JsonDoc::parse(rTailnet.body);
         if (rTailnet.status != 200 || !tailnetJson || !tailnetJson.root().isArray() || rTailnet.body != rLocal.body) {
             std::fprintf(stderr, "FAIL: tailnet /api/peers status=%d body=%s\n", rTailnet.status, rTailnet.body.c_str());
@@ -300,6 +309,7 @@ int main() {
         // 6. Local-only admin route remains 403 for Tailscale remote viewer
         auto rRemoteSettings = rawRequest(mainPort, "POST", "/api/settings", "win.ts.net:7443",
                                           {{"X-Forwarded-For", "100.64.0.99"},
+                                           {TR_AUTH_HEADER, session},
                                            {"Origin", "https://win.ts.net:7443"},
                                            {"Content-Type", "application/json"}},
                                           "{}");

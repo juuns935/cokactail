@@ -303,6 +303,7 @@ void registerTailnetAuth(http::Server& server, HostState& state) {
             std::lock_guard lock(state.mutex);
             for (auto i = state.sessions.begin(); i != state.sessions.end();) {
                 if (i->second.authId != out.id) { ++i; continue; }
+                if (i->second.log) i->second.log->reason = "sign-in ended";
                 closed.push_back(std::move(i->second.session));
                 i = state.sessions.erase(i);
             }
@@ -312,6 +313,15 @@ void registerTailnetAuth(http::Server& server, HostState& state) {
     server.Post("/api/auth/password", [passwordRoute](const Req& r, Res& res) {
         Req login = r;
         passwordRoute(login, res);
+    });
+    // A sign-in can end while the body of a request is still arriving.
+    server.set_pre_request_handler([&state](Req& r, Res& res) {
+        if (!r.authId || tr_auth_live(state.auth.get(), r.authId)) return http::Server::HandlerResponse::Unhandled;
+        res.status = 401;
+        res.set_header("Cache-Control", "no-store");
+        res.set_content("{\"authRequired\":true,\"code\":\"password-required\",\"error\":\"Authentication expired.\"}",
+                        "application/json");
+        return http::Server::HandlerResponse::Handled;
     });
     server.set_pre_routing_handler([&state, passwordRoute](Req& r, Res& res) {
         bool hostLocal = state.local(r);

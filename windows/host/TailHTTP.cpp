@@ -470,8 +470,8 @@ void Server::serve(SOCKET s, std::string peer, int port) {
                     } bodyReset{input};
                     ok = read([&](const char* p, size_t n){ req.body.append(p, n); return true; });
                 }
-                if (ok) route->handler(req, res);
-                else res.status = 400;
+                if (!ok) res.status = 400;
+                else if (!preRequest || preRequest(req, res) == HandlerResponse::Unhandled) route->handler(req, res);
             }
         }
         close |= !consumed;
