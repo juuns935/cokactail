@@ -25,6 +25,7 @@ from typing import Any
 
 if __package__:
     from .e2e.smoke.web_auth_checks import AuthSmokeHTTPHandler, run_auth_checks
+    from .e2e.smoke.web_password_checks import run_password_checks
     from .e2e.smoke.cdp import CDPClient
     from .e2e.smoke.web_ime_checks import run_ime_checks
     from .e2e.smoke.web_checks import run_direct_touch_pan_and_drag_check, run_display_panel_scroll_check, run_folder_drop_error_check, run_touch_cursor_pulse_check
@@ -34,6 +35,7 @@ if __package__:
     from .e2e.smoke.web_harness import MOCK_STATUS, Diagnostics, find_chrome, launch_chrome, run_presentation_watchdog_check, run_swap_ctrl_cmd_check
 else:
     from e2e.smoke.web_auth_checks import AuthSmokeHTTPHandler, run_auth_checks
+    from e2e.smoke.web_password_checks import run_password_checks
     from e2e.smoke.cdp import CDPClient
     from e2e.smoke.web_ime_checks import run_ime_checks
     from e2e.smoke.web_checks import run_direct_touch_pan_and_drag_check, run_display_panel_scroll_check, run_folder_drop_error_check, run_touch_cursor_pulse_check
@@ -759,6 +761,7 @@ def main() -> int:
             cdp.call("Page.navigate", {"url": "about:blank"}, session_id=session_id)
 
             run_auth_checks(ws_url, f"http://127.0.0.1:{port}/", handler_cls)
+            run_password_checks(ws_url, web_dir, handler_cls)
             run_missing_webrtc_check(ws_url, f"http://127.0.0.1:{port}/", offer_requests)
             run_unavailable_storage_check(ws_url, f"http://127.0.0.1:{port}/", status_state, offer_requests)
             run_data_saver_offer_check(ws_url, f"http://127.0.0.1:{port}/", status_state, offer_requests, stream_requests)

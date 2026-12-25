@@ -1,0 +1,107 @@
+"""Remote password card checks in headless Chrome."""
+
+import http.server
+import json
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+
+from .cdp import CDPClient
+from .web_harness import Diagnostics
+
+SESSION = 'ab' * 32
+
+
+def run_password_checks(ws_url, web_dir, handler):
+    class PasswordHandler(handler):
+        logins = []
+
+        def allowed(self):
+            return self.headers.get('X-CokacRemote-Session') == SESSION
+
+        def refuse(self):
+            self._send_json({'error': 'Password required.', 'code': 'password-required', 'authRequired': True}, 401)
+
+        def do_GET(self):
+            if self.path.startswith('/api/') and not self.allowed():
+                return self.refuse()
+            super().do_GET()
+
+        def do_POST(self):
+            if self.path == '/api/auth/password':
+                password = self.rfile.read(int(self.headers['Content-Length'])).decode()
+                self.logins.append(password)
+                if password == '맞는 비밀번호':
+                    return self._send_json({'session': SESSION})
+                return self._send_json({'error': 'Incorrect password.', 'code': 'password-invalid'}, 401)
+            if self.path == '/api/auth/logout':
+                return self._send_json({})
+            if not self.allowed():
+                return self.refuse()
+            super().do_POST()
+
+    with tempfile.TemporaryDirectory(prefix='cokacremote-password-smoke-') as folder:
+        # The page only sends a password over HTTPS, so this server needs a certificate.
+        subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost',
+                        '-keyout', f'{folder}/key.pem', '-out', f'{folder}/cert.pem'], check=True, capture_output=True)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(f'{folder}/cert.pem', f'{folder}/key.pem')
+    server = http.server.ThreadingHTTPServer(
+        ('127.0.0.1', 0), lambda *args: PasswordHandler(*args, directory=str(web_dir)))
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f'https://127.0.0.1:{server.server_address[1]}/'
+
+    cdp = CDPClient(ws_url, timeout=15, handshake_timeout=15)
+    target = cdp.call('Target.createTarget', {'url': 'about:blank'})['targetId']
+    session = cdp.call('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']
+    diag = Diagnostics()
+    cdp.on_event(diag.handle_event)
+    for domain in ('Page', 'Runtime', 'Network'):
+        cdp.call(f'{domain}.enable', session_id=session)
+    cdp.call('Security.setIgnoreCertificateErrors', {'ignore': True}, session_id=session)
+
+    def wait(expression):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if cdp.evaluate(expression, session):
+                return
+            time.sleep(.03)
+        raise AssertionError(f'Password card timeout: {expression}')
+
+    def submit(password):
+        cdp.call('Input.insertText', {'text': password}, session_id=session)
+        cdp.evaluate("document.getElementById('passwordForm').requestSubmit()", session)
+
+    card = """(() => {
+      const visible = (id) => document.getElementById(id)?.checkVisibility();
+      return visible('passwordForm') && !visible('authForm') && !visible('unlockForm') &&
+        document.activeElement.id === 'passwordInput' && !document.activeElement.value;
+    })()"""
+    error = "document.getElementById('passwordError')"
+    try:
+        cdp.call('Page.navigate', {'url': url}, session_id=session)
+        wait(card)
+        assert cdp.evaluate(f'{error}.hidden', session), 'Password error shown before any attempt'
+        submit('wrong')
+        wait(f"!{error}.hidden && {error}.textContent === 'Incorrect password.'")
+        wait(card)
+        submit('맞는 비밀번호')
+        wait("document.getElementById('passwordForm').hidden && !document.getElementById('passwordForm').checkVisibility()")
+        assert PasswordHandler.logins == ['wrong', '맞는 비밀번호'], PasswordHandler.logins
+        assert cdp.evaluate("import('/api.js').then(m => m.api('/api/status')).then(s => Boolean(s))", session)
+        # A reload must ask again: the grant lives in this page only.
+        cdp.call('Page.reload', session_id=session)
+        wait(card)
+        with diag.lock:
+            unexpected = [e for e in diag.http_errors if not e.startswith(f'HTTP 401 {url}api/')]
+            assert not (diag.console_errors or diag.page_errors or unexpected), (
+                diag.console_errors, diag.page_errors, unexpected)
+        print('web_smoke.py: password card focus, rejection, login, session header, reload PASS')
+    finally:
+        cdp.call('Target.closeTarget', {'targetId': target})
+        cdp.close()
+        server.shutdown()
+        server.server_close()
