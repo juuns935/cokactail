@@ -124,7 +124,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install pinned web minifiers
-        run: npm install -g --ignore-scripts esbuild@0.28.2 terser@5.44.1
+        run: npm install -g --ignore-scripts esbuild@0.28.2 terser@5.51.4
 
       - name: Check web minifier
         run: python3 scripts/minify-web.py --check
