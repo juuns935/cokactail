@@ -27,6 +27,12 @@ std::string peerIP(const Req& req) {
     if (pos != std::string::npos) chain.erase(0, pos + 1);
     return trim(chain);
 }
+// For the routes that need no password, whose requests are not matched to a sign-in: `authId` stays 0.
+bool isSignedIn(HostState& state, const Req& req) {
+    tr_auth_reply out{};
+    return tr_auth_route(state.auth.get(), peerIP(req).c_str(), "POST", "/api/auth/ping",
+                         req.get_header_value(TR_AUTH_HEADER).c_str(), "", "", 0, &out) == 200;
+}
 std::string directPeerIP(const Req& req) {
     return req.remote_addr.empty() ? "unknown" : req.remote_addr;
 }

@@ -98,6 +98,7 @@ void replyError(Res& res, std::string_view msg, int status = 400);
 void writeUpdateStatus(MutJsonVal out, const updater::RemoteSnapshot& s);
 JsonDoc parseBody(const std::string& text);
 std::string peerIP(const Req& req);
+bool isSignedIn(HostState& state, const Req& req);
 std::string directPeerIP(const Req& req);
 bool isDirectCookieValid(const Req& req, const std::string& token);
 void recordSignIn(AccessLog* log, const std::string& path, const std::string& peer, int status, const tr_auth_reply& out);

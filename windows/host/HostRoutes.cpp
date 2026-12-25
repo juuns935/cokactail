@@ -401,7 +401,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
     srv.Post("/api/wake", [&, isDirect](const Req& r, Res& res) {
         if (isDirect) return replyError(res, "Tailnet access required.", 403);
         const bool hostLocal = local(r);
-        if (!hostLocal) {
+        if (!hostLocal && !isSignedIn(state, r)) {
             // Other hosts pass a wake on to this one without its password, once per wake. More than
             // that from one caller is no longer somebody waking a device.
             const auto caller = peerIP(r);

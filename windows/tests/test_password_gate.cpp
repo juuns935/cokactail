@@ -208,15 +208,19 @@ int main() {
         }
     }
 
-    // Other hosts pass a wake on without the password, but not without end.
-    const auto wake = [&](const char* peer, const char* extra = "") {
-        return request("POST", "/api/wake", "{}", {}, peer, extra).status;
+    // Other hosts pass a wake on without the password, but not without end. "{}" names no device: 400.
+    const auto wake = [&](const char* peer, const std::string& session = {}, const char* extra = "") {
+        return request("POST", "/api/wake", "{}", session, peer, extra).status;
     };
+    const auto viewer = JsonDoc::parse(request("POST", "/api/auth/password", "correct horse", {}, "100.64.0.98").body).root().str("session");
+    for (int i = 1; i <= 25; ++i) check(wake("100.64.0.98", viewer) == 400, "wake request of a viewer " + std::to_string(i));
     for (int i = 1; i <= 20; ++i) check(wake("100.64.0.98") == 400, "wake request " + std::to_string(i));
     check(wake("100.64.0.98") == 429, "wake request 21 waits");
+    check(wake("100.64.0.98", token) == 429, "wake request with the token of another device waits");
+    check(wake("100.64.0.98", viewer) == 400, "wake request of a viewer after that");
     check(wake("100.64.0.99") == 400, "wake request from another device");
     local = true;
-    check(wake("100.64.0.98", "Origin: http://win.ts.net:7443\r\n") == 400, "wake request from this PC");
+    check(wake("100.64.0.98", {}, "Origin: http://win.ts.net:7443\r\n") == 400, "wake request from this PC");
     local = false;
 
     // The password changes while the body of an accepted request is still on its way.
