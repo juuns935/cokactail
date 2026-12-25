@@ -1,0 +1,68 @@
+name: Android Viewer
+
+on:
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'web/**'
+      - '.github/workflows/android.yml'
+  push:
+    branches:
+      - main
+      - juuns935/integration
+    paths:
+      - 'android/**'
+      - 'web/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
+
+      - name: Run page script tests
+        run: node --test android/viewer/src/test/js/*.test.mjs
+
+      - name: Run unit tests
+        working-directory: android
+        run: ./gradlew --no-daemon :viewer:testDebugUnitTest
+
+      - name: Build and lint the debug APK
+        working-directory: android
+        run: ./gradlew --no-daemon :viewer:assembleDebug :viewer:lintDebug
+
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cokacremote-viewer-debug
+          path: android/viewer/build/outputs/apk/debug/viewer-debug.apk
+          if-no-files-found: error
+
+      - name: Upload reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-reports
+          path: android/viewer/build/reports
