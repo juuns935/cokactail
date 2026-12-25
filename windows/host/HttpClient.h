@@ -14,8 +14,8 @@ struct RequestOptions {
     bool secure = false;
     bool followRedirects = false;
     size_t maxBytes = 2 * 1024 * 1024;
-    // Gives up on a reply after this long however slowly bytes keep arriving; 0 for no limit.
-    // The timeouts given to the session only end one that goes quiet.
+    // Ends the whole exchange after this long however slowly bytes keep arriving; 0 for no
+    // limit. The timeouts given to the session only end one that goes quiet.
     uint32_t deadlineMs = 0;
     const wchar_t* responseHeaderName = nullptr;
     std::function<bool()> shouldCancel = nullptr;

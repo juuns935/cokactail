@@ -2,7 +2,6 @@
 #include "WinFs.h"
 #include <windows.h>
 #include <winhttp.h>
-#include <algorithm>
 #include <memory>
 
 namespace tv::http {
@@ -43,15 +42,85 @@ CrackedUrl crackUrl(const std::wstring& url) {
     return out;
 }
 
-HttpHandle openSession(const wchar_t* userAgent) {
+HttpHandle openSession(const wchar_t* userAgent, DWORD flags = 0) {
     HINTERNET h = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, flags);
     if (!h) {
         h = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+                        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, flags);
     }
     return HttpHandle(h, WinHttpCloseHandle);
 }
+
+// One request of an asynchronous session, waited for step by step. Only in that mode does
+// WinHTTP let a request be closed, and so ended, while a step is under way.
+class Exchange {
+public:
+    explicit Exchange(HINTERNET request) : request_(request) {
+        if (!request_) { error_ = GetLastError(); return; }
+        done_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        closed_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        DWORD_PTR self = context();
+        watched_ = done_ && closed_ &&
+                   WinHttpSetOption(request_, WINHTTP_OPTION_CONTEXT_VALUE, &self, sizeof(self)) &&
+                   WinHttpSetStatusCallback(request_, onStatus,
+                                            WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES,
+                                            0) != WINHTTP_INVALID_STATUS_CALLBACK;
+        if (!watched_) error_ = GetLastError();
+    }
+    // WinHTTP may use this object and the read buffer until it reports the handle closed.
+    ~Exchange() {
+        if (request_) WinHttpCloseHandle(request_);
+        if (watched_) WaitForSingleObject(closed_, INFINITE);
+        if (done_) CloseHandle(done_);
+        if (closed_) CloseHandle(closed_);
+    }
+    Exchange(const Exchange&) = delete;
+    Exchange& operator=(const Exchange&) = delete;
+
+    explicit operator bool() const { return watched_; }
+    HINTERNET get() const { return request_; }
+    DWORD_PTR context() const { return reinterpret_cast<DWORD_PTR>(this); }
+    DWORD error() const { return error_; }
+    DWORD bytesRead() const { return bytesRead_; }
+
+    // Waits for the step whose call returned `started`; `deadline` is a tick count, 0 for none.
+    bool finish(BOOL started, uint64_t deadline) {
+        if (!started) { error_ = GetLastError(); return false; }
+        const uint64_t now = GetTickCount64();
+        const DWORD wait = !deadline ? INFINITE : now < deadline ? static_cast<DWORD>(deadline - now) : 0;
+        error_ = WaitForSingleObject(done_, wait) == WAIT_OBJECT_0 ? failure_ : ERROR_WINHTTP_TIMEOUT;
+        return error_ == 0;
+    }
+
+private:
+    static void CALLBACK onStatus(HINTERNET, DWORD_PTR context, DWORD status, LPVOID info, DWORD length) {
+        auto* self = reinterpret_cast<Exchange*>(context);
+        if (!self) return;
+        switch (status) {
+        case WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING:
+            SetEvent(self->closed_);
+            return;
+        case WINHTTP_CALLBACK_STATUS_READ_COMPLETE:
+            self->bytesRead_ = length;
+            break;
+        case WINHTTP_CALLBACK_STATUS_REQUEST_ERROR:
+            self->failure_ = static_cast<WINHTTP_ASYNC_RESULT*>(info)->dwError;
+            break;
+        case WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE:
+        case WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE:
+            break;
+        default:
+            return;
+        }
+        SetEvent(self->done_);
+    }
+
+    HINTERNET request_ = nullptr;
+    HANDLE done_ = nullptr, closed_ = nullptr;
+    bool watched_ = false;
+    DWORD error_ = 0, failure_ = 0, bytesRead_ = 0;
+};
 
 bool openGetRequest(const std::wstring& url,
                     const wchar_t* userAgent,
@@ -145,12 +214,12 @@ ClientResponse Connection::send(const RequestOptions& opts) const {
         return res;
     }
     DWORD flags = opts.secure ? WINHTTP_FLAG_SECURE : 0;
-    const uint64_t deadline = opts.deadlineMs ? GetTickCount64() + opts.deadlineMs : UINT64_MAX;
-    HttpHandle req(WinHttpOpenRequest(conn_, opts.method, opts.path, nullptr,
-                                      WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags),
-                   WinHttpCloseHandle);
+    const uint64_t deadline = opts.deadlineMs ? GetTickCount64() + opts.deadlineMs : 0;
+    char buf[8192]; // before `req`, which waits until WinHTTP is done with it
+    Exchange req(WinHttpOpenRequest(conn_, opts.method, opts.path, nullptr,
+                                    WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags));
     if (!req) {
-        res.winHttpError = GetLastError();
+        res.winHttpError = req.error();
         return res;
     }
     DWORD redirects = opts.followRedirects ? WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP
@@ -159,19 +228,13 @@ ClientResponse Connection::send(const RequestOptions& opts) const {
         res.winHttpError = GetLastError();
         return res;
     }
-    // Limits all response headers together, however slowly they arrive.
-    DWORD headerMs = opts.deadlineMs;
-    if (headerMs && !WinHttpSetOption(req.get(), WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, &headerMs, sizeof(headerMs))) {
-        res.winHttpError = GetLastError();
-        return res;
-    }
     const DWORD bodyLen = static_cast<DWORD>(opts.body.size());
     void* bodyPtr = bodyLen > 0 ? const_cast<char*>(opts.body.data()) : WINHTTP_NO_REQUEST_DATA;
     const wchar_t* hdrs = (opts.headers && opts.headers[0]) ? opts.headers : WINHTTP_NO_ADDITIONAL_HEADERS;
     const DWORD hdrLen = (opts.headers && opts.headers[0]) ? DWORD(-1) : 0;
-    if (!WinHttpSendRequest(req.get(), hdrs, hdrLen, bodyPtr, bodyLen, bodyLen, 0) ||
-        !WinHttpReceiveResponse(req.get(), nullptr)) {
-        res.winHttpError = GetLastError();
+    if (!req.finish(WinHttpSendRequest(req.get(), hdrs, hdrLen, bodyPtr, bodyLen, bodyLen, req.context()), deadline) ||
+        !req.finish(WinHttpReceiveResponse(req.get(), nullptr), deadline)) {
+        res.winHttpError = req.error();
         return res;
     }
     DWORD status = 0, sz = sizeof(status);
@@ -189,26 +252,15 @@ ClientResponse Connection::send(const RequestOptions& opts) const {
             res.responseHeader = hdrBuf;
         }
     }
-    char buf[8192];
-    DWORD count = 0;
     for (;;) {
         if (opts.shouldCancel && opts.shouldCancel()) {
             return res;
         }
-        if (GetTickCount64() >= deadline) {
-            res.winHttpError = ERROR_WINHTTP_TIMEOUT;
+        if (!req.finish(WinHttpReadData(req.get(), buf, sizeof(buf), nullptr), deadline)) {
+            res.winHttpError = req.error();
             return res;
         }
-        // Reading only what has arrived keeps a trickle from holding one read past the deadline.
-        if (!WinHttpQueryDataAvailable(req.get(), &count)) {
-            res.winHttpError = GetLastError();
-            return res;
-        }
-        if (count == 0) break;
-        if (!WinHttpReadData(req.get(), buf, std::min<DWORD>(count, sizeof(buf)), &count)) {
-            res.winHttpError = GetLastError();
-            return res;
-        }
+        const DWORD count = req.bytesRead();
         if (count == 0) break;
         if (res.body.size() + count > opts.maxBytes) {
             res.truncated = true;
@@ -228,9 +280,9 @@ Session::Session(bool noProxy,
                  int recvTimeoutMs,
                  const wchar_t* userAgent) {
     if (noProxy) {
-        session_ = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
+        session_ = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, WINHTTP_FLAG_ASYNC);
     } else {
-        auto h = openSession(userAgent);
+        auto h = openSession(userAgent, WINHTTP_FLAG_ASYNC);
         session_ = h.release();
     }
     if (session_) {
@@ -271,7 +323,7 @@ Connection connectDirect(const wchar_t* host,
                          int recvTimeoutMs,
                          const wchar_t* userAgent) {
     Connection c;
-    HINTERNET s = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
+    HINTERNET s = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, WINHTTP_FLAG_ASYNC);
     if (!s) {
         c.lastError_ = GetLastError();
         return c;
