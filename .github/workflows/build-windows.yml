@@ -163,7 +163,8 @@ jobs:
           python windows/tests/verify_packaged_release.py "dist/$name-setup.exe" "dist/$name.zip"
           if ($LASTEXITCODE -ne 0) { throw 'The packages do not hold the built files' }
           $sums = Get-ChildItem dist -File | ForEach-Object { "$((Get-FileHash $_).Hash.ToLower())  $($_.Name)" }
-          $sums | Tee-Object dist/SHA256SUMS.txt
+          $sums
+          [IO.File]::WriteAllText("$PWD/dist/SHA256SUMS.txt", ($sums -join "`n") + "`n")
 
       - name: Install, update and remove it
         shell: pwsh
