@@ -1,6 +1,6 @@
 import { localizeError, localizeUnexpectedResponse } from './i18n.js';
 
-const CLIENT_ID_KEY = 'tailremote.clientId';
+const CLIENT_ID_KEY = 'cokacremote.clientId';
 const CLIENT_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
 let cachedClientId = '';
 

@@ -191,8 +191,8 @@ export function initOverlay({
   load,
 } = {}) {
   let hostUpdating = false;
-  let completedUpdateVersion = sessionStorage.getItem('tailremote-updated-version');
-  sessionStorage.removeItem('tailremote-updated-version');
+  let completedUpdateVersion = sessionStorage.getItem('cokacremote-updated-version');
+  sessionStorage.removeItem('cokacremote-updated-version');
   let updatePollTimer;
   let updatePollGeneration = 0;
   let hudTimer;
@@ -262,7 +262,7 @@ export function initOverlay({
       hostUpdating = false;
       ++updatePollGeneration;
       clearTimeout(updatePollTimer);
-      sessionStorage.removeItem('tailremote-updated-version');
+      sessionStorage.removeItem('cokacremote-updated-version');
       completedUpdateVersion = null;
       const session = getCurrent();
       if (session?.pc.connectionState === 'connected') {
@@ -278,7 +278,7 @@ export function initOverlay({
     }
     if (update?.state !== 'installing' || hostUpdating) return;
     panels.closePanel();
-    sessionStorage.setItem('tailremote-updated-version', update.available || '');
+    sessionStorage.setItem('cokacremote-updated-version', update.available || '');
     showConnection(t('update.reconnectingTitle', { version: update.available || '' }));
     hostUpdating = true;
     $('connectionSub').textContent = t('update.reconnectingSub');
@@ -520,9 +520,9 @@ export function initOverlay({
     if (rtcStats) statusParts.push(rtcStats);
     const status = redactToken(statusParts.join(', '));
     if (isZh) {
-      return `参考 https://tailremote.com/SKILL.md 排查以下问题：\n平台: ${platform}\n版本: ${version}\n场景: ${ctx}\n错误: ${err}\n状态: ${status}`;
+      return `参考 https://github.com/kstost/cokactail/blob/main/SKILL.md 排查以下问题：\n平台: ${platform}\n版本: ${version}\n场景: ${ctx}\n错误: ${err}\n状态: ${status}`;
     }
-    return `Troubleshoot this issue using https://tailremote.com/SKILL.md:\nPlatform: ${platform}\nVersion: ${version}\nContext: ${ctx}\nError: ${err}\nStatus: ${status}`;
+    return `Troubleshoot this issue using https://github.com/kstost/cokactail/blob/main/SKILL.md:\nPlatform: ${platform}\nVersion: ${version}\nContext: ${ctx}\nError: ${err}\nStatus: ${status}`;
   }
 
   const showConnection = (title, failed = false, aiDiag = null) => {

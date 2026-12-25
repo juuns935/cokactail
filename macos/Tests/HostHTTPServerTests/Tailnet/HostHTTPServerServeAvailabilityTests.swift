@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import TailRemote
+@testable import CokacRemote
 
 final class HostHTTPServerServeAvailabilityTests: XCTestCase {
     private var root: URL!
@@ -14,7 +14,7 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
 
     override func setUp() async throws {
         root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("TailRemote-serve-avail-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("CokacRemote-serve-avail-\(UUID().uuidString)", isDirectory: true)
         let webRoot = root.appendingPathComponent("Web", isDirectory: true)
         try FileManager.default.createDirectory(at: webRoot, withIntermediateDirectories: true)
         try Data("<!doctype html><title>Serve Test</title>".utf8)
@@ -72,7 +72,7 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
             fields["Host"] = "127.0.0.1:\(port)"
         }
         if !fields.keys.contains(where: { $0.lowercased() == "x-forwarded-for" }) &&
-            !fields.keys.contains(where: { $0.lowercased() == "x-tailremote-local" }) &&
+            !fields.keys.contains(where: { $0.lowercased() == "x-cokacremote-local" }) &&
             fields.first(where: { $0.key.lowercased() == "host" })?.value == "127.0.0.1:\(port)" {
             fields[LocalKeyStore.headerName] = server.localKey
         }
@@ -152,7 +152,7 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
         for path in ["/api/offer", "/api/files/upload"] {
             let missingOrigin = try send(path, method: "POST", headers: serveHeaders(), body: Data("{}".utf8))
             XCTAssertEqual(missingOrigin.status, 403, "Missing Origin on \(path)")
-            XCTAssertEqual(missingOrigin.json["error"] as? String, "Open this action from TailRemote.")
+            XCTAssertEqual(missingOrigin.json["error"] as? String, "Open this action from CokacRemote.")
 
             let badOrigin = try send(
                 path,
@@ -161,7 +161,7 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
                 body: Data("{}".utf8)
             )
             XCTAssertEqual(badOrigin.status, 403, "Mismatched Origin on \(path)")
-            XCTAssertEqual(badOrigin.json["error"] as? String, "Open this action from TailRemote.")
+            XCTAssertEqual(badOrigin.json["error"] as? String, "Open this action from CokacRemote.")
         }
 
         // Local loopback remains 200.
