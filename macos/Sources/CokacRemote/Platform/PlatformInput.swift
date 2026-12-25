@@ -542,8 +542,10 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
             return true
         }
         let commandOption = 4 | 8
+        // Without the bits that tell a left modifier from a right one (the lower 16).
+        let held = flags(fromBits: modifiers).intersection(CGEventFlags(rawValue: 0xFFFF_0000))
         guard down, !isRepeat, modifiers & commandOption == commandOption, !keysDown.contains(Self.escapeKeyCode),
-              postSystemKey(Self.escapeKeyCode, true, flags(fromBits: modifiers)) else { return false }
+              postSystemKey(Self.escapeKeyCode, true, held) else { return false }
         forceQuitDown = true
         return true
     }
