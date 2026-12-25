@@ -4,7 +4,7 @@
     <string name="address_hint">Host address, such as my-mac.tailnet.ts.net</string>
     <string name="connect">Connect</string>
     <string name="layout_label">Layout</string>
-    <string name="layout_auto">Automatic: desktop with a mouse or trackpad attached</string>
+    <string name="layout_auto">Automatic: desktop with a keyboard and a mouse or trackpad</string>
     <string name="layout_touch">Touch</string>
     <string name="layout_desktop">Desktop</string>
     <string name="capture_keys">Send system shortcuts to the remote desktop</string>

@@ -8,7 +8,7 @@ tab cannot do on a tablet.
 |---|---|---|
 | With a keyboard and trackpad attached | Stays in the touch layout | Opens the desktop layout, and typing goes to the host as keys |
 | `Meta+Tab`, `Alt+Tab`, `Meta` | Only in Chrome's full screen, Android 16 QPR2 or later | While the remote screen is in front, Android 16 QPR2 or later |
-| Korean/English key, Mac host | Does nothing | Sent as Caps Lock |
+| Korean/English key, Mac host | Does nothing | Sent as Caps Lock, if the tablet lets it through |
 | Address | Typed or bookmarked | The last five are kept |
 
 It needs Android 13 or later, [Tailscale](https://tailscale.com) signed in on the tablet, and a
@@ -22,16 +22,22 @@ host with its password set.
 3. Enter the host's password. The app does not store it, so the host asks again each time you
    connect, and after the app has been in the background for a few minutes.
 
+The first time, Android explains how to leave full screen. Keys reach the host once you confirm that note.
+
 To disconnect, use the back gesture and confirm.
 
-**Layout.** *Automatic* opens the desktop layout if a mouse or trackpad is attached when you connect.
-Attaching one later changes nothing until the next connection.
+**Layout.** *Automatic* opens the desktop layout if a keyboard and a mouse or trackpad are attached when
+you connect. Attaching them later changes nothing until the next connection. The desktop layout has no
+on-screen keyboard.
 
 **Command keys for a Mac.** If the tablet keeps the `Meta` key for itself, turn on *Swap Ctrl / Cmd* in
-the viewer's settings panel, which the desktop layout offers: `Ctrl+C` then arrives as `⌘C`.
+the viewer's settings panel, under *Advanced*: `Ctrl+C` then arrives as `⌘C`. Only the desktop layout
+offers it.
 
 **Korean/English key.** A Mac has no such key, so it is sent as Caps Lock. The Mac switches its input
-source on it if "Use the Caps Lock key to switch to and from ABC" is on in its keyboard settings.
+source on it if "Use the Caps Lock key to switch to and from ABC" is on in its keyboard settings. On
+some keyboards the key is one that Android uses to switch its own keyboard language; then it reaches the
+app only while system shortcuts go to the host. Caps Lock itself always works.
 
 ## Known limits
 

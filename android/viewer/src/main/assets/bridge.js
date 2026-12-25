@@ -17,26 +17,34 @@
   }
 
   // A WebView has no permission prompt for the clipboard and refuses scripted reads.
-  let lastRead = 0;
-  const reads = new Map();
+  // The app answers each request with a text, or with null if it could not do it.
+  let lastRequest = 0;
+  const requests = new Map();
+  const ask = (type, content) => new Promise((resolve, reject) => {
+    const id = ++lastRequest;
+    requests.set(id, { resolve, reject });
+    send({ type, id, ...content });
+  });
   app.onmessage = (event) => {
     const { id, text } = JSON.parse(event.data);
-    const read = reads.get(id);
-    reads.delete(id);
-    if (typeof text === 'string') read?.resolve(text);
-    else read?.reject(new DOMException('The remote screen is not in front', 'NotAllowedError'));
+    const request = requests.get(id);
+    requests.delete(id);
+    if (typeof text === 'string') request?.resolve(text);
+    else request?.reject(new DOMException('The tablet did not allow it', 'NotAllowedError'));
   };
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
     value: {
-      async writeText(text) { send({ type: 'clipboardWrite', text: String(text) }); },
-      readText: () => new Promise((resolve, reject) => {
-        const id = ++lastRead;
-        reads.set(id, { resolve, reject });
-        send({ type: 'clipboardRead', id });
-      }),
+      writeText: (text) => ask('clipboardWrite', { text: String(text) }).then(() => {}),
+      readText: () => ask('clipboardRead'),
     },
   });
+
+  // There are no tabs here: such a link would replace this page, and with it the session.
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest?.('a[target="_blank"]');
+    if (link?.origin === location.origin) event.preventDefault();
+  }, true);
 
   let platform = null;
   let reported = '';

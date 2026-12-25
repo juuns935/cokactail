@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent">
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
 
     <ScrollView
         android:id="@+id/form"
@@ -13,105 +11,100 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center"
+            android:gravity="center_vertical"
             android:orientation="vertical"
-            android:padding="24dp">
+            android:paddingHorizontal="@dimen/form_side"
+            android:paddingVertical="24dp">
 
-            <LinearLayout
-                android:layout_width="480dp"
+            <TextView
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:orientation="vertical">
+                android:layout_marginBottom="16dp"
+                android:accessibilityHeading="true"
+                android:text="@string/app_name"
+                android:textAppearance="@android:style/TextAppearance.DeviceDefault.Large" />
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginBottom="16dp"
-                    android:accessibilityHeading="true"
-                    android:text="@string/app_name"
-                    android:textAppearance="@android:style/TextAppearance.DeviceDefault.Large" />
+            <AutoCompleteTextView
+                android:id="@+id/address"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:completionThreshold="1"
+                android:hint="@string/address_hint"
+                android:imeOptions="actionGo"
+                android:importantForAutofill="no"
+                android:inputType="textUri"
+                android:minHeight="48dp"
+                android:selectAllOnFocus="true" />
 
-                <AutoCompleteTextView
-                    android:id="@+id/address"
+            <TextView
+                android:id="@+id/message"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:accessibilityLiveRegion="polite"
+                android:textColor="?android:attr/colorError"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/connect"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/connect" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:text="@string/layout_label" />
+
+            <RadioGroup
+                android:id="@+id/layout_choice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <RadioButton
+                    android:id="@+id/layout_auto"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:completionThreshold="1"
-                    android:hint="@string/address_hint"
-                    android:imeOptions="actionGo"
-                    android:importantForAutofill="no"
-                    android:inputType="textUri"
                     android:minHeight="48dp"
-                    android:selectAllOnFocus="true" />
+                    android:text="@string/layout_auto" />
 
-                <TextView
-                    android:id="@+id/message"
+                <RadioButton
+                    android:id="@+id/layout_touch"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:accessibilityLiveRegion="polite"
-                    android:textColor="?android:attr/colorError"
-                    android:visibility="gone" />
-
-                <Button
-                    android:id="@+id/connect"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="@string/connect" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="24dp"
-                    android:text="@string/layout_label" />
-
-                <RadioGroup
-                    android:id="@+id/layout_choice"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <RadioButton
-                        android:id="@+id/layout_auto"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:minHeight="48dp"
-                        android:text="@string/layout_auto" />
-
-                    <RadioButton
-                        android:id="@+id/layout_touch"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:minHeight="48dp"
-                        android:text="@string/layout_touch" />
-
-                    <RadioButton
-                        android:id="@+id/layout_desktop"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:minHeight="48dp"
-                        android:text="@string/layout_desktop" />
-                </RadioGroup>
-
-                <CheckBox
-                    android:id="@+id/capture_keys"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
                     android:minHeight="48dp"
-                    android:text="@string/capture_keys" />
+                    android:text="@string/layout_touch" />
 
-                <TextView
-                    android:id="@+id/capture_keys_note"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content" />
-
-                <TextView
+                <RadioButton
+                    android:id="@+id/layout_desktop"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="24dp"
-                    android:autoLink="web"
                     android:minHeight="48dp"
-                    android:text="@string/source" />
-            </LinearLayout>
+                    android:text="@string/layout_desktop" />
+            </RadioGroup>
+
+            <CheckBox
+                android:id="@+id/capture_keys"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:minHeight="48dp"
+                android:text="@string/capture_keys" />
+
+            <TextView
+                android:id="@+id/capture_keys_note"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:autoLink="web"
+                android:minHeight="48dp"
+                android:text="@string/source" />
         </LinearLayout>
     </ScrollView>
 
@@ -121,4 +114,4 @@
         android:layout_height="match_parent"
         android:background="@android:color/black"
         android:visibility="gone" />
-</FrameLayout>
+</merge>

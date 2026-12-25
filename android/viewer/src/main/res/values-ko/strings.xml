@@ -3,7 +3,7 @@
     <string name="address_hint">호스트 주소 (예: my-mac.tailnet.ts.net)</string>
     <string name="connect">연결</string>
     <string name="layout_label">화면 방식</string>
-    <string name="layout_auto">자동: 마우스나 트랙패드가 있으면 데스크톱</string>
+    <string name="layout_auto">자동: 키보드와 마우스(트랙패드)가 있으면 데스크톱</string>
     <string name="layout_touch">터치</string>
     <string name="layout_desktop">데스크톱</string>
     <string name="capture_keys">시스템 단축키도 원격으로 보내기</string>

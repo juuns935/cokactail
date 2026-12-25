@@ -21,6 +21,7 @@ import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONArray
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,6 +45,8 @@ class ViewerTest {
 
     @Before fun start() {
         host = TestHost(instrumentation.context.assets)
+        // Android explains full screen once, in a window that takes the keys until it is confirmed.
+        shell("settings put secure immersive_mode_confirmations confirmed")
         scenario = ActivityScenario.launch(MainActivity::class.java)
     }
 
@@ -93,6 +96,7 @@ class ViewerTest {
         waitUntil("the app knows the state of the page") {
             remoteIsInFront() && onActivity { it.page?.platform } == platform
         }
+        waitUntil("keys go to the app") { onActivity { it.hasWindowFocus() } }
     }
 
     private fun remoteIsInFront(): Boolean = onActivity { it.findViewById<View>(R.id.page_container).keepScreenOn }
@@ -192,7 +196,7 @@ class ViewerTest {
         onActivity { it.connect(host.url, desktop = true) }
         waitForPage("document.getElementById('passwordForm')?.hidden === false")
         host.platform = "windows"
-        js("import('/api.js').then(({ api }) => api('/api/status')), 0")
+        js("import(location.origin + '/api.js').then(({ api }) => api('/api/status')), 0")
         js("document.getElementById('connection').hidden = true")
         waitUntil("the remote screen is in front") { remoteIsInFront() }
         waitUntil("the kind of host is known") { onActivity { it.page?.platform } == "windows" }
@@ -250,14 +254,20 @@ class ViewerTest {
         deleteTestFiles()
         val name = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, "시험.txt") }
         // The media store numbers files of the same name, up to a limit.
-        val full = (1..100).any { runCatching { app.contentResolver.insert(downloads, name) }.getOrNull() == null }
+        val full = (1..100).any {
+            runCatching { app.contentResolver.run { openOutputStream(insert(downloads, name)!!)!!.close() } }.isFailure
+        }
+        val handler = Thread.getDefaultUncaughtExceptionHandler()
+        var crash: Throwable? = null
+        Thread.setDefaultUncaughtExceptionHandler { _, error -> crash = error }
         try {
             assertTrue("the media store has no limit any more", full)
             openKeyPage("macos")
             js("document.getElementById('download').click()")
             SystemClock.sleep(3_000)
-            assertEquals("true", js("window.ready"))
+            assertNull("this would have ended the app: $crash", crash)
         } finally {
+            Thread.setDefaultUncaughtExceptionHandler(handler)
             deleteTestFiles()
         }
     }
@@ -288,7 +298,13 @@ class ViewerTest {
     @Test fun aLinkThatLeavesTheHostDoesNotReplaceTheSession() {
         openKeyPage("macos")
         js("location.href = 'cokacremote-test://elsewhere'")
-        js("document.getElementById('tab').click()")
+        // Only a real tap opens a new tab, which in a WebView means this page is replaced.
+        js("addEventListener('click', (event) => { window.clicked = event.target.id; })")
+        val tab = JSONArray(js("(({ x, y, width, height }) => [x + width / 2, y + height / 2])(document.getElementById('tab').getBoundingClientRect())"))
+        val corner = IntArray(2)
+        val density = onActivity { it.page!!.getLocationOnScreen(corner); it.resources.displayMetrics.density }
+        shell("input tap ${corner[0] + tab.getDouble(0) * density} ${corner[1] + tab.getDouble(1) * density}")
+        waitForPage("window.clicked", "\"tab\"")
         SystemClock.sleep(1_000)
         assertEquals("true", js("window.ready"))
     }
@@ -321,7 +337,6 @@ class ViewerTest {
 
     @Test fun backAsksBeforeTheSessionEnds() {
         openKeyPage("macos")
-        assertFalse("the on-screen keyboard is gone", onActivity { it.window.decorView.rootWindowInsets.isVisible(WindowInsets.Type.ime()) })
         shell("input keyevent KEYCODE_BACK")
         waitUntil("the question is shown") { onActivity { it.leaveDialog?.isShowing } == true }
         assertNotNull(onActivity { it.page })

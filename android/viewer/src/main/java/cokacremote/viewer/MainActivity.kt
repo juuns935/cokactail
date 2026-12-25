@@ -63,9 +63,13 @@ class MainActivity : Activity(), HostPage.Listener {
         findViewById<TextView>(R.id.capture_keys_note)
             .setText(if (CAN_CAPTURE_KEYS) R.string.capture_keys_note else R.string.capture_keys_unavailable)
 
-        // The page makes room for the on-screen keyboard; everything else is drawn over.
+        // Full screen leaves only the on-screen keyboard to make room for. In a window or a
+        // split screen Android keeps its bars, which would cover the edges of the page.
         container.setOnApplyWindowInsetsListener { view, insets ->
-            view.setPadding(0, 0, 0, insets.getInsets(WindowInsets.Type.ime()).bottom)
+            val taken = insets.getInsets(
+                WindowInsets.Type.ime() or WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+            )
+            view.setPadding(taken.left, taken.top, taken.right, taken.bottom)
             WindowInsets.CONSUMED
         }
     }
@@ -95,11 +99,13 @@ class MainActivity : Activity(), HostPage.Listener {
     private fun wantsDesktop(): Boolean = when (layoutChoice.checkedRadioButtonId) {
         R.id.layout_touch -> false
         R.id.layout_desktop -> true
-        // Some tablets list a built-in mouse that is not there, so a mouse has to be external.
-        else -> InputDevice.getDeviceIds().any { id ->
-            InputDevice.getDevice(id)?.run {
-                supportsSource(InputDevice.SOURCE_TOUCHPAD) || isExternal && supportsSource(InputDevice.SOURCE_MOUSE)
-            } == true
+        else -> {
+            // The desktop layout has no on-screen keyboard, so a mouse alone is not enough. Some
+            // tablets list a built-in mouse that is not there, so a mouse has to be external.
+            val devices = InputDevice.getDeviceIds().toList().mapNotNull(InputDevice::getDevice).filterNot { it.isVirtual }
+            devices.any { it.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC } && devices.any {
+                it.supportsSource(InputDevice.SOURCE_TOUCHPAD) || it.isExternal && it.supportsSource(InputDevice.SOURCE_MOUSE)
+            }
         }
     }
 

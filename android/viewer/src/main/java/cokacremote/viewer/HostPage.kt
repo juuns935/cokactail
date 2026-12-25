@@ -94,16 +94,21 @@ internal class HostPage(
                 remote = message.getBoolean("remote")
                 listener?.onRemoteShown(remote)
             }
-            "clipboardWrite" -> try {
-                clipboard.setPrimaryClip(ClipData.newPlainText(null, message.getString("text")))
-            } catch (_: RuntimeException) {
-                // Android passes the clipboard between processes, about 1 MB at most.
-                Toast.makeText(context, R.string.clipboard_too_large, Toast.LENGTH_LONG).show()
-            }
-            "clipboardRead" -> reply.postMessage(
-                JSONObject().put("id", message.getInt("id")).put("text", clipboardText() ?: JSONObject.NULL).toString(),
-            )
+            "clipboardWrite" -> answer(message, reply, if (copy(message.getString("text"))) "" else null)
+            "clipboardRead" -> answer(message, reply, clipboardText())
         }
+    }
+
+    private fun answer(request: JSONObject, reply: JavaScriptReplyProxy, text: String?) =
+        reply.postMessage(JSONObject().put("id", request.getInt("id")).put("text", text ?: JSONObject.NULL).toString())
+
+    private fun copy(text: String): Boolean = try {
+        clipboard.setPrimaryClip(ClipData.newPlainText(null, text))
+        true
+    } catch (_: RuntimeException) {
+        // Android passes the clipboard between processes, about 1 MB at most.
+        Toast.makeText(context, R.string.clipboard_too_large, Toast.LENGTH_LONG).show()
+        false
     }
 
     /** What was copied in other apps stays on the tablet while the remote screen is not in front. */
