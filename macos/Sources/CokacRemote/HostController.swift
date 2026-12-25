@@ -35,6 +35,8 @@ final class HostController {
     private var directUpdating = false
     private var directWaiters: [@MainActor () -> Void] = []
     var restoreTask: Task<Void, Never>?
+    /// The wake requests of the last minute that came without the password.
+    var openWakes: [(caller: String, at: TimeInterval)] = []
     private var restoreTaskID: UInt64 = 0
     var displayRestoreDelay: Duration = .seconds(3)
     lazy var media: MediaEngine = {
