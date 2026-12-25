@@ -56,8 +56,9 @@ jobs:
       - name: Upload the debug APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cokacremote-viewer-debug
           path: android/viewer/build/outputs/apk/debug/viewer-debug.apk
+          # The APK itself, not a zip of it, so a tablet can download and open it.
+          archive: false
           if-no-files-found: error
 
       - name: Upload reports

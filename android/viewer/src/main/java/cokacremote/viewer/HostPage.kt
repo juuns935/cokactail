@@ -46,8 +46,9 @@ internal fun desktopUserAgent(userAgent: String): String = userAgent
 /**
  * The web viewer that a host serves, kept to that host. The page does the work (sign-in,
  * picture, input, files); this adds what a page cannot do for itself on a tablet.
+ * Check [isSupported] before making one.
  */
-@SuppressLint("SetJavaScriptEnabled", "ViewConstructor")
+@SuppressLint("SetJavaScriptEnabled", "ViewConstructor", "RequiresFeature")
 internal class HostPage(
     context: Context,
     private val url: String,
@@ -78,13 +79,11 @@ internal class HostPage(
         setDownloadListener { link, _, contentDisposition, _, _ ->
             if (originOf(link) == origin) saveDownload(context, link, contentDisposition)
         }
-        if (isSupported()) {
-            WebViewCompat.addWebMessageListener(this, "cokacAndroid", setOf(origin)) { _, message, _, isMainFrame, reply ->
-                if (isMainFrame) onMessage(JSONObject(message.data.orEmpty()), reply)
-            }
-            val script = context.assets.open("bridge.js").bufferedReader().use { it.readText() }
-            WebViewCompat.addDocumentStartJavaScript(this, "($script)($desktop)", setOf(origin))
+        WebViewCompat.addWebMessageListener(this, "cokacAndroid", setOf(origin)) { _, message, _, isMainFrame, reply ->
+            if (isMainFrame) onMessage(JSONObject(message.data.orEmpty()), reply)
         }
+        val script = context.assets.open("bridge.js").bufferedReader().use { it.readText() }
+        WebViewCompat.addDocumentStartJavaScript(this, "($script)($desktop)", setOf(origin))
         loadUrl(url)
     }
 

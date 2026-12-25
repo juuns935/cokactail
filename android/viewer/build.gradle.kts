@@ -23,7 +23,7 @@ android {
 
     // The tests open the repository's own web viewer, so a change there that breaks this
     // app fails here.
-    sourceSets["androidTest"].assets.srcDir("../../web")
+    sourceSets["androidTest"].assets.directories += "../../web"
 }
 
 dependencies {

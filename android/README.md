@@ -1,0 +1,72 @@
+# CokacRemote Viewer for Android
+
+Controls a computer that runs a CokacRemote host from an Android tablet. The app shows the web
+viewer that the host itself serves, so it follows the host's version, and adds what a browser
+tab cannot do on a tablet.
+
+| | Browser on the tablet | This app |
+|---|---|---|
+| With a keyboard and trackpad attached | Stays in the touch layout | Opens the desktop layout, and typing goes to the host as keys |
+| `Meta+Tab`, `Alt+Tab`, `Meta` | Only in Chrome's full screen, Android 16 QPR2 or later | While the remote screen is in front, Android 16 QPR2 or later |
+| Korean/English key, Mac host | Does nothing | Sent as Caps Lock |
+| Address | Typed or bookmarked | The last five are kept |
+
+It needs Android 13 or later, [Tailscale](https://tailscale.com) signed in on the tablet, and a
+host with its password set.
+
+## Use
+
+1. Turn Tailscale on and open the app.
+2. Enter the host's address, for example `my-mac.your-tailnet.ts.net`. `https://` and `:7443` can
+   be left out.
+3. Enter the host's password. The app does not store it, so the host asks again each time you
+   connect, and after the app has been in the background for a few minutes.
+
+To disconnect, use the back gesture and confirm.
+
+**Layout.** *Automatic* opens the desktop layout if a mouse or trackpad is attached when you connect.
+Attaching one later changes nothing until the next connection.
+
+**Command keys for a Mac.** If the tablet keeps the `Meta` key for itself, turn on *Swap Ctrl / Cmd* in
+the viewer's settings panel, which the desktop layout offers: `Ctrl+C` then arrives as `⌘C`.
+
+**Korean/English key.** A Mac has no such key, so it is sent as Caps Lock. The Mac switches its input
+source on it if "Use the Caps Lock key to switch to and from ABC" is on in its keyboard settings.
+
+## Known limits
+
+- Home, Recents, `Meta+H`, `Meta+Enter`, the window tiling shortcuts and the power button always
+  stay with the tablet.
+- While system shortcuts go to the host, Android shows a note whenever `Esc` is pressed and closes
+  the app when `Esc` is held. The check box on the first screen turns this off.
+- A download stops if the app is closed before it finishes.
+- Files can be received, but the web viewer has no button to choose a file to send.
+
+## Build
+
+The app has no native code, so it needs no NDK. With JDK 17 or 21 and the Android SDK:
+
+```sh
+cd android
+./gradlew :viewer:assembleDebug                     # viewer/build/outputs/apk/debug/viewer-debug.apk
+./gradlew :viewer:testDebugUnitTest :viewer:lintDebug
+./gradlew :viewer:connectedDebugAndroidTest         # needs a device or an emulator
+node --test viewer/src/test/js/*.test.mjs           # the script put into the page
+```
+
+The *Android Viewer* workflow does the same for each pull request, on tablet emulators with Android
+16 and 16 QPR2, and keeps the debug APK with its run.
+
+A debug APK is signed with a key made on the machine that built it. Android refuses to install one
+over another from a different machine: uninstall the old one first. A release needs one fixed key,
+which this repository does not have yet.
+
+The app's identity is set in one place, `viewerApplicationId` in `gradle.properties`.
+
+| File | Role |
+|---|---|
+| `HostAddress.kt` | What counts as a host's address, and the list of recent ones |
+| `HostPage.kt` | The page of one host: what may load, keys, clipboard |
+| `Downloads.kt` | Saves a file of the host to Downloads |
+| `MainActivity.kt` | The first screen, full screen, keyboard capture, errors |
+| `assets/bridge.js` | Runs in the page before the page's own scripts |
