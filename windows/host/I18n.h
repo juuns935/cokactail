@@ -69,7 +69,7 @@ enum class Key {
     UpdateCheckMenu,
     UpdateAvailableTitle,
     UpdateUpToDateTitle,
-    UpdateUpToDateBodyFmt, // "You're up to date! TailRemote {version} is the latest version."
+    UpdateUpToDateBodyFmt, // "You're up to date! CokacRemote {version} is the latest version."
     UpdateDownloading,
     UpdateVerifying,
     UpdateInstalling,
@@ -90,6 +90,7 @@ enum class Key {
     // Native Installer UI
     InstSubtitle,
     InstRemoteUnlockOpt,
+    InstRemoteUnlockNote,
     InstDesktopShortcutOpt,
     InstChangeFolder,
     InstPrivacyLink,

@@ -48,7 +48,8 @@ static std::vector<int> focusOrder() {
     std::vector<int> order{TabTailscale, TabDirect, WinMinBtn, WinCloseBtn, Copy, TsOpenConsole, TsGetTailscale,
                            TsCopyAiBtn, DirPortPill, DirToggle, DirCopyAiBtn, DirAddrCombo, DirCopyBtn, DirResetBtn};
     for (int id = FirstPeer; id < int(controls.size()); ++id) order.push_back(id);
-    order.insert(order.end(), {FooterVersion, RemoteUnlock, Login});
+    order.insert(order.end(), {FooterVersion, FooterPassword, RemoteUnlock, Login});
+    if (!kShowShareTabs) std::erase_if(order, [](int id) { return id == TabTailscale || id == TabDirect; });
     return order;
 }
 
@@ -99,7 +100,8 @@ void openTroubleshootingDocs() {
     else if (model.language == "fr") path = L"/fr/docs#troubleshooting";
     else if (model.language == "es") path = L"/es/docs#troubleshooting";
     else if (model.language == "pt") path = L"/pt/docs#troubleshooting";
-    std::wstring url = std::wstring(L"https://tailremote.com") + path;
+    (void)path; // the fork has one English guide
+    std::wstring url = L"https://github.com/juuns935/cokactail/blob/main/SKILL.md";
     openUrl(url);
 }
 
@@ -117,7 +119,7 @@ static int hitControl(POINT pt) {
 
 static LRESULT onCreate(HWND w) {
     window = w;
-    SetPropW(w, L"TailRemote.ApiPort", reinterpret_cast<HANDLE>(static_cast<uintptr_t>(panel::apiPort())));
+    SetPropW(w, L"CokacRemote.ApiPort", reinterpret_cast<HANDLE>(static_cast<uintptr_t>(panel::apiPort())));
     dpi = GetDpiForWindow(w);
     ensureD2D();
     colors();
@@ -417,13 +419,15 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
     case WM_TIMER:
         return handlePanelTimer(w, a);
     case WM_DESTROY:
-        RemovePropW(w, L"TailRemote.ApiPort");
+        RemovePropW(w, L"CokacRemote.ApiPort");
         for (UINT_PTR tid : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 11u, 12u, 13u, 14u})
             KillTimer(w, tid);
         if (portWindow && IsWindow(portWindow))
             DestroyWindow(portWindow);
         if (vddWindow && IsWindow(vddWindow))
             DestroyWindow(vddWindow);
+        if (dialogs.passwordWindow && IsWindow(dialogs.passwordWindow))
+            DestroyWindow(dialogs.passwordWindow);
         if (tooltipHwnd && IsWindow(tooltipHwnd))
             DestroyWindow(tooltipHwnd);
         tooltipHwnd = nullptr;
@@ -452,8 +456,8 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
         startupShowVddGuide = true;
 
     std::wstring mutexName = panel::isIsolated()
-        ? (L"Local\\TailRemote.NativePanel." + std::to_wstring(panel::apiPort()))
-        : L"Local\\TailRemote.NativePanel";
+        ? (L"Local\\CokacRemote.NativePanel." + std::to_wstring(panel::apiPort()))
+        : L"Local\\CokacRemote.NativePanel";
     HANDLE mutex = CreateMutexW(nullptr, FALSE, mutexName.c_str());
     if (!mutex)
         return 1;
@@ -487,6 +491,9 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
     wc.lpfnWndProc = vddProc;
     wc.lpszClassName = vddClass;
     RegisterClassW(&wc);
+    wc.lpfnWndProc = passwordProc;
+    wc.lpszClassName = passwordClass;
+    RegisterClassW(&wc);
     dpi = GetDpiForSystem();
     readScale();
     int frameX = GetSystemMetricsForDpi(SM_CXFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
@@ -496,7 +503,7 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
     RECT work{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     auto w = CreateWindowExW(
-        0, mainClass, L"TailRemote",
+        0, mainClass, L"CokacRemote",
         WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT, std::min<int>(initW, work.right - work.left),
         std::min<int>(initH, work.bottom - work.top), nullptr, nullptr, instance, nullptr);
@@ -536,6 +543,16 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
                 continue;
             }
         }
+        if (HWND pw = dialogs.passwordWindow; pw && (msg.hwnd == pw || IsChild(pw, msg.hwnd))) {
+            if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+                DestroyWindow(pw);
+                continue;
+            }
+            if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) {
+                applyPasswordFromPopover();
+                continue;
+            }
+        }
         if (vddWindow && (msg.hwnd == vddWindow || IsChild(vddWindow, msg.hwnd)) &&
             msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE && !vddBusy) {
             DestroyWindow(vddWindow);
@@ -547,6 +564,7 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
             continue;
         }
         if (!(portWindow && IsDialogMessageW(portWindow, &msg)) &&
+            !(dialogs.passwordWindow && IsDialogMessageW(dialogs.passwordWindow, &msg)) &&
             !(vddWindow && IsDialogMessageW(vddWindow, &msg))) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);

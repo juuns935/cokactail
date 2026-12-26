@@ -5,10 +5,11 @@ description: Autonomously install, configure networking, start, inspect, and tro
 
 # CokacRemote Agent Skill
 
-CokacRemote is an open-source (AGPL-3.0, `https://github.com/kstost/cokactail`) P2P remote desktop host for macOS (Apple Silicon, 13.0+). It is a fork of TailRemote by Lewis Orton (`https://github.com/LewisOrton/tailremote`) that adds a required remote password and works over Tailscale only. It has no auto-update. A signed, notarized build is attached to each release at `https://github.com/kstost/cokactail/releases`. **The host is macOS only**: there is no Windows or Linux host in this project (upstream TailRemote has them). The device that connects can be anything with a browser and Tailscale.
+CokacRemote is an open-source (AGPL-3.0, `https://github.com/kstost/cokactail`) P2P remote desktop host for macOS (Apple Silicon, 13.0+). It is a fork of TailRemote by Lewis Orton (`https://github.com/LewisOrton/tailremote`) that adds a required remote password and works over Tailscale only. It has no auto-update. A signed, notarized build is attached to each release at `https://github.com/kstost/cokactail/releases`. There is also an unreleased, unsigned host for Windows 11 and 10 (x64), built by GitHub Actions at `https://github.com/juuns935/cokactail`: follow its `windows/README.md` to get and install it. There is no Linux host in this project (upstream TailRemote has one). The device that connects can be anything with a browser and Tailscale.
 
 ## Principles
-- **Reply in the user's language.** Fail fast when the machine to be controlled is not a Mac with Apple Silicon and macOS 13.0+: say that CokacRemote cannot host there and point to upstream TailRemote.
+- **Reply in the user's language.** Fail fast when the machine to be controlled is neither a Mac with Apple Silicon and macOS 13.0+ nor an x64 PC with Windows 11 or Windows 10 1903+: say that CokacRemote cannot host there and point to upstream TailRemote.
+- **On Windows, leave remote unlock off** unless the user asks to control the lock screen or administrator prompts. It installs a service that runs the whole host as SYSTEM: say so before turning it on.
 - **Be fully agentic**: Install, configure, verify, and troubleshoot autonomously. Ask the user only for account login, OS permission prompts, or network choice.
 - **ELI5 when needed**: Explain in one sentence that CokacRemote has no relay server, so remote access uses Tailscale, a free private "virtual LAN cable".
 

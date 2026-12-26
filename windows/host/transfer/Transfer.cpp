@@ -114,14 +114,14 @@ bool clipboardTempDir(std::wstring& out, std::string* err) {
     if (isSys) {
         // Require a resolved user temp directory in service mode.
         if (!knownFolder(FOLDERID_LocalAppData, base, err)) return false;
-        out = fs::join(fs::join(base, L"Temp"), L"TailRemoteClipboard");
+        out = fs::join(fs::join(base, L"Temp"), L"CokacRemoteClipboard");
         return true;
     }
     if (knownFolder(FOLDERID_LocalAppData, base)) {
-        out = fs::join(fs::join(base, L"Temp"), L"TailRemoteClipboard");
+        out = fs::join(fs::join(base, L"Temp"), L"CokacRemoteClipboard");
         return true;
     }
-    out = fs::join(fs::tempDirectory(), L"TailRemoteClipboard");
+    out = fs::join(fs::tempDirectory(), L"CokacRemoteClipboard");
     return true;
 }
 
@@ -208,14 +208,18 @@ std::wstring sanitizeFilename(const std::string& raw) {
     return decoded;
 }
 
-bool ensureSafeSubdirectories(const std::wstring& rootDir, const std::vector<std::string>& dirSegments,
-                              std::wstring& outDir, std::string* err) {
+// `made` receives the folders this call makes, or every one of them if the transfer `ownsAll`.
+bool ensureSafeSubdirectories(const std::wstring& rootDir, const std::vector<std::string>& dirSegments, bool ownsAll,
+                              std::wstring& outDir, std::vector<std::wstring>& made, std::string* err) {
     std::wstring cur = rootDir;
     for (const auto& seg : dirSegments) {
         cur = fs::join(cur, i18n::toWide(seg));
+        bool own = ownsAll;
         DWORD attrs = GetFileAttributesW(cur.c_str());
         if (attrs == INVALID_FILE_ATTRIBUTES) {
-            if (!CreateDirectoryW(cur.c_str(), nullptr)) {
+            if (CreateDirectoryW(cur.c_str(), nullptr)) {
+                own = true;
+            } else {
                 const DWORD createErr = GetLastError();
                 if (createErr != ERROR_ALREADY_EXISTS) {
                     if (err) *err = "Could not create destination subdirectory";
@@ -230,9 +234,15 @@ bool ensureSafeSubdirectories(const std::wstring& rootDir, const std::vector<std
             if (err) *err = "Invalid destination directory";
             return false;
         }
+        if (own) made.push_back(cur);
     }
     outDir = std::move(cur);
     return true;
+}
+
+void removeEmptyFolders(const std::vector<std::wstring>& folders) {
+    // RemoveDirectory refuses a folder that holds anything.
+    for (auto it = folders.rbegin(); it != folders.rend() && RemoveDirectoryW(it->c_str()); ++it) {}
 }
 
 bool createExclusiveFile(const std::wstring& dir, const std::wstring& filename,
@@ -512,8 +522,9 @@ bool Transfer::createUploadEntry(bool isDirectory, const std::string& rawFilenam
     }
 
     auto resolveBaseAndCreate = [&](const std::wstring& baseDir) -> bool {
+        // Held to the end, so that discardUpload() takes no folder away before the file is in it.
+        std::lock_guard lock(dirReservationMutex_);
         if (reserveTopDir) {
-            std::lock_guard lock(dirReservationMutex_);
             auto resolved = dirReservations_.resolveOrReserve(
                 destination,
                 transferId,
@@ -536,7 +547,11 @@ bool Transfer::createUploadEntry(bool isDirectory, const std::string& rawFilenam
         }
 
         std::wstring targetDir;
-        if (!ensureSafeSubdirectories(baseDir, dirSegments, targetDir, err)) {
+        std::vector<std::wstring> made;
+        // With a transfer ID the topmost folder is new, so all of them come from this transfer. Its
+        // uploads run side by side, and the last one to fail has to take along what others made.
+        if (!ensureSafeSubdirectories(baseDir, dirSegments, !transferId.empty(), targetDir, made, err)) {
+            removeEmptyFolders(made);
             if (httpStatus) *httpStatus = 400;
             return false;
         }
@@ -547,9 +562,11 @@ bool Transfer::createUploadEntry(bool isDirectory, const std::string& rawFilenam
             return true;
         }
         if (!createExclusiveFile(targetDir, leafWide, out, err)) {
+            removeEmptyFolders(made);
             if (httpStatus) *httpStatus = 500;
             return false;
         }
+        out.madeFolders = std::move(made);
         dirSegments.push_back(i18n::toUtf8(fs::filename(out.path)));
         out.relativePath = transfer_path::joinPosixRelativePath(dirSegments);
         return true;
@@ -607,6 +624,19 @@ bool Transfer::createUploadEntry(bool isDirectory, const std::string& rawFilenam
         cleanupStaleClipboardTempFilesInDir(baseDir);
     }
     return true;
+}
+
+void Transfer::discardUpload(UploadFile& upload) const {
+    // Delete via the open file handle before closing.
+    FILE_DISPOSITION_INFO disp{TRUE};
+    SetFileInformationByHandle(upload.handle, FileDispositionInfo, &disp, sizeof(disp));
+    CloseHandle(upload.handle);
+    upload.handle = INVALID_HANDLE_VALUE;
+
+    SessionUserImpersonation impersonate(/*requireInService=*/fixtureDirectory_.empty());
+    if (!impersonate.ok) return;
+    std::lock_guard lock(dirReservationMutex_);
+    removeEmptyFolders(upload.madeFolders);
 }
 
 std::optional<Transfer::OpenedDownload> Transfer::openDownload(const std::string& token) const {

@@ -36,6 +36,7 @@ struct Request {
     std::string method, path, segment, body, remote_addr;
     int remote_port{};
     uint64_t contentLength{};
+    uint64_t authId{};
     Fields headers, params;
     bool has_header(std::string_view key) const;
     std::string get_header_value(std::string_view key) const;
@@ -62,7 +63,7 @@ public:
     enum class HandlerResponse { Handled, Unhandled };
     using Handler = std::function<void(const Request&, Response&)>;
     using StreamHandler = std::function<void(const Request&, Response&, const ContentReader&)>;
-    using PreRoute = std::function<HandlerResponse(const Request&, Response&)>;
+    using PreRoute = std::function<HandlerResponse(Request&, Response&)>;
     Server();
     ~Server();
     bool wsaOk() const { return wsaOk_; }
@@ -71,6 +72,9 @@ public:
     void Post(std::string path, Handler h) { routes.push_back({"POST", std::move(path), std::move(h), {}}); }
     void Post(std::string path, StreamHandler h) { routes.push_back({"POST", std::move(path), {}, std::move(h)}); }
     void set_pre_routing_handler(PreRoute h) { pre = std::move(h); }
+    // Runs once the body has arrived, which can be long after the pre-routing handler ran. For a
+    // route that takes the body as a stream it runs for every piece and at the end.
+    void set_pre_request_handler(PreRoute h) { preRequest = std::move(h); }
     void mount(const std::wstring& path);
     int bind_to_any_port(const char* address) { return bind(address, 0); }
     bool bind_to_port(const char* address, int port) { return bind(address, port) > 0; }
@@ -83,7 +87,7 @@ private:
     bool staticFile(const std::string&, Response&) const;
     std::wstring root;
     std::vector<Route> routes;
-    PreRoute pre;
+    PreRoute pre, preRequest;
     bool wsaOk_ = false;
     SOCKET listener = INVALID_SOCKET;
     std::atomic<bool> stopping_{false};

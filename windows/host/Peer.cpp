@@ -27,6 +27,7 @@ JsonDoc requestOnConnection(const tv::http::Connection& connect, const std::wstr
     opts.headers = post ? origin.c_str() : nullptr;
     opts.secure = true;
     opts.maxBytes = 32768;
+    opts.deadlineMs = 5000; // One device must not be able to keep the peer list from loading.
     auto resp = connect.send(opts);
     if (!resp.transportOk || resp.truncated || resp.status != 200) return {};
     return JsonDoc::parse(resp.body);
@@ -83,7 +84,7 @@ static std::vector<TailnetPeer> sweepDesktops(
         if (!connect) return std::nullopt;
         const auto started = std::chrono::steady_clock::now();
         auto response = requestOnConnection(connect, name, L"/api/device", false);
-        if (response.isObject() && response.root().str("service") == "tailremote") {
+        if (response.isObject() && response.root().str("service") == "cokacremote") {
             double elapsedMs = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - started).count();
             bool viewing = response.root().boolean("viewing", false);

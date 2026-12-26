@@ -24,22 +24,15 @@ DROP=(
   .github/FUNDING.yml .github/ISSUE_TEMPLATE .github/PULL_REQUEST_TEMPLATE.md
   .github/workflows/build-windows.yml .github/workflows/close-prs.yml .github/workflows/release.yml
 )
-# Kept exactly as TailRemote has them. Remove an entry once this fork renames it.
-RAW=(windows tests/windows tests/gui)
 
 cd "$(git rev-parse --show-toplevel)"
 upstream="$(git rev-parse --verify "$1^{commit}")"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/tree" "$work/raw"
+mkdir "$work/tree"
 git archive "$upstream" | tar -x -C "$work/tree"
 
 for path in "${DROP[@]}"; do rm -rf "${work:?}/tree/$path"; done
-for path in "${RAW[@]}"; do
-  [[ -e "$work/tree/$path" ]] || continue
-  mkdir -p "$work/raw/$(dirname "$path")"
-  mv "$work/tree/$path" "$work/raw/$path"
-done
 
 # Names in file contents. Addresses of the TailRemote project stay as they are,
 # and so do the root documents, which credit TailRemote by name.
@@ -60,7 +53,6 @@ find "$work/tree" -depth -iname '*tailremote*' -print0 | while IFS= read -r -d '
   mv "$path" "$(dirname "$path")/${name//tailremote/cokacremote}"
 done
 
-cp -R "$work/raw/." "$work/tree/"
 export GIT_INDEX_FILE="$work/index"
 git --work-tree="$work/tree" add -A -f .
 tree="$(git write-tree)"

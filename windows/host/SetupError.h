@@ -44,6 +44,28 @@ constexpr bool isPackedSetupError(uint32_t code) noexcept {
            unpackSetupStage(code) != SetupStage::None;
 }
 
+constexpr uint32_t kWinErrFileNotFound = 2u;
+constexpr uint32_t kWinErrPathNotFound = 3u;
+constexpr uint32_t kWinErrServiceRequestTimeout = 1053u;
+constexpr uint32_t kWinErrServiceCannotAcceptCtrl = 1061u;
+constexpr uint32_t kWinErrTimeout = 1460u;
+
+// The service could not be removed. Says what helps, and nothing where only the error is known.
+inline std::wstring formatUninstallRefused(uint32_t winErr) {
+    const std::wstring refused = L"Could not remove Remote Unlock, so nothing was uninstalled. ";
+    switch (winErr) {
+    case kWinErrFileNotFound:
+    case kWinErrPathNotFound:
+        return refused + L"CokacRemote.exe is missing. Install CokacRemote again, then uninstall it.";
+    case kWinErrServiceRequestTimeout:
+    case kWinErrServiceCannotAcceptCtrl:
+    case kWinErrTimeout:
+        return refused + L"Restart the PC and try again.";
+    default:
+        return refused + L"Windows error " + std::to_wstring(winErr) + L".";
+    }
+}
+
 inline std::wstring formatSetupError(uint32_t code, bool uninstall = false) {
     if (!isPackedSetupError(code)) {
         return uninstall ? L"Uninstall could not be completed." : L"Installation could not be completed.";
@@ -58,15 +80,17 @@ inline std::wstring formatSetupError(uint32_t code, bool uninstall = false) {
     case SetupStage::HardenPermissions:
         return L"Could not set up the install folder.";
     case SetupStage::CopyFiles:
-        return L"Could not copy all files. Close TailRemote and try again.";
+        return L"Could not copy all files. Close CokacRemote and try again.";
     case SetupStage::ServiceOpenScm:
+        if (uninstall) return formatUninstallRefused(unpackSetupWinErr(code));
+        [[fallthrough]];
     case SetupStage::ServiceConfig:
     case SetupStage::ServiceLaunch:
-        return L"TailRemote was installed, but Remote Unlock could not be set up.";
+        return L"CokacRemote was installed, but Remote Unlock could not be set up.";
     case SetupStage::ServiceStart:
-        return L"TailRemote was installed, but Remote Unlock could not start.";
+        return L"CokacRemote was installed, but Remote Unlock could not start.";
     case SetupStage::ServiceRemove:
-        return L"Could not remove Remote Unlock.";
+        return uninstall ? formatUninstallRefused(unpackSetupWinErr(code)) : L"Could not remove Remote Unlock.";
     case SetupStage::Uninstall:
         return L"Uninstall could not be completed.";
     case SetupStage::None:
@@ -86,13 +110,10 @@ constexpr uint32_t kSvcStopPending = 3u;
 constexpr uint32_t kSvcRunning = 4u;
 constexpr uint32_t kSvcContinuePending = 5u;
 
-constexpr uint32_t kWinErrFileNotFound = 2u;
-constexpr uint32_t kWinErrPathNotFound = 3u;
 constexpr uint32_t kWinErrServiceAlreadyRunning = 1056u;
 constexpr uint32_t kWinErrServiceDoesNotExist = 1060u;
 constexpr uint32_t kWinErrServiceNotActive = 1062u;
 constexpr uint32_t kWinErrServiceMarkedForDelete = 1072u;
-constexpr uint32_t kWinErrTimeout = 1460u;
 
 template <typename Ops>
 uint32_t runInstallServiceFlow(Ops& ops) {

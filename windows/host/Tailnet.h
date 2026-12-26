@@ -243,7 +243,6 @@ inline std::string resolvePeerDisplayName(
     return dnsLabel;
 }
 
-bool isTailscaleInstalled();
 bool tailscale(std::wstring args, std::string& out, std::string& err, TailnetErrKind* kindOut = nullptr);
 struct TailnetPeer {
     std::string id, name, hostName, dns, os, curAddr, peerRelay, relay, url, deviceType, lastSeen;

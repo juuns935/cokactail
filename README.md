@@ -1,17 +1,18 @@
 # CokacRemote
 
-A peer-to-peer remote desktop host for **macOS**. You open the host's address in a browser on another device of your Tailscale network, enter the host's password, and control the desktop.
+A peer-to-peer remote desktop host for **macOS** and, unreleased, **Windows**. You open the host's address in a browser on another device of your Tailscale network, enter the host's password, and control the desktop.
 
 CokacRemote is a modified version of **[TailRemote](https://github.com/LewisOrton/tailremote)** by Lewis Orton, modified starting 19 December 2026 and distributed under the same license (AGPL-3.0); see [NOTICE.md](NOTICE.md). It is not the official TailRemote and is not endorsed by its author. The media engine (TailRTC), HTTP server (TailHTTP) and the native macOS host are upstream work; see the [changelog](CHANGELOG.md) for the upstream history this fork is based on (v2.3.1).
 
 ## What this fork changes
 
 - **A remote password is required.** Every remote connection must enter a password set on the host before it can see the screen, send input, use the clipboard or transfer files. Until one is set, remote access is refused. Details and limits are in [SECURITY.md](SECURITY.md).
-- **An access log.** Sign-ins that worked or failed, and remote sessions starting and ending, are recorded on the host in `~/Library/Logs/CokacRemote/access.log`. It never contains passwords or anything shown or typed.
+- **An access log.** Sign-ins that worked or failed, and remote sessions starting and ending, are recorded on the host and shown by `cokacremote log`. It never contains passwords or anything shown or typed.
 - **Tailscale only.** Direct Network (LAN / other VPN) mode is disabled, because it would carry the password over plain HTTP.
 - **No auto-update.** The host never contacts an update server. New versions are published as [releases](https://github.com/kstost/cokactail/releases) of this repository.
 - **Locale packs are served by the host** instead of a CDN.
-- **macOS only.** Upstream's Linux host is not part of this fork, and its Windows host is here only as unmodified source.
+- **No Linux host.** Upstream's is not part of this fork.
+- **On Windows, no SYSTEM service unless you ask for it.** Controlling the lock screen and administrator prompts needs one; the box in setup is off.
 - **Renamed** (app, command `cokacremote`, bundle identifier `com.cokacdir.cokacremote`) so it does not collide with, or pass for, the original.
 
 Upstream's native iOS, Android and Steam apps are not expected to work with this fork, since they do not know the password step. Use a browser.
@@ -22,13 +23,19 @@ For macOS there is also **[CokacRemote Viewer](https://github.com/kstost/cokacta
 
 A signed and notarized macOS build (Apple Silicon, macOS 13 or later) is attached to each [release](https://github.com/kstost/cokactail/releases). Open the DMG, drag CokacRemote to Applications, and continue with [Use](#use). Each release names the git tag it was built from; that tag is its source code.
 
+For Windows 11 (x64) there is an unsigned installer and ZIP from each run of a GitHub Actions workflow, not a release; see [windows/README.md](windows/README.md).
+
 ## Build
 
 ```sh
 # macOS (Swift 5.10+ / Xcode Command Line Tools)
 ./macos/install.sh
 open ~/Applications/CokacRemote.app
+```
 
+```powershell
+# Windows (CMake 3.24+ and the Visual Studio C++ Build Tools)
+.\windows\build.ps1 -Architecture x64
 ```
 
 See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for signing and tests.
@@ -47,13 +54,22 @@ cokacremote status     # Address, displays, permissions, sessions and peers
 cokacremote stop       # Stop the host
 ```
 
-The host starts when you log in, so a Mac that has just restarted can be reached only after someone has logged in at its keyboard. A Mac that is merely locked can be reached and unlocked remotely.
+On a Mac the host starts when you log in, so a Mac that has just restarted can be reached only after someone has logged in at its keyboard. A Mac that is merely locked can be reached and unlocked remotely.
 
 ## Platform support
 
-CokacRemote supports **macOS only** (Apple Silicon or [Intel source build](docs/DEVELOPMENT.md#macos), macOS 13.0 or later). That is the host: the Mac you connect to. The device you connect from can be anything with a browser and Tailscale, including Windows, Linux, iOS and Android.
+That is about the host, the computer you connect to:
 
-TailRemote, the project this is forked from, also has Windows and Linux hosts. The Linux host is not in this repository. `windows/` holds the Windows host of TailRemote v2.5.0 unmodified: it has **no remote password**, and no build of it is released from here.
+| | macOS 13.0 or later | Windows 11, or Windows 10 version 1903 or later (x64) |
+|---|---|---|
+| Build | Apple Silicon: signed and notarized. Intel: [from source](docs/DEVELOPMENT.md#macos) | Unsigned, from GitHub Actions |
+| Tested | Unit tests, and in use | Unit, HTTP and install tests on GitHub Actions; not yet in a remote session on a real PC |
+| Remote password, Tailscale only, access log | Yes | Yes |
+| Lock screen | Yes | Only with the optional SYSTEM service |
+
+The device you connect from can be anything with a browser and Tailscale, including Windows, Linux, iOS and Android.
+
+TailRemote, the project this is forked from, also has a Linux host. Its source was removed from this repository in 1.3.0; it is in upstream TailRemote, and in this repository's history up to the tag `cokacremote-v1.1.0`.
 
 ## Disclaimer
 

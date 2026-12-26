@@ -1,0 +1,186 @@
+name: Build Windows (Unsigned)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, juuns935/integration]
+    paths: &paths
+      - 'windows/**'
+      - 'shared/**'
+      - 'tailrtc/**'
+      - 'web/**'
+      - 'scripts/minify*'
+      - 'tests/media/**'
+      - 'tests/password_auth.c'
+      - 'tests/windows/**'
+      - '.github/workflows/build-windows.yml'
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+env:
+  ESBUILD_VERSION: '0.28.2'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tailrtc-windows:
+    name: TailRTC unit tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read the runner image version
+        id: image
+        shell: pwsh
+        run: '"version=$env:ImageVersion" >> $env:GITHUB_OUTPUT'
+
+      - name: Cache Mbed TLS (Windows x64)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-win-x64-${{ steps.image.outputs.version }}-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.ps1', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/cng_alt/**') }}
+
+      - name: Build
+        shell: pwsh
+        run: |
+          ./tailrtc/scripts/build_mbedtls_min.ps1 -Architecture x64
+          cmake -S tailrtc -B "$env:RUNNER_TEMP/tailrtc" -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
+          cmake --build "$env:RUNNER_TEMP/tailrtc" --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+
+      # The runner has no Tailscale, so give it an address of Tailscale's range to bind to.
+      - name: Test
+        shell: pwsh
+        run: |
+          netsh interface ipv4 add address "Loopback Pseudo-Interface 1" 100.64.0.77 255.255.255.255
+          if ($LASTEXITCODE -ne 0) { throw 'Could not add the test address' }
+          Start-Sleep 5
+          $env:TAILRTC_TEST_TAILSCALE_IP = '100.64.0.77'
+          ctest --test-dir "$env:RUNNER_TEMP/tailrtc" -C Release --output-on-failure -j 4
+          if ($LASTEXITCODE -ne 0) { throw 'TailRTC tests failed' }
+
+  build-windows:
+    name: Build Windows x64
+    needs: tailrtc-windows
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The libraries are compiled with /GL, which only the same compiler version can link.
+      - name: Read the runner image version
+        id: image
+        shell: pwsh
+        run: '"version=$env:ImageVersion" >> $env:GITHUB_OUTPUT'
+
+      - name: Cache Mbed TLS (Windows x64)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-win-x64-${{ steps.image.outputs.version }}-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.ps1', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/cng_alt/**') }}
+
+      - name: Install esbuild for AST web minification
+        shell: pwsh
+        run: |
+          npm install -g --ignore-scripts "esbuild@$env:ESBUILD_VERSION" terser@5.51.4
+          $npmRoot = (npm root -g).Trim()
+          $resolved = $null
+          foreach ($cand in @(
+            (Join-Path $npmRoot 'esbuild\node_modules\@esbuild\win32-x64\esbuild.exe'),
+            (Join-Path $npmRoot '@esbuild\win32-x64\esbuild.exe')
+          )) {
+            if (Test-Path -LiteralPath $cand) {
+              $resolved = $cand
+              break
+            }
+          }
+          if (-not $resolved) { throw "Pinned esbuild binary not found under $npmRoot" }
+          $actual = (& $resolved --version).Trim()
+          if ($actual -ne $env:ESBUILD_VERSION) { throw "Expected esbuild $env:ESBUILD_VERSION, got $actual" }
+          "ESBUILD_PATH=$resolved" >> $env:GITHUB_ENV
+
+      - name: Resolve build version
+        id: meta
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^[vV]?(\d+\.\d+\.\d+)') {
+            $version = $Matches[1]
+          } else {
+            $cmake = Get-Content -LiteralPath 'windows/CMakeLists.txt' -Raw
+            if ($cmake -match 'set\(COKACREMOTE_VERSION\s+"([^"]+)"') {
+              $version = $Matches[1] -replace '^[vV]', ''
+            } else {
+              throw 'COKACREMOTE_VERSION not found in windows/CMakeLists.txt'
+            }
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "cache=$env:RUNNER_TEMP\CokacRemoteBuild" >> $env:GITHUB_OUTPUT
+
+      - name: Build unsigned Windows x64 binaries and tests
+        id: build
+        shell: pwsh
+        run: |
+          $out = (& ./windows/build.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -UnitTests -HttpTests | Select-Object -Last 1)
+          if (-not (Test-Path -LiteralPath (Join-Path $out 'CokacRemote.exe'))) {
+            throw "CokacRemote.exe not found in $out"
+          }
+          "out_dir=$out" >> $env:GITHUB_OUTPUT
+          "build_dir=$(Split-Path -Parent $out)" >> $env:GITHUB_OUTPUT
+
+      - name: Run Windows unit and HTTP contract tests
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check -r windows/requirements-release.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Windows release dependency installation failed' }
+          # The runner has no Tailscale, so give it an address of Tailscale's range to bind to.
+          netsh interface ipv4 add address "Loopback Pseudo-Interface 1" 100.64.0.77 255.255.255.255
+          if ($LASTEXITCODE -ne 0) { throw 'Could not add the test address' }
+          Start-Sleep 5
+          $env:TAILRTC_TEST_TAILSCALE_IP = '100.64.0.77'
+          ctest --test-dir "${{ steps.build.outputs.build_dir }}" -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Windows unit tests failed' }
+          $httpHost = Join-Path "${{ steps.build.outputs.out_dir }}" 'cokacremote-http-test.exe'
+          if (-not (Test-Path -LiteralPath $httpHost)) {
+            throw "cokacremote-http-test.exe not found at $httpHost"
+          }
+          python tests/windows/test_http_contract.py --host "$httpHost"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows HTTP contract tests failed' }
+
+      # Nothing below runs unless every test above passed, test_password_gate among them, so a
+      # host that answers without the remote password is never packaged or uploaded.
+      - name: Package the installer and the ZIP
+        shell: pwsh
+        run: |
+          ./windows/release.ps1 -SkipBuild -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}"
+          $name = "CokacRemote-${{ steps.meta.outputs.version }}-windows-x64"
+          python windows/tests/verify_packaged_release.py "dist/$name-setup.exe" "dist/$name.zip"
+          if ($LASTEXITCODE -ne 0) { throw 'The packages do not hold the built files' }
+          $sums = Get-ChildItem dist -File | ForEach-Object { "$((Get-FileHash $_).Hash.ToLower())  $($_.Name)" }
+          $sums
+          [IO.File]::WriteAllText("$PWD/dist/SHA256SUMS.txt", ($sums -join "`n") + "`n")
+
+      - name: Install, update and remove it
+        shell: pwsh
+        run: ./windows/tests/smoke_install.ps1 -Setup "dist/CokacRemote-${{ steps.meta.outputs.version }}-windows-x64-setup.exe" -Screenshots "$env:RUNNER_TEMP/screenshots"
+
+      - name: Upload the screenshots of the install test
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: install-test-screenshots
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore
+
+      - name: Upload the unsigned installer and ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: CokacRemote-${{ steps.meta.outputs.version }}-windows-x64-unsigned
+          path: dist/
+          if-no-files-found: error

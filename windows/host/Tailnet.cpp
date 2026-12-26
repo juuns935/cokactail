@@ -50,10 +50,6 @@ std::wstring resolveTailscaleExe() {
 }
 } // namespace
 
-bool isTailscaleInstalled() {
-    return !resolveTailscaleExe().empty();
-}
-
 std::wstring executableDirectory() {
     std::wstring path(32768, L'\0');
     auto n = GetModuleFileNameW(nullptr, path.data(), DWORD(path.size()));

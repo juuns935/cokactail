@@ -30,6 +30,7 @@ public:
         std::wstring path;
         std::string relativePath;
         std::wstring folderLeaseKey;
+        std::vector<std::wstring> madeFolders; // on the way to the file, outermost first
     };
 
     // A fixture directory isolates uploads and supplies a known download without clipboard writes.
@@ -53,6 +54,8 @@ public:
                                const std::string& transferId = {},
                                int* httpStatus = nullptr,
                                const std::string& rawDestinationPath = {}) const;
+    // Deletes the file of an upload that failed, and the folders made for it unless they hold anything else.
+    void discardUpload(UploadFile& upload) const;
     std::optional<OpenedDownload> openDownload(const std::string& token) const;
     std::optional<std::vector<uint8_t>> pollClipboard();
     static int runReadClipboardFilesHelper();
