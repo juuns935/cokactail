@@ -449,8 +449,8 @@ function startViewer() {
         session.claimTab(display.id);
         prevSession.applyAudio?.();
         prevSession.sendRaw?.('request-keyframe');
-        // A new display starts with a key frame. Old frames can still be on their way.
-        session.expectPicture(prevSession, before, 'keyFramesDecoded', 4000);
+        // The display the user chose starts with a key frame. Old frames can still be on their way.
+        if (push) session.expectPicture(prevSession, before, 'keyFramesDecoded', 4000);
         return;
       } catch {
         if (!isSelectionCurrent(generation)) return;
