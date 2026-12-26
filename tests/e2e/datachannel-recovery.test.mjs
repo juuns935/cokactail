@@ -318,8 +318,10 @@ test('real DataChannel loss recovers input while RTP stays connected', { timeout
     const exited = once(proc, 'exit');
     proc.kill('SIGTERM');
     await exited;
+    // Chrome's helpers can outlive it: they keep its output open and still write to the profile.
+    proc.stderr.destroy();
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
-    await rm(profile, { recursive: true, force: true });
+    await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
