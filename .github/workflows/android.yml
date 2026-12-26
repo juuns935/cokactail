@@ -107,7 +107,11 @@ jobs:
           profile: pixel_tablet
           disable-animations: true
           working-directory: android
-          script: ./gradlew --no-daemon :viewer:connectedDebugAndroidTest
+          # A slow start can leave "System UI isn't responding" in front of every test.
+          script: |
+            adb shell settings put global hide_error_dialogs 1
+            adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS
+            ./gradlew --no-daemon :viewer:connectedDebugAndroidTest
 
       - name: Upload reports
         if: failure()
