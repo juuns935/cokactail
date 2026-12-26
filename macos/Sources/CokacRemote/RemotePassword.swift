@@ -29,6 +29,13 @@ final class RemotePassword: @unchecked Sendable {
         return String(cString: result)
     }
 
+    /// The sign-in of a request to a route that is open without one, which `route` does not look for.
+    func signIn(peer: String, session: String) -> RemoteGrant? {
+        var result = tr_auth_reply()
+        let status = tr_auth_route(state, peer, "POST", "/api/auth/ping", session, "", nil, 0, &result)
+        return status == 200 ? RemoteGrant(store: self, id: result.id) : nil
+    }
+
     func route(peer: String, method: String, path: String, session: String, cookie: String,
                body: Data) -> (RemoteGrant?, HostResponse?) {
         var result = tr_auth_reply()

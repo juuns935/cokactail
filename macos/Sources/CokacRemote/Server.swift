@@ -401,6 +401,10 @@ actor HostHTTPServer {
                !(request.method == "GET" && request.path == "/api/files/download") {
                 return .error("Password required.", status: 401, code: "password-required", authRequired: true)
             }
+            // Wake requests are limited, but not those of a viewer that has signed in.
+            if request.path == "/api/wake" {
+                grant = password.signIn(peer: clientIP ?? "", session: headers["x-cokacremote-session"] ?? "")
+            }
         }
         return await response(to: request, local: local, direct: false, origin: origin, clientIP: clientIP,
                               hostHeader: host, inlineStatus: local, grant: grant)
@@ -446,10 +450,21 @@ actor HostHTTPServer {
         "Authentication expired.", status: 401, code: "password-required", authRequired: true)
 
     private nonisolated func handleFileUpload(_ request: HTTPRequest, grant: RemoteGrant?) async -> HostResponse {
+        // A sender that has stopped sends no piece to check, so its connection is closed. One that
+        // still sends has been told why by then.
+        let watch = grant.map { grant in
+            Task {
+                while grant.valid { try await Task.sleep(for: .seconds(1)) }
+                try await Task.sleep(for: .seconds(1))
+                request.close()
+            }
+        }
+        defer { watch?.cancel() }
         /// An upload is stored while it arrives, so the sign-in is checked for every piece and at the end.
         func nextChunk() async throws -> Data? {
             let chunk = try await request.nextBodyChunk()
             if let grant, !grant.valid { throw CancellationError() }
+            if chunk == nil { watch?.cancel() }
             return chunk
         }
         let filename = request.headers["x-filename"] ?? "file"
@@ -459,13 +474,12 @@ actor HostHTTPServer {
         let destination = (request.headers["x-destination"] ?? "downloads").lowercased()
         let destinationPath = request.headers["x-destination-path"]
         do {
-            // A folder is made only when its request is complete.
+            // A folder is made when its request is complete, and is not refused after that.
             if isDirectory { while try await nextChunk() != nil {} }
             let (targetURL, handle, storedPath, releaseLease) = try await createUpload(filename, destination, relativePath, transferId, isDirectory, destinationPath)
             defer { releaseLease?() }
             var bytesWritten: Int64 = 0
-            if isDirectory || handle == nil {
-                while try await nextChunk() != nil {}
+            guard let fileHandle = handle else {
                 return try .json([
                     "name": targetURL.lastPathComponent,
                     "path": storedPath,
@@ -473,7 +487,6 @@ actor HostHTTPServer {
                     "size": 0
                 ])
             }
-            let fileHandle = handle!
             let writeThreshold = 65536
             var pending = Data()
             do {
