@@ -1,3 +1,4 @@
+import Carbon
 import CoreGraphics
 import Foundation
 import XCTest
@@ -72,6 +73,36 @@ final class PlatformTextInputTests: XCTestCase {
         XCTAssertEqual(events[2].getIntegerValueField(.keyboardEventKeycode), 0)
         XCTAssertEqual(events[2].flags, [])
         XCTAssertEqual(Self.unicodeString(from: events[2]), "😀")
+    }
+
+    /// With Korean selected, text is posted as characters. The lock screen takes nothing but keys,
+    /// and reads them in the Latin layout: the Korean one types Latin letters with Option.
+    func testTextWithAKoreanInputSourceReachesTheLockScreen() throws {
+        func layout(_ name: String) throws -> TISInputSource {
+            let id = [kTISPropertyInputSourceID as String: "com.apple.keylayout." + name] as CFDictionary
+            return try XCTUnwrap((TISCreateInputSourceList(id, true)?.takeRetainedValue() as? [TISInputSource])?.first)
+        }
+        let korean = try layout("2SetHangul"), latin = try layout("ABC")
+        let keys = PlatformInputSession.TextKeys(
+            typesASCII: false,
+            current: PlatformInputSession.layoutASCIIMap([korean, latin]),
+            latin: PlatformInputSession.layoutASCIIMap([latin])
+        )
+        func type(locked: Bool) -> [CGEvent] {
+            var events: [CGEvent] = []
+            let session = PlatformInputSession(
+                bounds: .zero, textKeys: { keys }, screenIsLocked: { locked }, postEvent: { events.append($0) }
+            )
+            session.handle(Self.makeTextFrame("zZ`\n"))
+            return events.filter { $0.type == .keyDown }
+        }
+        let onLockScreen = type(locked: true)
+        XCTAssertEqual(onLockScreen.map { $0.getIntegerValueField(.keyboardEventKeycode) }, [0x06, 0x06, 0x32, 0x24])
+        XCTAssertEqual(onLockScreen.map(\.flags), [[], .maskShift, [], []])
+
+        let otherwise = type(locked: false)
+        XCTAssertEqual(otherwise.map { $0.getIntegerValueField(.keyboardEventKeycode) }, [0, 0, 0, 0x24])
+        XCTAssertEqual(otherwise.prefix(3).map(Self.unicodeString), ["z", "Z", "`"])
     }
 
     func testUSANSIFallbackCoversAllPrintableASCII() {

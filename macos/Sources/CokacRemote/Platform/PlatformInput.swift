@@ -142,6 +142,8 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
     private var capsLockModifiers: Int?
     private var waitingInput: [Data] = []
     private let postSystemKey: (_ key: CGKeyCode, _ down: Bool, _ flags: CGEventFlags) -> Bool
+    private let textKeys: () -> TextKeys
+    private let screenIsLocked: () -> Bool
     /// Escape is held as part of Force Quit, entered with `postSystemKey`.
     private var forceQuitDown = false
     /// The names of the keys held, and whether Fn was held when they were pressed: a key is
@@ -159,6 +161,10 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
             }
         }
         postSystemKey = SystemKey.post
+        textKeys = PlatformInputSession.currentTextKeys
+        screenIsLocked = {
+            (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
+        }
         super.init()
         Self.primeKeyboardLayoutSnapshot()
         NotificationCenter.default.addObserver(self, selector: #selector(updateBounds),
@@ -167,12 +173,16 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
 
     init(bounds: CGRect, switchInputSource: @escaping (_ done: @escaping @Sendable (Bool) -> Void) -> Void = { $0(false) },
          postSystemKey: @escaping (CGKeyCode, Bool, CGEventFlags) -> Bool = { _, _, _ in false },
+         textKeys: @escaping () -> TextKeys = PlatformInputSession.currentTextKeys,
+         screenIsLocked: @escaping () -> Bool = { false },
          postEvent: @escaping (CGEvent) -> Void) {
         self.display = kCGNullDirectDisplay
         self.bounds = bounds
         self.postEvent = postEvent
         self.switchInputSource = switchInputSource
         self.postSystemKey = postSystemKey
+        self.textKeys = textKeys
+        self.screenIsLocked = screenIsLocked
         super.init()
     }
 
@@ -596,10 +606,20 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
         let flags: CGEventFlags
     }
 
+    /// The keys that type each ASCII character.
+    struct TextKeys {
+        /// False for an input source such as Korean, which turns keys into its own letters.
+        var typesASCII: Bool
+        var current: [UInt16: TextKeyStroke]
+        /// In the Latin layout, whatever the input source is.
+        var latin: [UInt16: TextKeyStroke]
+    }
+
     private func postText(_ text: String) {
-        let layoutMap = Self.currentKeyboardLayoutASCIIMap()
-        // An input source such as Korean turns key codes into its own letters.
-        let asKeys = Self.layoutCacheLock.withLock { Self.sourceTypesASCII }
+        // The lock screen takes nothing but keys, and reads them in the Latin layout.
+        let keys = textKeys(), locked = screenIsLocked()
+        let layoutMap = locked ? keys.latin : keys.current
+        let asKeys = locked || keys.typesASCII
         for character in text {
             if asKeys || character.isNewline || character == "\t",
                let stroke = Self.resolveASCIITextKeyStroke(for: character, layoutMap: layoutMap) {
@@ -646,7 +666,15 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
     private static var layoutObserverInstalled = false
     private static var cachedLayoutSourceKey: String?
     private static var cachedLayoutASCIIMap: [UInt16: TextKeyStroke] = [:]
+    private static var cachedLatinASCIIMap: [UInt16: TextKeyStroke] = [:]
     private static var sourceTypesASCII = true
+
+    static func currentTextKeys() -> TextKeys {
+        let current = currentKeyboardLayoutASCIIMap()
+        return layoutCacheLock.withLock {
+            TextKeys(typesASCII: sourceTypesASCII, current: current, latin: cachedLatinASCIIMap)
+        }
+    }
 
     private static func primeKeyboardLayoutSnapshot() {
         if Thread.isMainThread {
@@ -700,6 +728,16 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
         }
     }
 
+    /// The first source that types a character decides its keys.
+    static func layoutASCIIMap(_ sources: [TISInputSource?]) -> [UInt16: TextKeyStroke] {
+        var map: [UInt16: TextKeyStroke] = [:]
+        map.reserveCapacity(95)
+        for case let source? in sources where map.count < 95 {
+            mergeLayoutASCIIMap(from: source, into: &map)
+        }
+        return map
+    }
+
     static func currentKeyboardLayoutASCIIMap() -> [UInt16: TextKeyStroke] {
         if Thread.isMainThread {
             return refreshKeyboardLayoutASCIIMapOnMain()
@@ -739,17 +777,11 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
         }) {
             return existing
         }
-        var map: [UInt16: TextKeyStroke] = [:]
-        map.reserveCapacity(95)
-        if let current {
-            mergeLayoutASCIIMap(from: current, into: &map)
-        }
-        if let ascii, map.count < 95 {
-            mergeLayoutASCIIMap(from: ascii, into: &map)
-        }
+        let map = layoutASCIIMap([current, ascii]), latin = layoutASCIIMap([ascii])
         layoutCacheLock.withLock {
             cachedLayoutSourceKey = cacheKey
             cachedLayoutASCIIMap = map
+            cachedLatinASCIIMap = latin
         }
         return map
     }
