@@ -66,7 +66,10 @@ class ViewerTest {
     private fun waitUntil(what: String, condition: () -> Boolean) {
         val end = SystemClock.uptimeMillis() + 30_000
         while (!condition()) {
-            assertTrue("Timed out: $what", SystemClock.uptimeMillis() < end)
+            if (SystemClock.uptimeMillis() > end) {
+                val front = shell("dumpsys window displays").lines().filter { "mCurrentFocus" in it }
+                throw AssertionError("Timed out: $what. In front: $front")
+            }
             SystemClock.sleep(100)
         }
     }
@@ -118,10 +121,10 @@ class ViewerTest {
         key(KeyEvent.ACTION_UP, code, scanCode, meta)
     }
 
-    /** Runs a shell command and waits for it to end. */
-    private fun shell(command: String) {
-        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
-    }
+    /** Runs a shell command, waits for it to end and returns what it printed. */
+    private fun shell(command: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+            .use { it.readBytes().decodeToString() }
 
     /** Turns the tablet for the time of [check]. */
     private fun whileTurned(check: () -> Unit) {
