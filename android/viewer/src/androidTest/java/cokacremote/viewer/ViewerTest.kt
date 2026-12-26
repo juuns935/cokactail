@@ -301,7 +301,6 @@ class ViewerTest {
         waitUntil("the address form is back") { onActivity { it.page } == null }
         onActivity {
             assertEquals(View.VISIBLE, it.findViewById<View>(R.id.form).visibility)
-            assertEquals(View.VISIBLE, it.findViewById<View>(R.id.message).visibility)
             assertTrue(it.findViewById<TextView>(R.id.message).text.contains("ERR_"))
         }
     }
@@ -404,9 +403,7 @@ class ViewerTest {
             onActivity { it.onFailed("the reason") }
             waitUntil("the address has room") { addressHasRoom() }
             onActivity {
-                val message = it.findViewById<TextView>(R.id.message)
-                assertTrue(message.isShown)
-                assertTrue(message.text.contains("the reason"))
+                assertTrue(it.findViewById<TextView>(R.id.message).text.contains("the reason"))
             }
         }
     }

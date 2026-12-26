@@ -42,8 +42,8 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:accessibilityLiveRegion="polite"
-                android:textColor="?android:attr/colorError"
-                android:visibility="gone" />
+                android:freezesText="true"
+                android:textColor="?android:attr/colorError" />
 
             <Button
                 android:id="@+id/connect"

@@ -12,10 +12,11 @@
         android:label="@string/app_name"
         android:theme="@style/Viewer">
         <!-- A session ends when the page does, so nothing that a tablet does in use
-             (turning, resizing, a keyboard coming off, a setting) may restart the activity. -->
+             (turning, resizing, another screen, a keyboard coming off, a setting) may restart
+             the activity. "allKnown" stands for every change there is in the SDK. -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="colorMode|density|fontScale|fontWeightAdjustment|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
+            android:configChanges="allKnown"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>

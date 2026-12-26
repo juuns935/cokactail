@@ -2,6 +2,7 @@ package cokacremote.viewer
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -29,6 +30,7 @@ class MainActivity : Activity(), HostPage.Listener {
     private var pageUrl = ""
     private var pageDesktop = false
     private var lastCrash: Long? = null
+    private var formIsOld = false
 
     private val preferences by lazy { getSharedPreferences("viewer", MODE_PRIVATE) }
     private val form by lazy { findViewById<View>(R.id.form) }
@@ -72,6 +74,15 @@ class MainActivity : Activity(), HostPage.Listener {
             view.setPadding(taken.left, taken.top, taken.right, taken.bottom)
             WindowInsets.CONSUMED
         }
+    }
+
+    /**
+     * Android leaves the activity as it is, for the page to go on. The form was laid out for the
+     * window, the screen and the settings of before, so it is made again, now or after the page.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (page == null) recreate() else formIsOld = true
     }
 
     override fun onDestroy() {
@@ -130,6 +141,8 @@ class MainActivity : Activity(), HostPage.Listener {
         closing.close(crashed)
         onRemoteShown(false)
         showPage(false)
+        // Not at once: a page that crashed is opened again right after this.
+        if (formIsOld) container.post { if (page == null) recreate() }
     }
 
     private fun showPage(shown: Boolean) {
@@ -143,7 +156,6 @@ class MainActivity : Activity(), HostPage.Listener {
 
     private fun say(text: String) {
         message.text = text
-        message.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
     }
 
     override fun onRemoteShown(shown: Boolean) {

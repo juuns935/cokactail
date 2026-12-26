@@ -18,7 +18,7 @@ host with its password set.
 
 1. Turn Tailscale on and open the app.
 2. Enter the host's address, for example `my-mac.your-tailnet.ts.net`. `https://` and `:7443` can
-   be left out.
+   be left out; any other port has to be typed.
 3. Enter the host's password. The app does not store it, so the host asks again each time you
    connect, and after the app has been in the background for a few minutes.
 
@@ -41,10 +41,12 @@ app only while system shortcuts go to the host. Caps Lock itself always works.
 
 ## Known limits
 
-- Home, Recents, `Meta+H`, `Meta+Enter`, the window tiling shortcuts and the power button always
-  stay with the tablet.
+- Some shortcuts always stay with the tablet: Home, Recents, `Meta+H`, `Meta+Enter`, those for its
+  windows (`Meta` with `[`, `]`, `=` or `-`, and `Meta+Ctrl` with an arrow, `[`, `]`, `D` or `W`) and the
+  power button. For a Mac, *Swap Ctrl / Cmd* gets most of them through: `Ctrl+-` arrives as `⌘-`.
 - While system shortcuts go to the host, Android shows a note whenever `Esc` is pressed and closes
   the app when `Esc` is held. The check box on the first screen turns this off.
+- On Android 17 the sound of the host stops while the app is not on the screen.
 - A download stops if the app is closed before it finishes.
 - Files can be received, but the web viewer has no button to choose a file to send.
 
@@ -61,7 +63,10 @@ node --test viewer/src/test/js/*.test.mjs           # the script put into the pa
 ```
 
 The *Android Viewer* workflow does the same for each pull request, on tablet emulators with Android
-16 and 16 QPR2, and keeps the debug APK with its run.
+16, 16 QPR2 and 17, and keeps the debug APK with its run.
+
+The app targets Android 17 without asking for its local network permission, because a host is reached
+over Tailscale only.
 
 A debug APK is signed with a key made on the machine that built it. Android refuses to install one
 over another from a different machine: uninstall the old one first. A release needs one fixed key,
