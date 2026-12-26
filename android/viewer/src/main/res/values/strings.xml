@@ -20,6 +20,7 @@
     <string name="error_unreachable">Could not open the host. Check that Tailscale is on here and that the host is running.\n(%1$s)</string>
     <string name="error_certificate">The certificate of the host could not be verified</string>
     <string name="error_crashed">The page stopped twice in a row. Connect again to retry.</string>
+    <string name="page_reopened">Android closed the page, most often because memory ran short. It was opened again.</string>
 
     <string name="clipboard_too_large">The copied text is too large for this tablet\'s clipboard.</string>
     <string name="download_started">Downloading %1$s</string>

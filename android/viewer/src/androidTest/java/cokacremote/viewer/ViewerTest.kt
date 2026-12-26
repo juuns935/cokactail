@@ -18,6 +18,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
+import android.view.accessibility.AccessibilityEvent
 import android.widget.EditText
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
@@ -28,6 +29,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -306,6 +308,22 @@ class ViewerTest {
             assertEquals(View.VISIBLE, it.findViewById<View>(R.id.form).visibility)
             assertTrue(it.findViewById<TextView>(R.id.message).text.contains("ERR_"))
         }
+    }
+
+    @Test fun aPageThatAndroidClosesIsOpenedAgainAndTheUserIsTold() {
+        openKeyPage("macos")
+        val before = onActivity { it.page }
+        // What the tablet does to the page when memory is short.
+        instrumentation.uiAutomation.executeAndWaitForEvent(
+            { onActivity { it.page!!.loadUrl("chrome://kill") } },
+            {
+                it.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED &&
+                    app.getString(R.string.page_reopened) in it.text.map(CharSequence::toString)
+            },
+            30_000,
+        )
+        assertNotSame(before, onActivity { it.page })
+        waitForPage("window.ready === true")
     }
 
     @Test fun aPlainHttpAddressIsNotOpened() = onActivity {
