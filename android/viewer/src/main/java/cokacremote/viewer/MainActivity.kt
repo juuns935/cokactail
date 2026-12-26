@@ -17,6 +17,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.RadioGroup
 import android.widget.TextView
+import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 
@@ -174,7 +175,10 @@ class MainActivity : Activity(), HostPage.Listener {
         val again = lastCrash?.let { now - it < CRASH_LOOP_MS } == true
         lastCrash = now
         disconnect(if (again) getString(R.string.error_crashed) else "", crashed = true)
-        if (!again) connect(pageUrl, pageDesktop)
+        if (again) return
+        connect(pageUrl, pageDesktop)
+        // The page has lost its session, so it asks for the password as if for no reason.
+        Toast.makeText(this, R.string.page_reopened, Toast.LENGTH_LONG).show()
     }
 
     private companion object {

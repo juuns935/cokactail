@@ -47,6 +47,8 @@ app only while system shortcuts go to the host. Caps Lock itself always works.
 - While system shortcuts go to the host, Android shows a note whenever `Esc` is pressed and closes
   the app when `Esc` is held. The check box on the first screen turns this off.
 - On Android 17 the sound of the host stops while the app is not on the screen.
+- When memory runs short, Android can close the page or the whole app, even while it is in use. The page
+  is opened again and asks for the password.
 - A download stops if the app is closed before it finishes.
 - Files can be received, but the web viewer has no button to choose a file to send.
 
