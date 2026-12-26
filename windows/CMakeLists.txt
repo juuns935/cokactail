@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.24)
-set(TAILREMOTE_VERSION "2.0.0" CACHE STRING "Release version (e.g. 1.0.2 or v1.0.2)")
-string(REGEX REPLACE "^[vV]" "" _tv_ver "${TAILREMOTE_VERSION}")
+set(COKACREMOTE_VERSION "1.4.10" CACHE STRING "Release version (e.g. 1.0.2 or v1.0.2)")
+string(REGEX REPLACE "^[vV]" "" _tv_ver "${COKACREMOTE_VERSION}")
 if(_tv_ver MATCHES "^([0-9]+\\.[0-9]+\\.[0-9]+)")
   set(TV_NUMERIC_VERSION "${CMAKE_MATCH_1}")
 else()
-  set(TV_NUMERIC_VERSION "2.0.0")
+  set(TV_NUMERIC_VERSION "1.4.10")
 endif()
-project(TailRemoteWindows VERSION ${TV_NUMERIC_VERSION} LANGUAGES C CXX RC)
+project(CokacRemoteWindows VERSION ${TV_NUMERIC_VERSION} LANGUAGES C CXX RC)
 function(tv_add_version_rc target desc internal orig)
   set(TV_FILE_DESCRIPTION "${desc}")
   set(TV_INTERNAL_NAME "${internal}")
@@ -26,7 +26,7 @@ if(MSVC)
     string(REGEX REPLACE "(^| )[/-]Ob[0-9]" "" ${_flag_var} "${${_flag_var}}")
   endforeach()
   set(_tv_is_mixed_target "$<OR:$<STREQUAL:$<TARGET_PROPERTY:NAME>,media>,$<STREQUAL:$<TARGET_PROPERTY:NAME>,rtc>,$<STREQUAL:$<TARGET_PROPERTY:NAME>,tailrtc>>")
-  set(_tv_is_setup_target "$<STREQUAL:$<TARGET_PROPERTY:NAME>,TailRemote.Setup>")
+  set(_tv_is_setup_target "$<STREQUAL:$<TARGET_PROPERTY:NAME>,CokacRemote.Setup>")
   add_compile_options(
     $<$<CONFIG:Release>:/O1>
     $<$<AND:$<CONFIG:Release>,$<NOT:${_tv_is_mixed_target}>>:/Ob0>
@@ -125,6 +125,7 @@ if(MSVC)
 endif()
 
 add_library(host STATIC
+  host/AccessLog.cpp
   host/DisplayModes.cpp
   host/transfer/DropTargetProbe.cpp
   host/Host.cpp
@@ -145,7 +146,6 @@ add_library(host STATIC
   host/transfer/TransferClipboard.cpp
   host/transfer/TransferClipboardBridge.cpp
   host/DirectNetwork.cpp
-  host/mdns/DirectMdns.cpp
   host/Firewall.cpp
   host/WakeOnLAN.cpp
   host/I18n.cpp
@@ -154,9 +154,11 @@ add_library(host STATIC
   host/VirtualDisplay.cpp
   host/VirtualDisplayPackage.cpp
 )
+add_subdirectory(../shared/auth password_auth)
+target_link_libraries(host PUBLIC password_auth)
 target_link_libraries(host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi cfgmgr32 newdev windowscodecs powrprof)
 
-add_executable(TailRemote WIN32
+add_executable(CokacRemote WIN32
   host/Main.cpp
   Packaging/Icon.rc
   panel/Panel.cpp
@@ -178,38 +180,38 @@ add_executable(TailRemote WIN32
   installer/LzmaBcj.c
   installer/TarUnpack.c
 )
-tv_add_version_rc(TailRemote "TailRemote" "TailRemote" "TailRemote.exe")
-target_include_directories(TailRemote PRIVATE host panel installer ../shared)
-target_link_libraries(TailRemote PRIVATE host comctl32 d2d1 dwrite uiautomationcore userenv)
+tv_add_version_rc(CokacRemote "CokacRemote" "CokacRemote" "CokacRemote.exe")
+target_include_directories(CokacRemote PRIVATE host panel installer ../shared)
+target_link_libraries(CokacRemote PRIVATE host comctl32 d2d1 dwrite uiautomationcore userenv)
 
-add_executable(tailremote-cli host/cli/CliMain.c)
-tv_add_version_rc(tailremote-cli "TailRemote CLI" "tailremote" "tailremote.com")
-target_compile_definitions(tailremote-cli PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
-target_compile_options(tailremote-cli PRIVATE /GS- /utf-8)
-target_link_options(tailremote-cli PRIVATE /NODEFAULTLIB /ENTRY:mainCRTStartup /SUBSYSTEM:CONSOLE)
-target_link_libraries(tailremote-cli PRIVATE kernel32)
-set_target_properties(tailremote-cli PROPERTIES OUTPUT_NAME "tailremote" SUFFIX ".com")
+add_executable(cokacremote-cli host/cli/CliMain.c)
+tv_add_version_rc(cokacremote-cli "CokacRemote CLI" "cokacremote" "cokacremote.com")
+target_compile_definitions(cokacremote-cli PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+target_compile_options(cokacremote-cli PRIVATE /GS- /utf-8)
+target_link_options(cokacremote-cli PRIVATE /NODEFAULTLIB /ENTRY:mainCRTStartup /SUBSYSTEM:CONSOLE)
+target_link_libraries(cokacremote-cli PRIVATE kernel32)
+set_target_properties(cokacremote-cli PROPERTIES OUTPUT_NAME "cokacremote" SUFFIX ".com")
 
 add_custom_target(sync_web ALL
-  COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:TailRemote>/Web"
+  COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:CokacRemote>/Web"
   COMMAND ${CMAKE_COMMAND} -E copy_directory
-    "${CMAKE_CURRENT_SOURCE_DIR}/../web" "$<TARGET_FILE_DIR:TailRemote>/Web")
+    "${CMAKE_CURRENT_SOURCE_DIR}/../web" "$<TARGET_FILE_DIR:CokacRemote>/Web")
 
-add_executable(TailRemote.Setup WIN32 Packaging/Icon.rc installer/SetupBootstrap.c installer/LzmaBcj.c installer/TarUnpack.c installer/app.manifest)
-tv_add_version_rc(TailRemote.Setup "TailRemote Setup" "TailRemote.Setup" "TailRemote-Setup.exe")
-target_compile_options(TailRemote.Setup PRIVATE /O1 /GS- /utf-8)
-target_compile_definitions(TailRemote.Setup PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
-target_link_options(TailRemote.Setup PRIVATE /NODEFAULTLIB /ENTRY:wWinMainCRTStartup /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF=10 /INCREMENTAL:NO)
-target_link_libraries(TailRemote.Setup PRIVATE kernel32 user32)
+add_executable(CokacRemote.Setup WIN32 Packaging/Icon.rc installer/SetupBootstrap.c installer/LzmaBcj.c installer/TarUnpack.c installer/app.manifest)
+tv_add_version_rc(CokacRemote.Setup "CokacRemote Setup" "CokacRemote.Setup" "CokacRemote-Setup.exe")
+target_compile_options(CokacRemote.Setup PRIVATE /O1 /GS- /utf-8)
+target_compile_definitions(CokacRemote.Setup PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+target_link_options(CokacRemote.Setup PRIVATE /NODEFAULTLIB /ENTRY:wWinMainCRTStartup /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF=10 /INCREMENTAL:NO)
+target_link_libraries(CokacRemote.Setup PRIVATE kernel32 user32)
 
-option(TAILREMOTE_HTTP_TESTS "Build isolated raw TCP HTTP contract fixture" OFF)
-if(TAILREMOTE_HTTP_TESTS)
-  add_executable(tailremote-http-test ../tests/windows/http-test-host.cpp Packaging/Icon.rc)
-  target_link_libraries(tailremote-http-test PRIVATE host)
+option(COKACREMOTE_HTTP_TESTS "Build isolated raw TCP HTTP contract fixture" OFF)
+if(COKACREMOTE_HTTP_TESTS)
+  add_executable(cokacremote-http-test ../tests/windows/http-test-host.cpp Packaging/Icon.rc)
+  target_link_libraries(cokacremote-http-test PRIVATE host)
 endif()
 
-option(TAILREMOTE_BUILD_TESTS "Build Windows unit tests" OFF)
-if(TAILREMOTE_BUILD_TESTS)
+option(COKACREMOTE_BUILD_TESTS "Build Windows unit tests" OFF)
+if(COKACREMOTE_BUILD_TESTS)
   enable_testing()
 
   add_executable(test_media_clock ../tests/media/media_clock_contract.c)
@@ -217,6 +219,9 @@ if(TAILREMOTE_BUILD_TESTS)
   set_target_properties(test_media_clock PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
   target_compile_options(test_media_clock PRIVATE /W4 /WX)
   add_test(NAME test_media_clock COMMAND test_media_clock)
+  add_executable(test_password_auth ../tests/password_auth.c)
+  target_link_libraries(test_password_auth PRIVATE password_auth)
+  add_test(NAME test_password_auth COMMAND test_password_auth)
 
   add_executable(test_json tests/test_json.cpp host/json/Json.cpp)
   target_include_directories(test_json PRIVATE host host/json)
@@ -250,6 +255,7 @@ if(TAILREMOTE_BUILD_TESTS)
   set_target_properties(test_lzma_bcj PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
   add_test(NAME test_lzma_bcj COMMAND test_lzma_bcj)
   set(Python3_FIND_STRATEGY LOCATION)
+  set(Python3_FIND_REGISTRY NEVER)
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
   add_test(NAME test_package_payload COMMAND ${Python3_EXECUTABLE}
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_package_payload.py" $<TARGET_FILE:test_lzma_bcj>)
@@ -292,9 +298,21 @@ if(TAILREMOTE_BUILD_TESTS)
   target_link_libraries(test_transfer_download PRIVATE host)
   add_test(NAME test_transfer_download COMMAND test_transfer_download)
 
+  add_executable(test_access_log tests/test_access_log.cpp)
+  target_link_libraries(test_access_log PRIVATE host)
+  add_test(NAME test_access_log COMMAND test_access_log)
+
+  add_executable(test_http_client tests/test_http_client.cpp)
+  target_link_libraries(test_http_client PRIVATE host)
+  add_test(NAME test_http_client COMMAND test_http_client)
+
   add_executable(test_privileged_boundaries tests/test_privileged_boundaries.cpp)
   target_link_libraries(test_privileged_boundaries PRIVATE host)
   add_test(NAME test_privileged_boundaries COMMAND test_privileged_boundaries)
+
+  add_executable(test_password_gate tests/test_password_gate.cpp)
+  target_link_libraries(test_password_gate PRIVATE host)
+  add_test(NAME test_password_gate COMMAND test_password_gate)
 
   add_executable(test_peers_auth tests/test_peers_auth.cpp)
   target_link_libraries(test_peers_auth PRIVATE host)
@@ -313,7 +331,7 @@ if(TAILREMOTE_BUILD_TESTS)
   add_test(NAME test_wgc_seh COMMAND test_wgc_seh)
 
   if(MSVC)
-    foreach(_tv_test test_json test_capture_fit test_software_pipeline test_encoder_async test_transfer_path test_miniqr test_tailopus test_lzma_bcj test_wake_on_lan test_direct_network test_input test_wheel test_tailnet_serve test_session_bitrate test_transfer_download test_privileged_boundaries test_peers_auth test_peer_discovery test_wgc_seh)
+    foreach(_tv_test test_json test_capture_fit test_software_pipeline test_encoder_async test_transfer_path test_miniqr test_tailopus test_lzma_bcj test_wake_on_lan test_direct_network test_input test_wheel test_tailnet_serve test_session_bitrate test_transfer_download test_privileged_boundaries test_access_log test_http_client test_password_gate test_peers_auth test_peer_discovery test_wgc_seh)
       target_compile_options(${_tv_test} PRIVATE /utf-8)
     endforeach()
   endif()

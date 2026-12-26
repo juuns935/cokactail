@@ -6,6 +6,7 @@
 #include <winsvc.h>
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <vector>
 
 namespace tv::host_detail {
@@ -26,10 +27,16 @@ std::string peerIP(const Req& req) {
     if (pos != std::string::npos) chain.erase(0, pos + 1);
     return trim(chain);
 }
+// For the routes that need no password, whose requests are not matched to a sign-in: `authId` stays 0.
+bool isSignedIn(HostState& state, const Req& req) {
+    tr_auth_reply out{};
+    return tr_auth_route(state.auth.get(), peerIP(req).c_str(), "POST", "/api/auth/ping",
+                         req.get_header_value(TR_AUTH_HEADER).c_str(), "", "", 0, &out) == 200;
+}
 std::string directPeerIP(const Req& req) {
     return req.remote_addr.empty() ? "unknown" : req.remote_addr;
 }
-static bool extractDirectCookie(const Req& req, std::string& out) {
+static bool extractDirectCookie(const Req& req, std::string& out, std::string_view name = "tr_direct") {
     if (!req.has_header("Cookie")) return false;
     std::string header = req.get_header_value("Cookie");
     size_t pos = 0;
@@ -37,7 +44,7 @@ static bool extractDirectCookie(const Req& req, std::string& out) {
         size_t semi = header.find(';', pos);
         std::string part = trim(header.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos));
         auto eq = part.find('=');
-        if (eq != std::string::npos && part.substr(0, eq) == "tr_direct") {
+        if (eq != std::string::npos && part.substr(0, eq) == name) {
             out = part.substr(eq + 1);
             return true;
         }
@@ -245,8 +252,84 @@ DirectAuthResult attemptDirectTokenAuth(std::mutex& mutex, const DirectConfig& d
 }
 } // namespace
 
+// Writes a sign-in attempt or a sign-out to the access log: the outcome and the caller's
+// tailnet address, never what was typed. Attempts that did not sign in can be made without
+// limit by any device on the tailnet, so they are counted rather than written one by one.
+void recordSignIn(AccessLog* log, const std::string& path, const std::string& peer, int status, const tr_auth_reply& out) {
+    if (!log) return;
+    if (path == "/api/auth/logout") {
+        if (status == 200) log->record("logout", {{"peer", peer}});
+        return;
+    }
+    if (path != "/api/auth/password") return;
+    if (status == 200) {
+        log->record("login-ok", {{"peer", peer}});
+        return;
+    }
+    const auto doc = JsonDoc::parse(out.json);
+    const std::string code = doc.isObject() ? doc.root().str("code") : std::string{};
+    if (code == "password-invalid") {
+        log->recordRepeating("login-failed", {{"peer", peer}});
+    } else if (code == "password-wait") {
+        log->recordRepeating("login-blocked", {{"peer", peer}, {"retry-after", std::to_string(out.retry_after)}}, "retry-after");
+    } else if (code == "password-unset") {
+        log->recordRepeating("login-refused", {{"peer", peer}, {"reason", "no password is set on this host"}});
+    } else {
+        log->recordRepeating("login-error", {{"peer", peer}, {"status", std::to_string(status)}, {"code", code}});
+    }
+}
+
 void registerTailnetAuth(http::Server& server, HostState& state) {
-    server.set_pre_routing_handler([&state](const Req& r, Res& res) {
+    // TailHTTP calls pre-routing before reading the body. Only the password
+    // endpoint needs its body to authorize, and it never reaches other routes.
+    auto passwordRoute = [&state](Req& r, Res& res) {
+        tr_auth_reply out{};
+        std::string cookie;
+        extractDirectCookie(r, cookie, TR_AUTH_COOKIE);
+        int status = tr_auth_route(state.auth.get(), peerIP(r).c_str(), r.method.c_str(), r.path.c_str(),
+                                   r.get_header_value(TR_AUTH_HEADER).c_str(), cookie.c_str(),
+                                   r.body.data(), r.body.size(), &out);
+        r.authId = out.id;
+        // Only discovery routes and cookie-authorized downloads may proceed without a grant.
+        if (!status && !out.id && !tr_auth_open_route(r.method.c_str(), r.path.c_str()) &&
+            !(r.method == "GET" && r.path == "/api/files/download")) {
+            status = 401;
+            std::snprintf(out.json, sizeof(out.json),
+                          "{\"authRequired\":true,\"code\":\"password-required\",\"error\":\"Password required.\"}");
+        }
+        if (!status) return false;
+        recordSignIn(state.accessLog.get(), r.path, peerIP(r), status, out);
+        if (out.retry_after) res.set_header("Retry-After", std::to_string(out.retry_after));
+        if (out.cookie[0]) res.set_header("Set-Cookie", out.cookie);
+        res.set_header("Cache-Control", "no-store");
+        res.status = status;
+        res.set_content(out.json, "application/json");
+        if (status == 200 && r.path == "/api/auth/logout") {
+            std::vector<std::shared_ptr<Session>> closed;
+            std::lock_guard lock(state.mutex);
+            for (auto i = state.sessions.begin(); i != state.sessions.end();) {
+                if (i->second.authId != out.id) { ++i; continue; }
+                if (i->second.log) i->second.log->reason = "sign-in ended";
+                closed.push_back(std::move(i->second.session));
+                i = state.sessions.erase(i);
+            }
+        }
+        return true;
+    };
+    server.Post("/api/auth/password", [passwordRoute](const Req& r, Res& res) {
+        Req login = r;
+        passwordRoute(login, res);
+    });
+    // A sign-in can end while the body of a request is still arriving.
+    server.set_pre_request_handler([&state](Req& r, Res& res) {
+        if (!r.authId || tr_auth_live(state.auth.get(), r.authId)) return http::Server::HandlerResponse::Unhandled;
+        res.status = 401;
+        res.set_header("Cache-Control", "no-store");
+        res.set_content("{\"authRequired\":true,\"code\":\"password-required\",\"error\":\"Authentication expired.\"}",
+                        "application/json");
+        return http::Server::HandlerResponse::Handled;
+    });
+    server.set_pre_routing_handler([&state, passwordRoute](Req& r, Res& res) {
         bool hostLocal = state.local(r);
         auto host = r.get_header_value("Host");
         bool allowed = hostLocal;
@@ -276,6 +359,16 @@ void registerTailnetAuth(http::Server& server, HostState& state) {
         }
         if (!checkBodyLimit(r, res)) {
             return http::Server::HandlerResponse::Handled;
+        }
+        if (!hostLocal && r.path.starts_with("/api/")) {
+            if (r.method == "POST" && r.path == "/api/auth/password") {
+                if (r.contentLength > 1024) {
+                    replyError(res, "Password too long", 413);
+                    return http::Server::HandlerResponse::Handled;
+                }
+            } else if (passwordRoute(r, res)) {
+                return http::Server::HandlerResponse::Handled;
+            }
         }
         return http::Server::HandlerResponse::Unhandled;
     });
@@ -362,7 +455,7 @@ void registerDirectAuth(http::Server& srv, HostState& state) {
 
         if (r.path == "/api/auth" && r.method == "POST") {
             if (!originMatches(r.get_header_value("Origin"), origin)) {
-                replyError(res, "Open this action from TailRemote.", 403);
+                replyError(res, "Open this action from CokacRemote.", 403);
                 return http::Server::HandlerResponse::Handled;
             }
             if (!checkBodyLimit(r, res)) {
@@ -411,7 +504,7 @@ void registerDirectAuth(http::Server& srv, HostState& state) {
             }
             if (r.method != "GET" && r.method != "HEAD") {
                 if (!originMatches(r.get_header_value("Origin"), origin)) {
-                    replyError(res, "Open this action from TailRemote.", 403);
+                    replyError(res, "Open this action from CokacRemote.", 403);
                     return http::Server::HandlerResponse::Handled;
                 }
                 if (!checkBodyLimit(r, res)) {

@@ -203,7 +203,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
             }
         }
         auto doc = MutJsonDoc::object();
-        doc.root().set("service", "tailremote")
+        doc.root().set("service", "cokacremote")
                   .set("name", deviceName())
                   .set("deviceType", deviceType())
                   .set("viewing", viewing);
@@ -305,6 +305,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                .set("networkError", netError)
                .set("launchAtLogin", loginLaunch)
                .set("remoteUnlock", hasService)
+               .set("passwordSet", tr_auth_has_password(state.auth.get()))
                .set("displayModes", physicalModes)
                .set("virtualDisplays", physicalModes)
                .set("virtualDisplayDriverInstalled", vddState != vdd::DriverState::NotInstalled)
@@ -399,12 +400,25 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
     });
     srv.Post("/api/wake", [&, isDirect](const Req& r, Res& res) {
         if (isDirect) return replyError(res, "Tailnet access required.", 403);
+        const bool hostLocal = local(r);
+        if (!hostLocal && !isSignedIn(state, r)) {
+            // Other hosts pass a wake on to this one without its password, once per wake. More than
+            // that from one caller is no longer somebody waking a device.
+            const auto caller = peerIP(r);
+            const auto now = std::chrono::steady_clock::now();
+            std::lock_guard lock(mutex);
+            std::erase_if(state.openWakes, [&](const auto& w) { return now - w.second > std::chrono::seconds(60); });
+            if (std::count_if(state.openWakes.begin(), state.openWakes.end(),
+                              [&](const auto& w) { return w.first == caller; }) >= 20) {
+                return replyError(res, "Too many wake requests. Try again in a minute.", 429);
+            }
+            state.openWakes.emplace_back(caller, now);
+        }
         auto bodyDoc = parseBody(r.body);
         if (!bodyDoc || !bodyDoc.root().isObject()) {
             return replyError(res, "Invalid JSON body.", 400);
         }
         auto body = bodyDoc.root();
-        const bool hostLocal = local(r);
         const std::string peerQuery = hostLocal ? body.str("peer") : std::string();
         if (!peerQuery.empty()) {
             auto cached = wol::findCachedPeer(peerQuery);
@@ -660,7 +674,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                 }
             } else {
                 auto outDoc = MutJsonDoc::object();
-                outDoc.root().set("error", "Virtual Display Driver is not installed. Click Add Virtual Display in the TailRemote panel on Windows to install it in one click.")
+                outDoc.root().set("error", "Virtual Display Driver is not installed. Click Add Virtual Display in the CokacRemote panel on Windows to install it in one click.")
                              .set("code", "vdd-not-installed");
                 return reply(res, outDoc, 412);
             }
@@ -718,7 +732,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         res.set_header("Cache-Control", "public, max-age=86400");
     });
     auto serveIndexHtml = [&, web, isDirect, buildStatusDoc](const Req& r, Res& res) {
-        bool allowInline = !isDirect;
+        bool allowInline = !isDirect && local(r);
         if (isDirect) {
             std::string tok;
             { std::lock_guard lock(mutex); tok = directCfg.token; }

@@ -12,7 +12,7 @@ import threading
 
 def main():
     openssl = shutil.which('openssl') or r'C:\Program Files\Git\usr\bin\openssl.exe'
-    with tempfile.TemporaryDirectory(prefix='tailremote-peer-') as directory:
+    with tempfile.TemporaryDirectory(prefix='cokacremote-peer-') as directory:
         cert = Path(directory) / 'cert.pem'
         key = Path(directory) / 'key.pem'
         subprocess.run([openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
@@ -55,7 +55,7 @@ def main():
                         entered.set()
                         if not release.wait(5):
                             status = 500
-                        body = json.dumps({'service': 'tailremote', 'name': 'Relay', 'lan': [{
+                        body = json.dumps({'service': 'cokacremote', 'name': 'Relay', 'lan': [{
                             'mac': '02:AA:BB:CC:DD:EE', 'ip': '192.0.2.20',
                             'broadcast': '192.0.2.255', 'subnet': '192.0.2.0/24'}]})
                 else:

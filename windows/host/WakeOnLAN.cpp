@@ -99,6 +99,7 @@ bool relayWakeHttp(const std::string& dns, std::string_view mac, std::string_vie
     opts.body = body;
     opts.secure = true;
     opts.maxBytes = 32768;
+    opts.deadlineMs = 8000;
     auto resp = tv::http::requestDirect(hostW.c_str(), 7443, opts, 2000, 2000, 3000, 5000);
     if (!resp.transportOk) {
         errOut = "Relay peer did not respond.";
@@ -468,7 +469,7 @@ WakeResult wakeInterfaces(const std::vector<LanInterface>& interfaces, std::stri
         if (i > 0) subnets += ", ";
         subnets += !interfaces[i].subnet.empty() ? interfaces[i].subnet : interfaces[i].ip;
     }
-    return {false, false, {}, {}, "Not on " + subnets + " and no online TailRemote peer on that LAN is available to relay Wake-on-LAN.", 409};
+    return {false, false, {}, {}, "Not on " + subnets + " and no online CokacRemote peer on that LAN is available to relay Wake-on-LAN.", 409};
 }
 
 #endif

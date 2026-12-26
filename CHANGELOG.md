@@ -11,7 +11,10 @@ Each release section is the single source of truth for GitHub Release notes (ext
 - **Mac host**: optional HDR, 120 Hz virtual displays, input handled off the main thread, sound and picture on one clock, and steadier bitrate after quiet periods.
 - **Typed text and input sources**: text from a phone keyboard is entered as key presses, as TailRemote does, only while the Mac's input source types Latin letters. With one such as Korean it is entered as text, so that it is not turned into Hangul.
 - **Left out**: announcing the host on the local network, Direct Network by default, update checks, Remote Unlock, the banner for the TailRemote iOS app, the Linux host, and the DMG compression that only macOS 14 and later can open.
-- **`windows/` is back as TailRemote has it**: unmodified, without the remote password, and not released from here.
+- **The Windows host is back** for Windows 11 (x64), taken from TailRemote v2.5.0 with this fork's remote password, Tailscale-only access, access log and no updates. GitHub Actions makes an unsigned installer and a ZIP; there is no release yet. See [windows/README.md](windows/README.md).
+  - The service that runs the host as SYSTEM, for the lock screen and administrator prompts, is installed only if its box in setup is ticked. TailRemote ticks it by default.
+  - A test asks for the API routes without the password, and nothing is packaged unless they refuse.
+  - The media socket, the access log and the time limit on requests to other hosts are the work of imsang27.
 - **An upload ends with its sign-in**: signing out or changing the password while a file or folder was on its way did not stop it, and it was still saved. It is now refused, and what had arrived is removed.
 - **Direct Network cannot be switched on, nor appear to be**: the host already refused to listen for it. `cokacremote direct on` now says so instead of saving the setting and printing addresses that did not work, and a settings file that has it on is read as off.
 - **Wake requests without the password are limited**: other hosts pass a wake on to this one without its password. One address can now do that 20 times a minute, no longer without end.

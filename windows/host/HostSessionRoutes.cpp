@@ -136,7 +136,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
     srv.Post("/api/control-state", control);
     srv.Post("/api/offer", [&, isDirect, ownerOf](const Req& r, Res& res){
         if (!test) state.updaterMgr.checkIfStale(resolvedLanguage(), skippedUpdateVersion());
-        if (!isDirect && !test && local(r)) return replyError(res, "Open TailRemote from another tailnet device", 403);
+        if (!isDirect && !test && local(r)) return replyError(res, "Open CokacRemote from another tailnet device", 403);
         if (!test) wakeDisplay();
         auto offerDoc = parseBody(r.body);
         if (!offerDoc) return replyError(res, "Invalid JSON body", 400);
@@ -210,11 +210,14 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             if (survivingSessions() >= 8) {
                 rejectStatus = 429;
                 rejectMsg = "Host session limit reached";
+            } else if (!test && !isDirect && !tr_auth_live(state.auth.get(), r.authId)) {
+                rejectStatus = 401;
+                rejectMsg = "Authentication expired.";
             } else if (isDirect && (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token))) {
                 rejectStatus = 401;
                 rejectMsg = "Authentication required.";
             } else {
-                sessions.emplace(key, Active{owner, clientId, hostIPs, isDirect, session});
+                sessions.emplace(key, Active{owner, clientId, hostIPs, isDirect, session, r.authId});
                 idleSince.reset();
             }
         }
@@ -230,6 +233,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
                 state.lastSessionErrorCode.clear();
                 lastSessionErrorAtMs = GetTickCount64();
             }
+            // A connection that passed the password check but could not be started.
+            if (state.accessLog) state.accessLog->record("session-failed", {{"peer", owner}, {"error", msg}});
             return replyError(res, msg, 400);
         };
         if (!isDirect && !test && reverseActive(dns, offer.boolean("switchDirection",false))) {
@@ -274,9 +279,12 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
                 sessions.erase(key);
                 return replyError(res, "Authentication required.", 401);
             }
-            if (sessions.find(key) == sessions.end()) {
+            const auto started = sessions.find(key);
+            if (started == sessions.end()) {
                 return replyError(res, isDirect ? "Authentication required." : "Session closed", isDirect ? 401 : 404);
             }
+            if (state.accessLog)
+                started->second.log = std::make_unique<SessionLogEntry>(*state.accessLog, key, owner, dns, displayID);
             if (!clientId.empty()) {
                 for (auto it = sessions.begin(); it != sessions.end(); ) {
                     if (it->first != key && it->second.clientId != clientId) {
@@ -486,7 +494,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         std::string uploadErr;
         int uploadStatus = 500;
         if (entryType == "directory") {
-            reader([](const char*, size_t) { return true; });
+            if (!reader([](const char*, size_t) { return true; })) return replyError(res, "File upload failed", 400);
             if (!transfer.createUploadDirectory(filename, destination, upload, &uploadErr, relativePath, transferId, &uploadStatus, destinationPath)) {
                 replyError(res, uploadErr.empty() ? "Could not create destination directory" : uploadErr, uploadStatus);
                 return;
@@ -531,10 +539,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             return true;
         });
         if (!ok || !writeOk) {
-            // Delete via the open file handle before closing.
-            FILE_DISPOSITION_INFO disp{TRUE};
-            SetFileInformationByHandle(upload.handle, FileDispositionInfo, &disp, sizeof(disp));
-            CloseHandle(upload.handle);
+            transfer.discardUpload(upload);
             replyError(res, "File upload failed", 500);
             return;
         }

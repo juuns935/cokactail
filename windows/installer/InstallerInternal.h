@@ -112,6 +112,8 @@ struct InstallerLaunchArgs {
 
 bool isElevated();
 bool isServiceInstalled();
+// Starts the installed host as the signed-in user, never with the rights setup itself has.
+bool startHost(const std::wstring &installDir, bool openPanel);
 bool isSafeInstallDir(const std::wstring &dir, std::wstring &errOut);
 std::wstring selfPath();
 std::wstring defaultInstallDir();

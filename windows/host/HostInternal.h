@@ -1,5 +1,7 @@
 #pragma once
+#include "AccessLog.h"
 #include "DirectNetwork.h"
+#include "PasswordAuth.h"
 #include "rtc/Session.h"
 #include "Tailnet.h"
 #include "transfer/Transfer.h"
@@ -11,16 +13,18 @@
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace tv::host_detail {
 using Req = http::Request;
 using Res = http::Response;
-struct Active { std::string owner, clientId; std::vector<std::string> hostIPs; bool direct = false; std::shared_ptr<Session> session; };
+struct Active { std::string owner, clientId; std::vector<std::string> hostIPs; bool direct = false; std::shared_ptr<Session> session; uint64_t authId = 0; std::unique_ptr<SessionLogEntry> log = nullptr; };
 using SessionMap = tv::FlatMap<std::string, Active>;
 struct AuthFailures {
     tv::FlatMap<std::string, std::vector<std::chrono::steady_clock::time_point>> byPeer;
@@ -46,9 +50,12 @@ struct HostState {
     uint64_t lastSessionErrorAtMs = 0;
     std::string lastVddInstallError;
     AuthFailures authFailures;
+    std::vector<std::pair<std::string, std::chrono::steady_clock::time_point>> openWakes; // of the last minute
+    std::unique_ptr<tr_auth, decltype(&tr_auth_free)> auth{nullptr, tr_auth_free};
     Rtc rtc;
     Transfer transfer;
     updater::RemoteManager updaterMgr;
+    std::unique_ptr<AccessLog> accessLog; // Outlives `sessions`, whose entries write to it.
     SessionMap sessions;
     bool restorePending = false;
     std::optional<std::chrono::steady_clock::time_point> idleSince;
@@ -91,8 +98,10 @@ void replyError(Res& res, std::string_view msg, int status = 400);
 void writeUpdateStatus(MutJsonVal out, const updater::RemoteSnapshot& s);
 JsonDoc parseBody(const std::string& text);
 std::string peerIP(const Req& req);
+bool isSignedIn(HostState& state, const Req& req);
 std::string directPeerIP(const Req& req);
 bool isDirectCookieValid(const Req& req, const std::string& token);
+void recordSignIn(AccessLog* log, const std::string& path, const std::string& peer, int status, const tr_auth_reply& out);
 void registerTailnetAuth(http::Server& server, HostState& state);
 void registerDirectAuth(http::Server& srv, HostState& state);
 void expireAuthFailures(HostState& state);

@@ -1,5 +1,6 @@
 #include "Firewall.h"
 #include "ProtectedFs.h"
+#include "SetupError.h"
 #include "VirtualDisplay.h"
 #include "updater/Updater.h"
 #include "../installer/InstallerInternal.h"
@@ -116,7 +117,7 @@ int testServiceDirectoryTrust() {
 
     const std::wstring tempRoot = fs::tempDirectory();
     CHECK(!tempRoot.empty());
-    const std::wstring scratch = fs::join(tempRoot, L"TailRemoteSvcTrust-" + fs::randomHexNonce(8));
+    const std::wstring scratch = fs::join(tempRoot, L"CokacRemoteSvcTrust-" + fs::randomHexNonce(8));
     CHECK(CreateDirectoryW(scratch.c_str(), nullptr) != FALSE);
 
     const std::wstring writableDir = fs::join(scratch, L"user-writable");
@@ -165,7 +166,7 @@ int testServiceDirectoryTrust() {
 
         if (pfLen > 0 && pfLen < ARRAYSIZE(pfBuf)) {
             const std::wstring trustedDir =
-                fs::join(std::wstring(pfBuf, pfLen), L"TailRemoteSvcTrust-" + fs::randomHexNonce(8));
+                fs::join(std::wstring(pfBuf, pfLen), L"CokacRemoteSvcTrust-" + fs::randomHexNonce(8));
             CHECK(fs::ensureProtectedDirectory(trustedDir,
                                                L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)"));
             CHECK(fs::isTrustedServiceDirectory(trustedDir));
@@ -248,12 +249,36 @@ int main() {
         CHECK(!updater::isTrustedUpdatePublisher(emptyId, evSelf));
         CHECK(!updater::isTrustedUpdatePublisher(emptyId, emptyId));
 
-        CHECK(updater::isExecutablePayloadPath(L"C:\\stage\\TailRemote.exe"));
-        CHECK(updater::isExecutablePayloadPath(L"C:\\stage\\TAILREMOTE.COM"));
+        CHECK(updater::isExecutablePayloadPath(L"C:\\stage\\CokacRemote.exe"));
+        CHECK(updater::isExecutablePayloadPath(L"C:\\stage\\COKACREMOTE.COM"));
         CHECK(updater::isExecutablePayloadPath(L"C:\\stage\\sub\\helper.dll"));
         CHECK(!updater::isExecutablePayloadPath(L"C:\\stage\\Web\\index.html"));
         CHECK(!updater::isExecutablePayloadPath(L"C:\\stage\\README.txt"));
         CHECK(!updater::isExecutablePayloadPath(L"C:\\stage\\LICENSE"));
+    }
+
+    // Updates stay off: a TailRemote build in place of this one would have no remote password.
+    {
+        CHECK(std::wstring(updater::kManifestUrl).find(L"://") == std::wstring::npos);
+        const auto check = updater::checkForUpdates("en", true, "");
+        CHECK(!check.ok && !check.updateAvailable);
+    }
+
+    // A refused uninstall names what helps. Restarting does so only after a time-out.
+    {
+        const auto refused = [](uint32_t winErr, SetupStage stage = SetupStage::ServiceRemove) {
+            return formatSetupError(packSetupError(stage, winErr), true);
+        };
+        const auto says = [](const std::wstring& text, const wchar_t* part) { return text.find(part) != std::wstring::npos; };
+        for (const uint32_t winErr : {ERROR_TIMEOUT, ERROR_SERVICE_REQUEST_TIMEOUT, ERROR_SERVICE_CANNOT_ACCEPT_CTRL})
+            CHECK(says(refused(winErr), L"Restart the PC"));
+        for (const uint32_t winErr : {ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND}) {
+            CHECK(says(refused(winErr), L"Install CokacRemote again"));
+            CHECK(!says(refused(winErr), L"Restart"));
+        }
+        CHECK(says(refused(ERROR_ACCESS_DENIED), L"Windows error 5."));
+        CHECK(!says(refused(ERROR_ACCESS_DENIED), L"Restart"));
+        CHECK(says(refused(ERROR_ACCESS_DENIED, SetupStage::ServiceOpenScm), L"nothing was uninstalled"));
     }
 
     // 2. VDD manifest URL & SHA-256 pinning
@@ -261,8 +286,8 @@ int main() {
         CHECK(vdd::isApprovedVddMirrorUrl("https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip"));
         CHECK(vdd::isApprovedVddMirrorUrl("https://objects.githubusercontent.com/github-production-release-asset/foo.zip"));
         CHECK(vdd::isApprovedVddMirrorUrl("https://release-assets.githubusercontent.com/foo.zip"));
-        CHECK(vdd::isApprovedVddMirrorUrl("https://dl.tailremote.com/drivers/vdd/26.12.3/driver.zip"));
-        CHECK(vdd::isApprovedVddMirrorUrl("HTTPS://DL.TAILREMOTE.COM:443/drivers/vdd/driver.zip"));
+        CHECK(!vdd::isApprovedVddMirrorUrl("https://dl.tailremote.com/drivers/vdd/26.12.3/driver.zip"));
+        CHECK(vdd::isApprovedVddMirrorUrl("HTTPS://GITHUB.COM:443/VirtualDrivers/driver.zip"));
 
         CHECK(!vdd::isApprovedVddMirrorUrl("http://github.com/VirtualDrivers/driver.zip"));
         CHECK(!vdd::isApprovedVddMirrorUrl("http://dl.tailremote.com/driver.zip"));
@@ -275,6 +300,7 @@ int main() {
         CHECK(!vdd::isApprovedVddMirrorUrl("https://github.com/"));
 
         const auto pinned = vdd::pinnedDriverSpec();
+        for (const auto& url : pinned.urls) CHECK(vdd::isApprovedVddMirrorUrl(url));
 
         // Attempt to override SHA-256 must be rejected completely
         const std::string overrideHashJson = R"({
@@ -282,7 +308,7 @@ int main() {
                 "windows-x64-vdd": {
                     "version": "99.0.0",
                     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                    "urls": ["https://dl.tailremote.com/drivers/vdd/99.0.0/evil.zip"]
+                    "urls": ["https://github.com/VirtualDrivers/evil.zip"]
                 }
             }
         })";
@@ -301,19 +327,19 @@ int main() {
         // Mixed URLs with matching SHA-256 keep only approved HTTPS mirrors and pinned SHA-256
         const std::string mixedUrlsJson = std::string(R"({"drivers":{"windows-x64-vdd":{"sha256":")") +
                                           pinned.sha256 +
-                                          R"(","urls":["http://github.com/a.zip","https://evil.example/b.zip","https://dl.tailremote.com/drivers/vdd/26.12.3/mirror.zip"]}}})";
+                                          R"(","urls":["http://github.com/a.zip","https://evil.example/b.zip","https://github.com/VirtualDrivers/mirror.zip"]}}})";
         const auto mergedMixed = vdd::mergeRemoteDriverManifest(pinned, mixedUrlsJson);
         CHECK(mergedMixed.sha256 == pinned.sha256);
         CHECK(mergedMixed.urls.size() == 1);
-        CHECK(mergedMixed.urls[0] == "https://dl.tailremote.com/drivers/vdd/26.12.3/mirror.zip");
+        CHECK(mergedMixed.urls[0] == "https://github.com/VirtualDrivers/mirror.zip");
     }
 
     // 3. Firewall scope helpers
     {
-        CHECK(isOwnedFirewallRuleName(L"TailRemote"));
-        CHECK(isOwnedFirewallRuleName(L"TailRemote (UDP)"));
-        CHECK(isOwnedFirewallRuleName(L"tailremote (tcp)"));
-        CHECK(!isOwnedFirewallRuleName(L"Block TailRemote"));
+        CHECK(isOwnedFirewallRuleName(L"CokacRemote"));
+        CHECK(isOwnedFirewallRuleName(L"CokacRemote (UDP)"));
+        CHECK(isOwnedFirewallRuleName(L"cokacremote (tcp)"));
+        CHECK(!isOwnedFirewallRuleName(L"Block CokacRemote"));
         CHECK(!isOwnedFirewallRuleName(L"Corporate Policy"));
         CHECK(!isOwnedFirewallRuleName(L""));
 
@@ -361,7 +387,7 @@ int main() {
         CHECK(vddSddl.find(L"(A;OICI;0x1301bf;;;BU)") == std::wstring::npos);
         CHECK(fs::buildVddConfigDirSddl(L"S-1-5-32-545").find(L"0x1301bf") == std::wstring::npos);
 
-        const std::wstring stage = fs::createProtectedStagingDir(L"TailRemoteTest", false);
+        const std::wstring stage = fs::createProtectedStagingDir(L"CokacRemoteTest", false);
         CHECK(!stage.empty());
         CHECK(fs::isDirectory(stage));
         CHECK(!fs::hasReparsePointInTree(stage));
@@ -381,7 +407,7 @@ int main() {
 
     // 5. Uninstaller deferred PowerShell cleanup isolation
     {
-        const std::wstring stage = fs::createProtectedStagingDir(L"TailRemoteUninstallTest", false);
+        const std::wstring stage = fs::createProtectedStagingDir(L"CokacRemoteUninstallTest", false);
         CHECK(!stage.empty());
 
         const std::wstring specialDirName =
@@ -389,7 +415,7 @@ int main() {
         const std::wstring targetDir = fs::join(stage, specialDirName);
         CHECK(CreateDirectoryW(targetDir.c_str(), nullptr) != 0);
 
-        const std::wstring hostExe = fs::join(targetDir, L"TailRemote.exe");
+        const std::wstring hostExe = fs::join(targetDir, L"CokacRemote.exe");
         const std::wstring legacyExe = fs::join(targetDir, L"Uninstall.exe");
         const std::wstring markerFile = fs::join(stage, L"injected.txt");
         const char dummy[] = "x";

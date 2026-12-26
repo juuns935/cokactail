@@ -517,6 +517,38 @@ static void run_tailscale_interface_binding_scenario(void)
 
 #if defined(__APPLE__)
     CHECK(tailrtc_bind_to_tailscale_interface(rtc, absent, 2) == -3);
+#elif defined(_WIN32)
+    CHECK(tailrtc_bind_to_tailscale_interface(rtc, absent, 2) == -4);
+    CHECK(tailrtc_bind_to_tailscale_interface(rtc, absent, 1) == -3);
+    CHECK(tailrtc_bind_to_tailscale_interface(rtc, absent + 1, 1) == -3);
+    /* A Tailscale address this machine has, if the caller gave it one. */
+    const char *present = getenv("TAILRTC_TEST_TAILSCALE_IP");
+    if (present && present[0]) {
+        CHECK(tailrtc_bind_to_tailscale_interface(rtc, &present, 1) == 0);
+        struct sockaddr_in local, want;
+        int local_len = (int)sizeof(local);
+        memset(&want, 0, sizeof(want));
+        CHECK(inet_pton(AF_INET, present, &want.sin_addr) == 1);
+        CHECK(getsockname(rtc->sock, (struct sockaddr *)&local, &local_len) == 0);
+        CHECK(local.sin_family == AF_INET && local.sin_addr.s_addr == want.sin_addr.s_addr);
+        CHECK(rtc->local_port != 0 && ntohs(local.sin_port) == rtc->local_port);
+
+        /* What is sent to the port at another address of this machine does not arrive;
+         * what is sent to the Tailscale address does. */
+        SOCKET sender = socket(AF_INET, SOCK_DGRAM, 0);
+        CHECK(sender != INVALID_SOCKET);
+        struct sockaddr_in dest = local;
+        dest.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        CHECK(sendto(sender, "other", 5, 0, (struct sockaddr *)&dest, sizeof(dest)) == 5);
+        Sleep(200);
+        CHECK(sendto(sender, "tailnet", 7, 0, (struct sockaddr *)&local, sizeof(local)) == 7);
+        Sleep(200);
+        char got[16];
+        CHECK(recv(rtc->sock, got, sizeof(got), 0) == 7);
+        CHECK(recv(rtc->sock, got, sizeof(got), 0) < 0);
+        closesocket(sender);
+        printf("test_session: bound to %s\n", present);
+    }
 #else
     CHECK(tailrtc_bind_to_tailscale_interface(rtc, absent, 2) == -2);
 #endif
