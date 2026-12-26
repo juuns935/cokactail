@@ -89,7 +89,7 @@ jobs:
       - name: Install esbuild for AST web minification
         shell: pwsh
         run: |
-          npm install -g --ignore-scripts "esbuild@$env:ESBUILD_VERSION" terser@5.44.1
+          npm install -g --ignore-scripts "esbuild@$env:ESBUILD_VERSION" terser@5.51.4
           $npmRoot = (npm root -g).Trim()
           $resolved = $null
           foreach ($cand in @(
