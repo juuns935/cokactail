@@ -8,10 +8,12 @@ import android.content.ContentValues
 import android.content.DialogInterface
 import android.content.pm.PackageManager
 import android.graphics.Insets
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.view.Display
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.View
@@ -119,6 +121,22 @@ class ViewerTest {
     /** Runs a shell command and waits for it to end. */
     private fun shell(command: String) {
         ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
+    }
+
+    /** Turns the tablet for the time of [check]. */
+    private fun whileTurned(check: () -> Unit) {
+        val orientation = onActivity { it.resources.configuration.orientation }
+        instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_90)
+        try {
+            waitUntil("the tablet is turned") { onActivity { it.resources.configuration.orientation } != orientation }
+            check()
+        } finally {
+            instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+        }
+    }
+
+    private fun addressHasRoom(): Boolean = onActivity { activity ->
+        activity.findViewById<View>(R.id.address).run { isShown && width > rootView.width / 2 }
     }
 
     // Keys
@@ -324,14 +342,72 @@ class ViewerTest {
     @Test fun turningTheTabletKeepsTheSession() {
         openKeyPage("macos")
         val before = onActivity { it.page }
-        val orientation = onActivity { it.resources.configuration.orientation }
-        instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_90)
+        whileTurned {
+            assertSame(before, onActivity { it.page })
+            assertEquals("true", js("window.ready"))
+        }
+    }
+
+    @Test fun movingToAnotherScreenKeepsTheSession() {
+        openKeyPage("macos")
+        val before = onActivity { it.page }
+        val task = onActivity { it.taskId }
+        // Android draws this screen in a window of its own; to an app it is a second monitor.
+        shell("settings put global overlay_display_devices 1280x720/160")
         try {
-            waitUntil("the tablet is turned") { onActivity { it.resources.configuration.orientation } != orientation }
+            val displays = app.getSystemService(DisplayManager::class.java)
+            waitUntil("there is a second screen") { displays.displays.size > 1 }
+            for (display in listOf(displays.displays.last().displayId, Display.DEFAULT_DISPLAY)) {
+                shell("am display move-stack $task $display")
+                waitUntil("the app is on screen $display") { onActivity { it.display?.displayId } == display }
+                assertSame(before, onActivity { it.page })
+                assertEquals("true", js("window.ready"))
+            }
+        } finally {
+            shell("settings delete global overlay_display_devices")
+        }
+    }
+
+    @Test fun aNewLookOfTheSystemKeepsTheSession() {
+        openKeyPage("macos")
+        val before = onActivity { it.page }
+        // As with the colours of a new wallpaper, the system gets a resource overlay for this.
+        val ways = mapOf(0 to "threebutton", 2 to "gestural")
+        fun navigation() = onActivity {
+            it.resources.getInteger(it.resources.getIdentifier("config_navBarInteractionMode", "integer", "android"))
+        }
+        fun navigateBy(way: Int) {
+            shell("cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.${ways[way]}")
+            waitUntil("the tablet is used by ${ways[way]}") { navigation() == way }
+        }
+        val usual = navigation()
+        try {
+            navigateBy(ways.keys.first { it != usual })
             assertSame(before, onActivity { it.page })
             assertEquals("true", js("window.ready"))
         } finally {
-            instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+            navigateBy(usual)
+        }
+    }
+
+    @Test fun theFormFitsTheTabletAfterItIsTurned() {
+        onActivity { it.findViewById<EditText>(R.id.address).setText("my-mac") }
+        whileTurned {
+            waitUntil("the address has room") { addressHasRoom() }
+            assertEquals("my-mac", onActivity { it.findViewById<TextView>(R.id.address).text.toString() })
+        }
+    }
+
+    @Test fun theFormFitsAfterASessionInWhichTheTabletWasTurned() {
+        openKeyPage("macos")
+        whileTurned {
+            onActivity { it.onFailed("the reason") }
+            waitUntil("the address has room") { addressHasRoom() }
+            onActivity {
+                val message = it.findViewById<TextView>(R.id.message)
+                assertTrue(message.isShown)
+                assertTrue(message.text.contains("the reason"))
+            }
         }
     }
 
