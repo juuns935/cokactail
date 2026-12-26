@@ -9,8 +9,10 @@ class HostAddressTest {
         assertEquals("https://my-mac.tail1.ts.net:7443/", normalizeHost(" my-mac.tail1.ts.net "))
 
     @Test fun `a port that was typed is kept`() {
-        for (text in listOf("my-mac.tail1.ts.net:8443", "https://my-mac.tail1.ts.net:8443", "https://my-mac.tail1.ts.net:8443/")) {
-            assertEquals(text, "https://my-mac.tail1.ts.net:8443/", normalizeHost(text))
+        for (port in listOf(7443, 8443)) {
+            for (text in listOf("my-mac.tail1.ts.net:$port", "https://my-mac.tail1.ts.net:$port", "https://my-mac.tail1.ts.net:$port/")) {
+                assertEquals(text, "https://my-mac.tail1.ts.net:$port/", normalizeHost(text))
+            }
         }
     }
 

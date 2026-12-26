@@ -25,13 +25,18 @@ class HostPageRulesTest {
         }
     }
 
-    @Test fun `the desktop layout asks for the desktop site as Chrome does`() = assertEquals(
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
-        desktopUserAgent(
-            "Mozilla/5.0 (Linux; Android 16; TB000 Build/AB1.2; wv) AppleWebKit/537.36 (KHTML, like Gecko) " +
-                "Version/4.0 Chrome/143.0.0.0 Mobile Safari/537.36",
-        ),
-    )
+    @Test fun `the desktop layout asks for the desktop site as Chrome does`() {
+        // The second is what Android 17 makes of the first: the same for every tablet.
+        for (system in listOf("Linux; Android 16; TB000 Build/AB1.2; wv", "Linux; Android 10; K; wv")) {
+            assertEquals(
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+                desktopUserAgent(
+                    "Mozilla/5.0 ($system) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                        "Version/4.0 Chrome/143.0.0.0 Mobile Safari/537.36",
+                ),
+            )
+        }
+    }
 
     @Test fun `a downloaded file keeps its Korean name`() = assertEquals(
         "보고서 1+2.pdf",
