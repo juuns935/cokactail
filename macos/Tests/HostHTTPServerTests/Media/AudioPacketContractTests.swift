@@ -1,9 +1,22 @@
+import AudioToolbox
 import CTailRTC
 import Foundation
 import XCTest
 @testable import CokacRemote
 
 final class AudioPacketContractTests: XCTestCase {
+    /// The packet limit and the bit rate are improvements: a macOS that refuses them must not
+    /// leave the session without sound.
+    func testSoundGoesOnWhenTheEncoderRefusesItsSettings() throws {
+        let encoder = try XCTUnwrap(AudioToolboxOpusEncoder(set: { _, _, _, _ in kAudioConverterErr_PropertyNotSupported }))
+        let pcm = (0..<1920).map { Int16(sin(Double($0 / 2) * 0.05) * 8000) }
+        var packets = 0
+        for frame in 0..<50 {
+            pcm.withUnsafeBufferPointer { encoder.pushPCM($0, rtpTimestamp: UInt32(frame * 960)) { _, _, _ in packets += 1 } }
+        }
+        XCTAssertGreaterThanOrEqual(packets, 48) // the encoder may hold back the first ones
+    }
+
     func testStereoEncoderPacketContinuity() throws {
         let encoder = try XCTUnwrap(AudioToolboxOpusEncoder())
         var config = tailrtc_config_t()
