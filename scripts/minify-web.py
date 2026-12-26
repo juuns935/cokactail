@@ -479,7 +479,7 @@ def _esbuild_bundle_app(esbuild: str, app_js: str) -> bytes | None:
 
 
 def _terser_minify(source: bytes) -> bytes:
-    version = "5.44.1"
+    version = "5.51.4"
     terser = os.environ.get("TERSER_PATH") or shutil.which("terser")
     cmd = [terser] if terser else [shutil.which("npx") or "npx", "--yes", f"terser@{version}"]
     result = subprocess.run(cmd + ["--version"], capture_output=True, text=True,

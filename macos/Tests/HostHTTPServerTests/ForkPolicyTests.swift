@@ -26,14 +26,18 @@ final class ForkPolicyTests: XCTestCase {
     }
 
     /// The server as the app sets it up, reached by Tailscale at mac.ts.net.
-    private func startServer(_ host: HostController) async throws -> (server: HostHTTPServer, port: UInt16) {
+    private func startServer(
+        _ host: HostController, whileStoring: @escaping @Sendable () async throws -> Void = {}
+    ) async throws -> (server: HostHTTPServer, port: UInt16) {
         let transfer = await MainActor.run { PlatformTransfer() }
         let server = HostHTTPServer(
             webRoot: root, port: 0, handler: { await host.handle($0) },
             createUpload: { [uploads] name, destination, path, id, isDirectory, _ in
-                try transfer.createUploadFileWithLease(
+                let made = try transfer.createUploadFileWithLease(
                     filename: name, destination: destination, relativePath: path, transferId: id,
                     isDirectory: isDirectory, baseDirectoryOverride: uploads)
+                try await whileStoring()
+                return made
             },
             downloadLookup: { _ in nil }, tailscaleProxyVerifier: { _, _, _ in true },
             passwordSettingsURL: settings
@@ -54,6 +58,38 @@ final class ForkPolicyTests: XCTestCase {
         for (name, value) in headers { lines.append("\(name): \(value)") }
         try client.write(lines.joined(separator: "\r\n") + "\r\n\r\n" + body)
         return try client.response()
+    }
+
+    /// Another device on the tailnet, as Tailscale passes its requests on.
+    private func remote(_ address: String = "100.64.0.9") -> [String: String] {
+        ["Host": "mac.ts.net:7443", "Origin": "https://mac.ts.net:7443", "X-Forwarded-For": address]
+    }
+
+    private func signIn(on port: UInt16, from address: String = "100.64.0.9") throws -> [String: String] {
+        let reply = try call("POST", "/api/auth/password", on: port, headers: remote(address), body: "correct horse")
+        return remote(address).merging(["X-CokacRemote-Session": try XCTUnwrap(reply.json["session"] as? String)]) { $1 }
+    }
+
+    private func arrived() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: uploads.path).sorted()
+    }
+
+    /// Sends the headers of an upload and its first piece, and leaves the rest to the caller.
+    private func beginUpload(_ headers: [String: String], on port: UInt16, path: String = "/api/files/upload") throws -> TCPClient {
+        let client = try TCPClient(port: port)
+        var lines = ["POST \(path) HTTP/1.1", "Connection: close", "Transfer-Encoding: chunked"]
+        for (name, value) in headers { lines.append("\(name): \(value)") }
+        // Enough to be written at once.
+        try client.write(lines.joined(separator: "\r\n") + "\r\n\r\n186a0\r\n\(String(repeating: "x", count: 100_000))\r\n")
+        return client
+    }
+
+    private func waitUntil(_ seconds: Double = 5, _ done: () throws -> Bool) async throws -> Bool {
+        for _ in 0..<Int(seconds * 100) {
+            if try done() { return true }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return try done()
     }
 
     // MARK: - Direct Network
@@ -114,30 +150,35 @@ final class ForkPolicyTests: XCTestCase {
 
     // MARK: - Without the password
 
-    /// Takes the routes from the sources, so that one a merge adds is covered too.
+    /// Asks for every API path that the sources name, wherever it is handled and in whichever way
+    /// it is matched, so that one a merge adds or opens is covered too.
     func testOnlyThreeRoutesAreOpenWithoutThePassword() async throws {
-        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../Sources/CokacRemote").standardizedFileURL
-        let pattern = try NSRegularExpression(pattern: #"\("([A-Z]+)", "(/api/[^"]+)"\)"#)
-        var routes: Set<String> = ["POST /api/files/upload", "GET /api/files/download", "POST /api/sessions/x", "DELETE /api/sessions/x"]
-        for file in ["HostController.swift", "HostControllerRoutes.swift"] {
-            let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
-            for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-                routes.insert((1...2).map { String(text[Range(match.range(at: $0), in: text)!]) }.joined(separator: " "))
-            }
+        let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../..").standardizedFileURL
+        let sources = repository.appendingPathComponent("macos/Sources/CokacRemote")
+        let files = try FileManager.default.subpathsOfDirectory(atPath: sources.path).filter { $0.hasSuffix(".swift") }
+            .map { sources.appendingPathComponent($0) } + [repository.appendingPathComponent("shared/auth/PasswordAuth.c")]
+        var paths: Set<String> = [], endings: Set<String> = [""]
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for match in text.matches(of: #/"(/api/[^"\\]*)/#) { paths.insert(String(match.1)) }
+            for match in text.matches(of: #/hasSuffix\("(/[^"\\]+)"\)/#) { endings.insert(String(match.1)) }
         }
-        XCTAssertGreaterThan(routes.count, 15)
+        XCTAssertGreaterThan(paths.count, 20)
+        // A path that others only begin with stands for all of them.
+        paths = Set(paths.flatMap { path in path.hasSuffix("/") ? endings.map { path + "x" + $0 } : [path] })
+
         let host = await MainActor.run { HostController() }
         let (_, port) = try await startServer(host)
         var open: [String] = []
-        for route in routes.sorted() {
-            let parts = route.split(separator: " ").map(String.init)
-            let reply = try call(parts[0], parts[1], on: port, headers: [
-                "Host": "mac.ts.net:7443", "Origin": "https://mac.ts.net:7443", "X-Forwarded-For": "100.64.0.9",
-            ], body: parts[0] == "POST" ? "{}" : "")
-            if reply.status != 401 { open.append(route) }
+        for path in paths.sorted() {
+            for method in ["DELETE", "GET", "POST", "PUT"] {
+                let reply = try call(method, path, on: port, headers: remote(), body: method == "GET" ? "" : "{}")
+                // Setting the password is for this Mac only, with or without the old one.
+                if reply.status != (path == "/api/password" ? 403 : 401) { open.append("\(method) \(path)") }
+            }
         }
-        XCTAssertEqual(open, ["GET /api/control-state", "GET /api/device", "POST /api/control-state", "POST /api/wake"])
+        XCTAssertEqual(open, ["GET /api/control-state", "POST /api/control-state", "GET /api/device", "POST /api/wake"])
     }
 
     /// A request whose sign-in ends while its body is on the way is refused, and leaves nothing.
@@ -146,13 +187,6 @@ final class ForkPolicyTests: XCTestCase {
         let (server, port) = try await startServer(host)
         let verifier = try XCTUnwrap(RemotePassword.verifier(for: "correct horse"))
         try await server.setPassword(verifier)
-        let remote = ["Host": "mac.ts.net:7443", "Origin": "https://mac.ts.net:7443", "X-Forwarded-For": "100.64.0.9"]
-        func signIn() throws -> [String: String] {
-            let reply = try call("POST", "/api/auth/password", on: port, headers: remote, body: "correct horse")
-            return remote.merging(["X-CokacRemote-Session": try XCTUnwrap(reply.json["session"] as? String)]) { $1 }
-        }
-        func arrived() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: uploads.path).sorted() }
-
         let kinds: [(path: String, headers: [String: String])] = [
             ("/api/files/upload", ["X-Filename": "late"]),
             ("/api/files/upload", ["X-Filename": "late", "X-Entry-Type": "directory"]),
@@ -161,17 +195,12 @@ final class ForkPolicyTests: XCTestCase {
         for kind in kinds {
             for ending in ["nothing", "sign-out", "password change", "sign-out after the last piece"] {
                 let label = "\(kind), \(ending)"
-                let signedIn = try signIn()
-                let client = try TCPClient(port: port)
-                var lines = ["POST \(kind.path) HTTP/1.1", "Connection: close", "Transfer-Encoding: chunked"]
-                for (name, value) in signedIn.merging(kind.headers, uniquingKeysWith: { $1 }) { lines.append("\(name): \(value)") }
-                // Enough for the first piece to be written before the sign-in ends.
-                let piece = String(repeating: "x", count: 100_000)
-                try client.write(lines.joined(separator: "\r\n") + "\r\n\r\n186a0\r\n\(piece)\r\n")
+                let signedIn = try signIn(on: port)
+                let client = try beginUpload(signedIn.merging(kind.headers) { $1 }, on: port, path: kind.path)
                 if ending == "sign-out after the last piece" { try client.write("5\r\nhello\r\n") }
                 if kind.headers == ["X-Filename": "late"] {
-                    for _ in 0..<200 where try arrived().isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-                    XCTAssertEqual(try arrived(), ["late"], label)
+                    let begun = try await waitUntil { try arrived() == ["late"] }
+                    XCTAssertTrue(begun, label)
                 } else {
                     try await Task.sleep(for: .milliseconds(50))
                 }
@@ -197,29 +226,69 @@ final class ForkPolicyTests: XCTestCase {
         }
     }
 
-    @MainActor
-    func testWakeWithoutThePasswordIsLimitedPerCaller() async {
-        let host = HostController()
-        // The broadcast address is refused, so no packet leaves this Mac.
-        func wake(from ip: String?, local: Bool = false, grant: RemoteGrant? = nil) async -> Int {
-            await host.handle(HostRequest(
-                method: "POST", path: "/api/wake",
-                body: Data(#"{"mac":"AA:BB:CC:DD:EE:01","broadcast":"8.8.8.8"}"#.utf8),
-                local: local, direct: false, directToken: nil, clientIP: ip, hostHeader: nil, grant: grant
-            )).status
+    /// A sender that stops sends no piece to check, and could keep the connection open.
+    func testAStoppedUploadGoesWithItsSignIn() async throws {
+        let host = await MainActor.run { HostController() }
+        let (server, port) = try await startServer(host)
+        let verifier = try XCTUnwrap(RemotePassword.verifier(for: "correct horse"))
+        try await server.setPassword(verifier)
+
+        // Signed in, it may pause for as long as it likes.
+        let paused = try beginUpload(try signIn(on: port).merging(["X-Filename": "paused"]) { $1 }, on: port)
+        try await Task.sleep(for: .seconds(3))
+        try paused.write("0\r\n\r\n")
+        XCTAssertEqual(try paused.response().status, 200)
+        XCTAssertEqual(try arrived(), ["paused"])
+
+        let stopped = try beginUpload(try signIn(on: port).merging(["X-Filename": "stopped"]) { $1 }, on: port)
+        let begun = try await waitUntil { try arrived() == ["paused", "stopped"] }
+        XCTAssertTrue(begun)
+        try await server.setPassword(verifier)
+        let gone = try await waitUntil { try arrived() == ["paused"] }
+        XCTAssertTrue(gone, "what had arrived is still there")
+        stopped.close()
+    }
+
+    /// The answer has to say what is there: a folder that is refused must not have been made.
+    func testAFolderIsNotRefusedAfterItWasMade() async throws {
+        let host = await MainActor.run { HostController() }
+        let go = root.appendingPathComponent("go")
+        let (server, port) = try await startServer(host, whileStoring: {
+            while !FileManager.default.fileExists(atPath: go.path) { try await Task.sleep(for: .milliseconds(10)) }
+        })
+        let verifier = try XCTUnwrap(RemotePassword.verifier(for: "correct horse"))
+        try await server.setPassword(verifier)
+        let client = try beginUpload(
+            try signIn(on: port).merging(["X-Filename": "folder", "X-Entry-Type": "directory"]) { $1 }, on: port)
+        try client.write("0\r\n\r\n")
+        let made = try await waitUntil { try arrived() == ["folder"] }
+        XCTAssertTrue(made)
+        try await server.setPassword(verifier)
+        try Data().write(to: go)
+        XCTAssertEqual(try client.response().status, 200)
+        XCTAssertEqual(try arrived(), ["folder"])
+    }
+
+    func testOnlyWakeRequestsWithoutThePasswordAreLimited() async throws {
+        let host = await MainActor.run { HostController() }
+        let (server, port) = try await startServer(host)
+        try await server.setPassword(try XCTUnwrap(RemotePassword.verifier(for: "correct horse")))
+        // "{}" names no device, so no packet leaves this Mac.
+        func wake(_ headers: [String: String]) throws -> Int {
+            try call("POST", "/api/wake", on: port, headers: headers, body: "{}").status
         }
-        for _ in 0..<20 {
-            let status = await wake(from: "100.64.0.9")
-            XCTAssertEqual(status, 400)
-        }
-        let limited = await wake(from: "100.64.0.9")
-        XCTAssertEqual(limited, 429)
-        // Others are not held up by it: another host, this Mac, and a viewer that has signed in.
-        let other = await wake(from: "100.64.0.10")
-        XCTAssertEqual(other, 400)
-        let here = await wake(from: nil, local: true)
-        XCTAssertEqual(here, 400)
-        let viewer = await wake(from: "100.64.0.9", grant: RemoteGrant(store: RemotePassword(record: ""), id: 1))
-        XCTAssertEqual(viewer, 400)
+        let viewer = try signIn(on: port)
+        for _ in 0..<25 { XCTAssertEqual(try wake(viewer), 400) }
+        for _ in 0..<20 { XCTAssertEqual(try wake(remote()), 400) }
+        XCTAssertEqual(try wake(remote()), 429)
+        // The sign-in of another device does not count, one of its own does.
+        XCTAssertEqual(try wake(viewer.merging(remote("100.64.0.10")) { $1 }), 400)
+        for _ in 0..<19 { _ = try wake(viewer.merging(remote("100.64.0.10")) { $1 }) }
+        XCTAssertEqual(try wake(viewer.merging(remote("100.64.0.10")) { $1 }), 429)
+        XCTAssertEqual(try wake(viewer), 400)
+        // Neither another host nor this Mac is held up by it.
+        XCTAssertEqual(try wake(remote("100.64.0.11")), 400)
+        let here = "127.0.0.1:\(port)"
+        XCTAssertEqual(try wake(["Host": here, "Origin": "http://\(here)", "X-CokacRemote-Local": server.localKey]), 400)
     }
 }

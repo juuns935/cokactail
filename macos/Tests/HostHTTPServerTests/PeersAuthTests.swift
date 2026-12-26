@@ -162,6 +162,29 @@ final class PeersAuthTests: XCTestCase {
         )
         XCTAssertEqual(tsResp.status, 401)
 
+        // ... and with it the viewer gets the devices -> 200
+        let password = "peers test password"
+        try await srv.setPassword(try XCTUnwrap(RemotePassword.verifier(for: password)))
+        let signIn = try request(
+            "/api/auth/password",
+            method: "POST",
+            hostHeader: "mac.ts.net:7443",
+            headers: ["X-Forwarded-For": "100.64.0.99", "Origin": "https://mac.ts.net:7443"],
+            body: Data(password.utf8),
+            on: mainPort
+        )
+        let signedInResp = try request(
+            "/api/peers",
+            hostHeader: "mac.ts.net:7443",
+            headers: [
+                "X-Forwarded-For": "100.64.0.99",
+                "X-CokacRemote-Session": try XCTUnwrap(signIn.json["session"] as? String)
+            ],
+            on: mainPort
+        )
+        XCTAssertEqual(signedInResp.status, 200)
+        try assertPeerPayload(signedInResp.body)
+
         // 3. Direct Network authenticated remote request -> 403
         let directAuthResp = try request(
             "/api/peers",

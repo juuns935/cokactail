@@ -98,6 +98,9 @@ struct HTTPRequest: Sendable {
         try await connection.nextBodyChunk()
     }
 
+    /// Ends the request without an answer, also while it waits for more of its body.
+    func close() { connection.close() }
+
     func readBodyData(maxBytes: Int) async throws -> Data {
         if let count = contentLength, count > maxBytes { throw HTTPBodyError.payloadTooLarge }
         var data = Data()
@@ -341,6 +344,7 @@ final class TailHTTPConnection: @unchecked Sendable {
         timer.setEventHandler { connection.cancel() }
         timer.activate()
     }
+    fileprivate func close() { connection.cancel() }
     private func receive() async throws {
         guard !eof else { throw FramingError(status: 400) }
         if timeout > 0 { timer.schedule(deadline: .now() + timeout) }

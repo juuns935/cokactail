@@ -23,6 +23,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 - **A folder drop no longer loses files silently**: if part of a dropped folder cannot be read, the transfer is reported as failed.
 - **Media keys are let go when the connection drops**: a volume, play or track key held at that moment stayed pressed on this Mac.
 - **Caps Lock no longer holds up the host**: while an app that hangs is asked to switch the input source, the picture and the pointer keep going, and the keys typed meanwhile follow in order.
+- **Mbed TLS 3.6.8**: the library that encrypts the connection to a viewer is updated from 3.6.4, with the fixes made since. One stops a cut-off first message from a viewer from being read past its end; another lets that message arrive in several pieces.
 
 ## CokacRemote 1.4.8 (2026-12-24)
 

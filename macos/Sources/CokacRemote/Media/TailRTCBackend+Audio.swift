@@ -23,10 +23,11 @@ final class AudioToolboxOpusEncoder {
         var offset: Int
     }
 
-    init?() {
+    /// `set` is replaced in tests only.
+    init?(set: (AudioConverterRef, AudioConverterPropertyID, UInt32, UnsafeRawPointer) -> OSStatus = AudioConverterSetProperty) {
         // Encode 2-channel stereo Opus (RFC 7587 opus/48000/2).
         self.pcmAccum = [Int16](repeating: 0, count: Self.frameCountPerPacket * Self.channels)
-        self.outputBuf = []
+        self.outputBuf = [UInt8](repeating: 0, count: Int(TAILRTC_AUDIO_MAX_PAYLOAD))
 
         var inDesc = AudioStreamBasicDescription(
             mSampleRate: 48_000.0,
@@ -61,19 +62,15 @@ final class AudioToolboxOpusEncoder {
         var packetLimit = UInt32(TAILRTC_AUDIO_MAX_PAYLOAD) * 8
         var maximumPacketSize: UInt32 = 0
         var propertySize = UInt32(MemoryLayout<UInt32>.size)
-        guard AudioConverterSetProperty(
-            conv, kAudioCodecPropertyPacketSizeLimitForVBR, propertySize, &packetLimit
-        ) == noErr,
-        AudioConverterSetProperty(
-            conv, kAudioConverterEncodeBitRate, propertySize, &bitrate
-        ) == noErr,
-        AudioConverterGetProperty(
+        // Unlike TailRemote, sound is not given up if a setting is refused: without them only
+        // packets over the limit are dropped.
+        _ = set(conv, kAudioCodecPropertyPacketSizeLimitForVBR, propertySize, &packetLimit)
+        _ = set(conv, kAudioConverterEncodeBitRate, propertySize, &bitrate)
+        if AudioConverterGetProperty(
             conv, kAudioConverterPropertyMaximumOutputPacketSize, &propertySize, &maximumPacketSize
-        ) == noErr, maximumPacketSize > 0 else {
-            AudioConverterDispose(conv)
-            return nil
+        ) == noErr, Int(maximumPacketSize) > outputBuf.count {
+            self.outputBuf = [UInt8](repeating: 0, count: Int(maximumPacketSize))
         }
-        self.outputBuf = [UInt8](repeating: 0, count: Int(maximumPacketSize))
         self.converter = conv
     }
 
