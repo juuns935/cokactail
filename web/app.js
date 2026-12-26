@@ -431,6 +431,7 @@ function startViewer() {
           if (!isSelectionCurrent(generation) || getCurrent() !== prevSession) return;
         }
         const mode = streamMode(prefs);
+        const before = session.readInboundVideoDiag(prevSession.pc);
         const switchReq = api('/api/sessions/' + encodeURIComponent(prevSession.id) + '/display', 'POST', {
           displayId: display.id,
           fps: mode.fps,
@@ -448,6 +449,8 @@ function startViewer() {
         session.claimTab(display.id);
         prevSession.applyAudio?.();
         prevSession.sendRaw?.('request-keyframe');
+        // The display the user chose starts with a key frame. Old frames can still be on their way.
+        if (push) session.expectPicture(prevSession, before, 'keyFramesDecoded', 4000);
         return;
       } catch {
         if (!isSelectionCurrent(generation)) return;

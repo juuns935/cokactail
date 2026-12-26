@@ -10,7 +10,7 @@ import {
   resolveSlowConnectActions,
   setTouchCursorShape,
 } from './overlay.js';
-import { createPresentationWatchdog } from './presentation-watchdog.js';
+import { createPresentationWatchdog, createStallLimit } from './presentation-watchdog.js';
 import { readInboundVideoDiag, summarizeRtcStats } from './rtc-stats.js';
 
 const AUTO_RECONNECT_DELAYS = [250, 500, 1000, 2000, 3500, 5000];
@@ -56,6 +56,7 @@ export function initSession({
   let startupRecoveryAttempts = 0;
   let hevcAutoFallback = false;
   const hevcTracker = createHevcFallbackTracker();
+  const stallLimit = createStallLimit();
   let foregroundWatchdog = null;
   let pauseResumeTimer = null;
   let pauseResumeAttempts = 0;
@@ -86,6 +87,7 @@ export function initSession({
   const resetStartupRecovery = () => {
     startupRecoveryAttempts = 0;
     hevcTracker.reset();
+    stallLimit.reset();
   };
   const resetHevcAutoFallback = () => {
     hevcAutoFallback = false;
@@ -174,6 +176,7 @@ export function initSession({
     ov()?.clearSlowConnect();
     clearAutoReconnect(true);
     clearFirstFrameWatchdog(current, true);
+    stallLimit.reset();
     clearTimeout(foregroundWatchdog);
     foregroundWatchdog = null;
     clearTimeout(pauseResumeTimer);
@@ -466,8 +469,17 @@ export function initSession({
         onResumeVideo: () => session.resumeVideo?.(),
         onRequestKeyframe: () => session.sendRaw('request-keyframe'),
         onReconnect: () => {
-          clearAutoReconnect(true);
-          connect();
+          if (stallLimit.mayReconnect()) {
+            clearAutoReconnect(true);
+            connect();
+            return;
+          }
+          stopSession();
+          ov()?.showConnection(t('conn.lost'), true, {
+            context: 'WebRTC video stream',
+            error: 'The picture stopped again after reconnecting',
+          });
+          $('dataSaverButton').hidden = Boolean(getPrefs()?.dataSaver);
         },
       });
       session.stopPresentationWatchdog = presentationWatchdog.stop;
@@ -665,6 +677,24 @@ export function initSession({
     onFirstFrame();
   };
 
+  /** Connects again unless [count] of the statistics grows from [before] within [waitMs]. */
+  const expectPicture = (session, before, count, waitMs) => {
+    clearTimeout(foregroundWatchdog);
+    before.then((from) => {
+      if (from?.[count] == null || current !== session) return;
+      clearTimeout(foregroundWatchdog);
+      foregroundWatchdog = setTimeout(async () => {
+        if (current !== session || document.visibilityState !== 'visible' || ov()?.hostUpdating || suppressAutoReconnect) return;
+        const after = await readSessionVideoDiag(session.pc);
+        if (current !== session || document.visibilityState !== 'visible') return;
+        if (after?.[count] != null && after[count] <= from[count]) {
+          clearAutoReconnect(true);
+          connect();
+        }
+      }, waitMs);
+    });
+  };
+
   const recoverConnection = (event) => {
     if (event?.type === 'visibilitychange') current?.resetPresentationWatchdog?.();
     if (document.visibilityState !== 'visible' || ov()?.hostUpdating || suppressAutoReconnect || !getDisplay()) return;
@@ -695,19 +725,7 @@ export function initSession({
         } else if (video.paused) {
           playVideo();
         }
-        clearTimeout(foregroundWatchdog);
-        readSessionVideoDiag(session.pc).then((before) => {
-          if (before?.framesDecoded == null || current !== session) return;
-          foregroundWatchdog = setTimeout(async () => {
-            if (current !== session || document.visibilityState !== 'visible' || ov()?.hostUpdating || suppressAutoReconnect) return;
-            const after = await readSessionVideoDiag(session.pc);
-            if (current !== session || document.visibilityState !== 'visible') return;
-            if (after?.framesDecoded != null && after.framesDecoded <= before.framesDecoded) {
-              clearAutoReconnect(true);
-              connect();
-            }
-          }, 1200);
-        });
+        expectPicture(session, readSessionVideoDiag(session.pc), 'framesDecoded', 1200);
       } else if (video.paused) {
         playVideo();
       }
@@ -723,6 +741,7 @@ export function initSession({
     snapshotRtcStats,
     recordRtcStats,
     readInboundVideoDiag: readSessionVideoDiag,
+    expectPicture,
     clearConnectOverlay,
     setSuppressAutoReconnect,
     resetStartupRecovery,
