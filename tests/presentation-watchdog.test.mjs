@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPresentationWatchdog } from '../web/presentation-watchdog.js';
+import { createPresentationWatchdog, createStallLimit } from '../web/presentation-watchdog.js';
 
 /** Runs one check for each reading of the statistics, on a picture that does not change. */
 async function run(t, readings) {
@@ -44,4 +44,19 @@ test('a still desktop, of which few frames arrive, is left alone', async (t) => 
     { framesReceived: 103, framesDecoded: 100 },
     { framesReceived: 103, framesDecoded: 103 },
   ]), []);
+});
+
+test('the third stop within a minute ends the reconnects', () => {
+  let now = 0;
+  const limit = createStallLimit(() => now);
+  // The slowest cycle: the first picture comes only at the last attempt to get one.
+  assert.deepEqual([0, 27_000, 54_000].map((at) => { now = at; return limit.mayReconnect(); }), [true, true, false]);
+});
+
+test('a picture that lasted, or the user, starts the count again', () => {
+  let now = 0;
+  const limit = createStallLimit(() => now);
+  assert.deepEqual([0, 9_000, 69_000, 78_000].map((at) => { now = at; return limit.mayReconnect(); }), [true, true, true, true]);
+  limit.reset();
+  assert.deepEqual([79_000, 80_000, 81_000].map((at) => { now = at; return limit.mayReconnect(); }), [true, true, false]);
 });

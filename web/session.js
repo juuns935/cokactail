@@ -10,7 +10,7 @@ import {
   resolveSlowConnectActions,
   setTouchCursorShape,
 } from './overlay.js';
-import { createPresentationWatchdog } from './presentation-watchdog.js';
+import { createPresentationWatchdog, createStallLimit } from './presentation-watchdog.js';
 import { readInboundVideoDiag, summarizeRtcStats } from './rtc-stats.js';
 
 const AUTO_RECONNECT_DELAYS = [250, 500, 1000, 2000, 3500, 5000];
@@ -56,6 +56,7 @@ export function initSession({
   let startupRecoveryAttempts = 0;
   let hevcAutoFallback = false;
   const hevcTracker = createHevcFallbackTracker();
+  const stallLimit = createStallLimit();
   let foregroundWatchdog = null;
   let pauseResumeTimer = null;
   let pauseResumeAttempts = 0;
@@ -86,6 +87,7 @@ export function initSession({
   const resetStartupRecovery = () => {
     startupRecoveryAttempts = 0;
     hevcTracker.reset();
+    stallLimit.reset();
   };
   const resetHevcAutoFallback = () => {
     hevcAutoFallback = false;
@@ -174,6 +176,7 @@ export function initSession({
     ov()?.clearSlowConnect();
     clearAutoReconnect(true);
     clearFirstFrameWatchdog(current, true);
+    stallLimit.reset();
     clearTimeout(foregroundWatchdog);
     foregroundWatchdog = null;
     clearTimeout(pauseResumeTimer);
@@ -466,8 +469,17 @@ export function initSession({
         onResumeVideo: () => session.resumeVideo?.(),
         onRequestKeyframe: () => session.sendRaw('request-keyframe'),
         onReconnect: () => {
-          clearAutoReconnect(true);
-          connect();
+          if (stallLimit.mayReconnect()) {
+            clearAutoReconnect(true);
+            connect();
+            return;
+          }
+          stopSession();
+          ov()?.showConnection(t('conn.lost'), true, {
+            context: 'WebRTC video stream',
+            error: 'The picture stopped again after reconnecting',
+          });
+          $('dataSaverButton').hidden = Boolean(getPrefs()?.dataSaver);
         },
       });
       session.stopPresentationWatchdog = presentationWatchdog.stop;

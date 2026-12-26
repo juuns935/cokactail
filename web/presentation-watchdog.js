@@ -1,5 +1,21 @@
 const DEFAULT_CHECK_INTERVAL_MS = 3000;
 const DEFAULT_MIN_DECODED_DELTA = 10;
+// A session that stops again takes 9 to 27 seconds to connect, show a picture and be found out.
+const STALL_WINDOW_MS = 60000;
+// As many as when the first picture does not come.
+const MAX_STALL_RECONNECTS = 2;
+
+/** Ends the reconnects on a device where the picture stops in one session after the other. */
+export function createStallLimit(now = Date.now) {
+  let stalls = [];
+  return {
+    reset() { stalls = []; },
+    mayReconnect() {
+      stalls = [...stalls.filter((at) => now() - at < STALL_WINDOW_MS), now()];
+      return stalls.length <= MAX_STALL_RECONNECTS;
+    },
+  };
+}
 
 export function createPresentationWatchdog({
   video,

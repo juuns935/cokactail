@@ -162,7 +162,7 @@ const ready = `(() => {
     document.getElementById('connection').hidden;
 })()`;
 
-test('real DataChannel loss recovers input while RTP stays connected', { timeout: 45000 }, async (t) => {
+test('real DataChannel loss recovers input while RTP stays connected', { timeout: 90000 }, async (t) => {
   const chrome = findChrome();
   const server = await startServer();
   const profile = await mkdtemp(path.join(tmpdir(), 'cokacremote-dc-'));
@@ -312,6 +312,34 @@ test('real DataChannel loss recovers input while RTP stays connected', { timeout
       await select('display-1');
       await cdp.wait(`window.peers.length === ${offers + 1} && window.peers.at(-1).displayID === 'display-1' &&
         (${ready})`, 7000);
+    });
+
+    await t.test('a picture that stops in every new session ends in the choice to connect again', async () => {
+      const offers = await cdp.evaluate(`(() => {
+        // By turns nothing is decoded and nothing of what is decoded is shown.
+        const getStats = RTCPeerConnection.prototype.getStats;
+        const stopped = new Map();
+        RTCPeerConnection.prototype.getStats = async function () {
+          const stats = new Map(await getStats.call(this));
+          for (const [id, report] of stats) {
+            if (report.type !== 'inbound-rtp' || report.kind !== 'video') continue;
+            if (!stopped.has(this)) stopped.set(this, stopped.size % 2 ? null : report.framesDecoded);
+            stats.set(id, { ...report, framesDecoded: stopped.get(this) ?? report.framesDecoded });
+          }
+          return stats;
+        };
+        HTMLVideoElement.prototype.requestVideoFrameCallback = () => 1;
+        return window.peers.length;
+      })()`);
+      const visible = (id) => `!document.getElementById('${id}').hidden`;
+      await cdp.wait(`${visible('connection')} && ${visible('reconnect')} && ${visible('dataSaverButton')} &&
+        document.getElementById('connection').classList.contains('failed')`, 35000);
+      assert.equal(await cdp.evaluate('window.peers.length'), offers + 2);
+      await delay(10000);
+      assert.equal(await cdp.evaluate('window.peers.length'), offers + 2);
+
+      await cdp.evaluate(`document.getElementById('reconnect').click()`);
+      await cdp.wait(`window.peers.length === ${offers + 3} && (${ready})`);
     });
   } finally {
     cdp?.ws.close();
