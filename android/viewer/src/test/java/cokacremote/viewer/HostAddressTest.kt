@@ -8,8 +8,11 @@ class HostAddressTest {
     @Test fun `a bare name gets https and the port of the host`() =
         assertEquals("https://my-mac.tail1.ts.net:7443/", normalizeHost(" my-mac.tail1.ts.net "))
 
-    @Test fun `a port that was typed is kept`() =
-        assertEquals("https://my-mac.tail1.ts.net:8443/", normalizeHost("my-mac.tail1.ts.net:8443"))
+    @Test fun `a port that was typed is kept`() {
+        for (text in listOf("my-mac.tail1.ts.net:8443", "https://my-mac.tail1.ts.net:8443", "https://my-mac.tail1.ts.net:8443/")) {
+            assertEquals(text, "https://my-mac.tail1.ts.net:8443/", normalizeHost(text))
+        }
+    }
 
     @Test fun `the default port is left out, as in the origin of the page`() =
         assertEquals("https://my-mac.tail1.ts.net/", normalizeHost("https://my-mac.tail1.ts.net:443"))
