@@ -60,6 +60,7 @@ export async function readInboundVideoDiag(pc, onStats) {
         const codec = report.codecId ? stats.get?.(report.codecId)?.mimeType || '' : '';
         return {
           framesDecoded: typeof report.framesDecoded === 'number' ? report.framesDecoded : null,
+          keyFramesDecoded: report.keyFramesDecoded,
           framesReceived: Number(report.framesReceived || 0),
           packetsReceived: Number(report.packetsReceived || 0),
           packetsLost: Number(report.packetsLost || 0),

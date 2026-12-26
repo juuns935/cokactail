@@ -47,13 +47,17 @@ function installPeer() {
       context.fillRect(0, 0, 640, 360);
     }, 33);
     const stream = canvas.captureStream(30);
-    const peer = { pc, timer, stream, channels: {} };
+    const peer = { pc, timer, stream, channels: {}, displayID: JSON.parse(init.body).displayID };
     window.peers.push(peer);
     pc.ondatachannel = ({ channel }) => {
       peer.channels[channel.label] = channel;
       channel.binaryType = 'arraybuffer';
       channel.onmessage = ({ data }) => {
         if (data instanceof ArrayBuffer) window.inputPackets.push(Array.from(new Uint8Array(data)));
+        else if (data === 'request-keyframe') {
+          const [sender] = pc.getSenders();
+          sender.setParameters(sender.getParameters(), { encodingOptions: [{ keyFrame: true }] });
+        }
       };
     };
     await pc.setRemoteDescription({ type: 'offer', sdp: JSON.parse(init.body).sdp });
@@ -79,8 +83,8 @@ async function startServer() {
       const body = pathname === '/api/status' ? {
         name: 'DataChannel test', platform: 'macos', screenRecording: true, sameDevice: false,
         virtualDisplays: false, codecs: ['H264'], update: null,
-        displays: [{ id: 'display-1', name: 'Display', primary: true, width: 640, height: 360,
-          pixelWidth: 640, pixelHeight: 360, refreshRate: 60, isVirtual: false, cursorBaked: false }],
+        displays: ['display-1', 'display-2'].map((id) => ({ id, name: id, primary: id === 'display-1', width: 640,
+          height: 360, pixelWidth: 640, pixelHeight: 360, refreshRate: 60, isVirtual: false, cursorBaked: false })),
       } : { ok: true };
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify(body));
@@ -295,6 +299,19 @@ test('real DataChannel loss recovers input while RTP stays connected', { timeout
         { op: 5, mods: 1, code: 'ShiftLeft' },
         { op: 6, mods: 0, code: 'ShiftLeft' },
       ]);
+    });
+
+    await t.test('a display that comes keeps the session, one that does not starts a new one', async () => {
+      const offers = await cdp.evaluate('window.peers.length');
+      const select = (id) => cdp.evaluate(`document.querySelector('[data-display-id="${id}"]').click()`);
+      await select('display-2');
+      await delay(5000);
+      assert.equal(await cdp.evaluate('window.peers.length'), offers);
+
+      await cdp.evaluate(`window.peers.at(-1).pc.getSenders()[0].replaceTrack(null)`);
+      await select('display-1');
+      await cdp.wait(`window.peers.length === ${offers + 1} && window.peers.at(-1).displayID === 'display-1' &&
+        (${ready})`, 7000);
     });
   } finally {
     cdp?.ws.close();

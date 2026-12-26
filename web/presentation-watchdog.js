@@ -23,6 +23,7 @@ export function createPresentationWatchdog({
   let rvfcHandle = null;
   let rebindRaf = null;
   let presentedFrames = 0;
+  let prevReceived = 0;
   let prevDecoded = null;
   let prevPresented = null;
   let stage = 0;
@@ -94,6 +95,9 @@ export function createPresentationWatchdog({
         return;
       }
       if (!diag || typeof diag.framesDecoded !== 'number') return;
+      const afterReceived = diag.framesReceived ?? 0;
+      const deltaReceived = afterReceived - prevReceived;
+      prevReceived = afterReceived;
       const afterDecoded = diag.framesDecoded;
       const afterPresented = presentedFrames;
       if (prevDecoded === null || prevPresented === null) {
@@ -109,7 +113,13 @@ export function createPresentationWatchdog({
         stage = 0;
         return;
       }
-      if (deltaDecoded >= minDecodedDelta && deltaPresented === 0) {
+      // Chromium reports no error when an HEVC decoder stops, and has no other one to go on with.
+      // If a key frame does not help, only a new connection does.
+      const decoderStopped = deltaDecoded === 0 && deltaReceived >= minDecodedDelta;
+      if (decoderStopped && stage === 0) {
+        stage = 1;
+        onRequestKeyframe?.();
+      } else if (decoderStopped || deltaDecoded >= minDecodedDelta) {
         if (stage === 0) {
           stage = 1;
           const activeStream = video.srcObject;
