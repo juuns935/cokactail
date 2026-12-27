@@ -4,14 +4,18 @@ import Carbon
 /// Does what a real Caps Lock key does on a Mac set to "Use the Caps Lock key to switch to
 /// and from ABC". macOS makes that switch from the keyboard hardware, so a posted Caps Lock
 /// event never causes it.
+///
+/// Does the same for the Korean/English key ("Lang1") of the connecting device's keyboard,
+/// whatever that setting says. macOS has no such key.
 @MainActor
 enum InputSourceSwitcher {
-    /// False if Caps Lock does not switch input sources here: it is then an ordinary key.
+    /// False if the key does not switch input sources here: it is then an ordinary key.
     /// Otherwise `done` is called once, when the switch was made or given up.
-    static func capsLockPressed(done: @escaping @MainActor () -> Void) -> Bool {
-        guard capsLockSwitches else { return false }
-        guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
-              let target = sourceToSelect(from: current) else { return false }
+    static func keyPressed(_ code: String, done: @escaping @MainActor () -> Void) -> Bool {
+        let korean = code == "Lang1"
+        guard korean ? hasKoreanEnglishKey(languages: enabledSources().compactMap(language(of:))) : capsLockSwitches,
+              let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+              let target = sourceToSelect(from: current, language: korean ? "ko" : nil) else { return false }
         // This app itself: TIS works from the focused app.
         let pid = keyFocusPID()
         if pid != getpid() {
@@ -46,18 +50,25 @@ enum InputSourceSwitcher {
         return enabledSources().contains { !isASCIICapable($0) }
     }
 
+    /// Whether Lang1 is the Korean/English key, given the languages that can be typed here. A
+    /// Japanese keyboard has its Kana key there, which macOS knows.
+    nonisolated static func hasKoreanEnglishKey(languages: [String]) -> Bool {
+        languages.contains("ko") && !languages.contains("ja")
+    }
+
     // MARK: - Sources
 
     /// The non-Latin source last switched away from, to come back to.
     private static var lastOtherSource: String?
 
-    /// From a non-Latin source to the Latin one, and back to the one used before.
-    private static func sourceToSelect(from current: TISInputSource) -> TISInputSource? {
+    /// From a non-Latin source to the Latin one, and back to the one used before: of `language`
+    /// only, if given.
+    private static func sourceToSelect(from current: TISInputSource, language: String?) -> TISInputSource? {
         guard isASCIICapable(current) else {
             lastOtherSource = id(of: current)
             return TISCopyCurrentASCIICapableKeyboardInputSource()?.takeRetainedValue()
         }
-        let others = enabledSources().filter { !isASCIICapable($0) }
+        let others = enabledSources().filter { !isASCIICapable($0) && (language == nil || Self.language(of: $0) == language) }
         return others.first { id(of: $0) == lastOtherSource } ?? others.first
     }
 
@@ -73,6 +84,12 @@ enum InputSourceSwitcher {
     nonisolated static func isASCIICapable(_ source: TISInputSource) -> Bool {
         guard let value = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsASCIICapable) else { return false }
         return CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(value).takeUnretainedValue())
+    }
+
+    /// The language a source is meant for, such as "ko".
+    private static func language(of source: TISInputSource) -> String? {
+        guard let value = TISGetInputSourceProperty(source, kTISPropertyInputSourceLanguages) else { return nil }
+        return (Unmanaged<CFArray>.fromOpaque(value).takeUnretainedValue() as? [String])?.first
     }
 
     private static func id(of source: TISInputSource) -> String? {

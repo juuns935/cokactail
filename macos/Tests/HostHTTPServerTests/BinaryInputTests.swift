@@ -456,30 +456,45 @@ final class BinaryInputTests: XCTestCase {
     }
 
     @MainActor
-    func testCapsLockSwitchesInputSourceOncePerPress() {
-        var switches = 0
-        func post(switching: Bool) -> [CGEvent] {
+    func testKeysThatSwitchTheInputSourceDoItOncePerPress() {
+        var switches: [String] = []
+        func post(_ code: String, switching: Bool) -> [CGEvent] {
             var posted: [CGEvent] = []
-            switches = 0
-            let session = PlatformInputSession(bounds: .zero, switchInputSource: { done in
-                switches += 1
+            switches = []
+            let session = PlatformInputSession(bounds: .zero, switchInputSource: { code, done in
+                switches.append(code)
                 done(switching)
             }) { posted.append($0) }
             for _ in 0..<2 {
                 for down in [true, false] {
-                    session.handle(Self.makeKeyFrame(down: down, mods: 16, code: "CapsLock"))
+                    session.handle(Self.makeKeyFrame(down: down, mods: 16, code: code))
                 }
             }
             return posted
         }
 
-        // Switched: once per press, and no key is posted.
-        XCTAssertTrue(post(switching: true).isEmpty)
-        XCTAssertEqual(switches, 2)
-        // Not a switching key on this Mac: posted as Caps Lock, as before.
-        let plain = post(switching: false)
-        XCTAssertEqual(plain.count, 4)
-        XCTAssertTrue(plain.allSatisfy { $0.type == .flagsChanged && $0.getIntegerValueField(.keyboardEventKeycode) == 57 })
+        // Lang1 is the Korean/English key.
+        for (code, key, types) in [
+            ("CapsLock", Int64(0x39), [CGEventType.flagsChanged, .flagsChanged]),
+            ("Lang1", Int64(0x68), [.keyDown, .keyUp]),
+        ] {
+            // Switched: once per press, and no key is posted.
+            XCTAssertTrue(post(code, switching: true).isEmpty)
+            XCTAssertEqual(switches, [code, code])
+            // Not a switching key on this Mac: posted as itself, as before.
+            let plain = post(code, switching: false)
+            XCTAssertEqual(plain.map(\.type), types + types)
+            XCTAssertTrue(plain.allSatisfy { $0.getIntegerValueField(.keyboardEventKeycode) == key })
+        }
+    }
+
+    @MainActor
+    func testKoreanEnglishKeyNeedsAKoreanSource() {
+        XCTAssertTrue(InputSourceSwitcher.hasKoreanEnglishKey(languages: ["en", "ko"]))
+        XCTAssertFalse(InputSourceSwitcher.hasKoreanEnglishKey(languages: ["en", "fr"]))
+        // A Japanese keyboard has its Kana key there.
+        XCTAssertFalse(InputSourceSwitcher.hasKoreanEnglishKey(languages: ["en", "ja"]))
+        XCTAssertFalse(InputSourceSwitcher.hasKoreanEnglishKey(languages: ["en", "ko", "ja"]))
     }
 
     @MainActor
@@ -487,7 +502,7 @@ final class BinaryInputTests: XCTestCase {
         var posted: [CGEvent] = []
         var finish: [@Sendable (Bool) -> Void] = []
         let session = PlatformInputSession(bounds: CGRect(x: 0, y: 0, width: 100, height: 100),
-                                           switchInputSource: { finish.append($0) }) { posted.append($0) }
+                                           switchInputSource: { finish.append($1) }) { posted.append($0) }
         func press(_ code: String) {
             session.handle(Self.makeKeyFrame(down: true, mods: 0, code: code))
             session.handle(Self.makeKeyFrame(down: false, mods: 0, code: code))
