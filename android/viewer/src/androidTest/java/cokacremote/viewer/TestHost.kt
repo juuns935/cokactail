@@ -18,11 +18,11 @@ import kotlin.concurrent.thread
 
 /**
  * Stands in for a host: serves the repository's web viewer from the test's assets. The page signs
- * in only over https; for that the host makes itself a certificate, which nobody trusts.
+ * in only over https; for that the hosts share a certificate, which nobody trusts.
  */
 class TestHost(private val assets: AssetManager, https: Boolean = false) : Closeable {
     private val server = InetAddress.getByName("127.0.0.1").let {
-        if (https) certified().serverSocketFactory.createServerSocket(0, 50, it) else ServerSocket(0, 50, it)
+        if (https) certified.serverSocketFactory.createServerSocket(0, 50, it) else ServerSocket(0, 50, it)
     }
     val url = "${if (https) "https" else "http"}://localhost:${server.localPort}/"
 
@@ -97,7 +97,8 @@ class TestHost(private val assets: AssetManager, https: Boolean = false) : Close
         const val FILE = "from the host"
         private val SESSION = "ab".repeat(32)
 
-        private fun certified(): SSLContext {
+        /** Made once: a new key takes the place of the one that a host still uses. */
+        private val certified: SSLContext by lazy {
             KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
                 initialize(
                     KeyGenParameterSpec.Builder("test host", KeyProperties.PURPOSE_SIGN)
@@ -109,7 +110,7 @@ class TestHost(private val assets: AssetManager, https: Boolean = false) : Close
             }
             val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keys, null) }
-            return SSLContext.getInstance("TLS").apply { init(managers.keyManagers, null, null) }
+            SSLContext.getInstance("TLS").apply { init(managers.keyManagers, null, null) }
         }
 
         private val TYPES = mapOf(

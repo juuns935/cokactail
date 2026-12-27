@@ -426,7 +426,7 @@ class ViewerTest {
         savePassword()
         val before = signIns.size
         openSecure(secureHost.url + "keys.html")
-        waitForPage("document.readyState", "\"complete\"")
+        waitForPage("window.ready === true")
         js("document.body.append(Object.assign(document.createElement('iframe'), { src: '/' })), 0")
         waitForPage("document.querySelector('iframe').contentDocument?.getElementById('passwordForm')?.hidden === false")
         assertEquals("it can ask", "\"object\"", js("typeof document.querySelector('iframe').contentWindow.cokacAndroid"))
