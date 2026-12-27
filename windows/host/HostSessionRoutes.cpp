@@ -256,6 +256,11 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             const int lvl = static_cast<int>(offer["hevcLevel"].i64());
             if (isValidHevcLevel(lvl)) hevcLevel = lvl;
         }
+        uint32_t hevcMaxDeltaBytes = 0;
+        if (offer["hevcMaxDeltaBytes"].isInt()) {
+            hevcMaxDeltaBytes = static_cast<uint32_t>(
+                std::clamp<int64_t>(offer["hevcMaxDeltaBytes"].i64(), 0, UINT32_MAX));
+        }
         int maxWidth = 0;
         int maxHeight = 0;
         if (offer["maxWidth"].isInt() && offer["maxHeight"].isInt()) {
@@ -269,7 +274,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         const bool hdr = offer.boolean("hdr", false);
         std::string sdp, ansErr;
         if (!session->answer(offer.str("sdp"), hostIPs, offer.boolean("audio",false), sdp, ansErr,
-                             codec, preferred, isDirect, hevcLevel, maxWidth, maxHeight, hdr)) {
+                             codec, preferred, isDirect, hevcLevel, maxWidth, maxHeight, hdr,
+                             hevcMaxDeltaBytes)) {
             return failOffer(ansErr.empty() ? "Session offer failed" : ansErr);
         }
         std::vector<std::shared_ptr<Session>> displaced;

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { probeHEVCLevel, setAudioOffer, setViewerOffer } from '../web/codec.js';
+import { readFileSync } from 'node:fs';
+import { hevcMaxDeltaBytes, probeHEVCLevel, setAudioOffer, setViewerOffer } from '../web/codec.js';
 
 function makePc(offerSdp, failPredicate = null) {
   const calls = [];
@@ -323,4 +324,26 @@ test('setViewerOffer upgrades H264/HEVC for Maxxing fps and preserves higher fal
     assert.equal(meta.hevcLevel, 120);
     assert.match(pcHevc.calls.at(-1), /a=fmtp:35 level-id=120;tx-mode=SRST\r\n/);
   });
+});
+
+test('only a viewer on Android limits H.265 frames that are not key frames', () => {
+  const page = (system, platform, more) => ({ navigator: { userAgent: `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36`, platform }, ...more });
+  // Chromium asks MediaCodec for this much room: 640x480 pixels, 3/2 bytes each, compressed to a quarter.
+  const room = 640 * 480 * 3 / 2 / 4;
+  for (const [name, android] of Object.entries({
+    chrome: page('Linux; Android 10; K', 'Linux armv81'),
+    'chrome, desktop site': page('X11; Linux x86_64', 'Linux armv81'),
+    'app, desktop layout': page('X11; Linux x86_64', 'Linux x86_64', { cokacAndroid: {} }),
+  })) {
+    const limit = hevcMaxDeltaBytes(android);
+    assert.ok(limit <= room && limit > room * 0.9, `${name}: ${limit}`);
+  }
+  for (const [system, platform] of [
+    ['X11; Linux x86_64', 'Linux x86_64'], ['X11; CrOS x86_64 14541.0.0', 'Linux x86_64'],
+    ['Macintosh; Intel Mac OS X 10_15_7', 'MacIntel'], ['Windows NT 10.0; Win64; x64', 'Win32'],
+    ['iPhone; CPU iPhone OS 26_0 like Mac OS X', 'iPhone'], ['iPad; CPU OS 26_0 like Mac OS X', 'iPad'],
+  ]) assert.equal(hevcMaxDeltaBytes(page(system, platform)), 0, system);
+
+  const app = readFileSync(new URL('../android/viewer/src/main/java/cokacremote/viewer/HostPage.kt', import.meta.url), 'utf8');
+  assert.match(app, /addWebMessageListener\(this, "cokacAndroid"/);
 });
