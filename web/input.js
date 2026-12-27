@@ -197,6 +197,9 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   const swapEnabled = () => Boolean(getSwapCtrlCmd?.() && canSwapCtrlCmd(getHost?.()?.platform, touchViewer));
   const mapWireCode = (code) => (swapEnabled() ? (swapCodes[code] || code) : code);
   const hasPhysicalMeta = () => held.has('MetaLeft') || held.has('MetaRight');
+  // Chromium on Android never sets metaKey, not even in the event of the key itself. Only then is
+  // the key counted as held: elsewhere its release can be lost, and V alone would be a paste.
+  let metaUnreported = false;
   const hasPhysicalControl = () =>
     held.has('ControlLeft') || held.has('ControlRight') ||
     latched.has('ControlLeft') || latched.has('ControlRight');
@@ -244,8 +247,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       (event?.shiftKey ? 1 : 0) |
       (event?.ctrlKey ? 2 : 0) |
       (event?.altKey ? 4 : 0) |
-      // Chromium on Android leaves metaKey false while the key is held.
-      (event?.metaKey || hasPhysicalMeta() ? 8 : 0) |
+      (event?.metaKey || (metaUnreported && hasPhysicalMeta()) ? 8 : 0) |
       (event?.getModifierState?.('CapsLock') ? 16 : 0)
     );
   }
@@ -482,6 +484,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       }
     });
     if (!code) return;
+    if (down && isMetaCode(code)) metaUnreported = !event.metaKey;
     const rawMods = rawEventModifiers(event);
     const mods = swapEnabled() ? swapModBits(rawMods) : rawMods;
     if (down && getHost?.()?.platform === 'windows' &&
