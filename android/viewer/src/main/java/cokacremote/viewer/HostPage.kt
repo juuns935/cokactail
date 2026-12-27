@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
 import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
@@ -23,18 +24,29 @@ import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
+import java.util.Locale
 
 internal data class Key(val code: Int, val scanCode: Int)
+
+private val KOREAN_ENGLISH = Key(KeyEvent.KEYCODE_KANA, 122)
 
 /**
  * The key to send in place of one the host would not understand, or null to pass it on.
  * Scan codes are Linux's; Chromium names a key in the page by them.
+ * [koreanEnglishKey]: a Mac that switches between Korean and English on that key.
  */
-internal fun replacementKey(keyCode: Int, platform: String?): Key? = when {
-    keyCode != KeyEvent.KEYCODE_LANGUAGE_SWITCH && keyCode != KeyEvent.KEYCODE_KANA -> null
-    // A Mac has no Korean/English key. Its host switches the input source on Caps Lock.
-    platform == "macos" -> Key(KeyEvent.KEYCODE_CAPS_LOCK, 58)
-    else -> Key(KeyEvent.KEYCODE_KANA, 122)
+internal fun replacementKey(keyCode: Int, platform: String?, koreanEnglishKey: Boolean, koreanTablet: Boolean): Key? = when (keyCode) {
+    // Korean keyboards have the Korean/English key in its place. Windows makes that key out of it itself.
+    KeyEvent.KEYCODE_ALT_RIGHT -> if (koreanEnglishKey && koreanTablet) KOREAN_ENGLISH else null
+    // Another Mac has no such key, but can switch on Caps Lock.
+    KeyEvent.KEYCODE_LANGUAGE_SWITCH, KeyEvent.KEYCODE_KANA ->
+        if (platform == "macos" && !koreanEnglishKey) Key(KeyEvent.KEYCODE_CAPS_LOCK, 58) else KOREAN_ENGLISH
+    else -> null
+}
+
+internal fun withoutRightAlt(metaState: Int): Int {
+    val others = metaState and KeyEvent.META_ALT_RIGHT_ON.inv()
+    return if (others and KeyEvent.META_ALT_LEFT_ON != 0) others else others and KeyEvent.META_ALT_ON.inv()
 }
 
 /** What Chrome on Android sends for "Desktop site". */
@@ -66,9 +78,24 @@ internal class HostPage(
     private val clipboard = context.getSystemService(ClipboardManager::class.java)
     private var remote = false
 
+    /** In the desktop layout the host does the typing, not the tablet's keyboard app. */
+    private val hostTypes = desktop
+
+    /**
+     * Whether the user is in this app, and not in one next to it or on another screen. A WebView
+     * does not tell its page, which would take the tablet's clipboard for unchanged and put what
+     * the host copies in place of what the user has just copied there.
+     */
+    var inUse = false
+        set(value) {
+            field = value
+            onFocusChanged(isFocused, FOCUS_DOWN, null)
+        }
+
     /** The kind of host, such as "macos". Known once signed in. */
     var platform: String? = null
         private set
+    private var koreanEnglishKey = false
 
     init {
         settings.javaScriptEnabled = true
@@ -91,10 +118,11 @@ internal class HostPage(
         when (message.getString("type")) {
             "state" -> {
                 platform = if (message.isNull("platform")) null else message.getString("platform")
+                koreanEnglishKey = message.optBoolean("koreanEnglishKey")
                 remote = message.getBoolean("remote")
                 listener?.onRemoteShown(remote)
             }
-            "clipboardWrite" -> answer(message, reply, if (copy(message.getString("text"))) "" else null)
+            "clipboardWrite" -> answer(message, reply, if (inUse && copy(message.getString("text"))) "" else null)
             "clipboardRead" -> answer(message, reply, clipboardText())
         }
     }
@@ -113,14 +141,30 @@ internal class HostPage(
 
     /** What was copied in other apps stays on the tablet while the remote screen is not in front. */
     private fun clipboardText(): String? =
-        if (remote && hasWindowFocus()) clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty() else null
+        if (remote && inUse && hasWindowFocus()) clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty() else null
+
+    override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) =
+        super.onFocusChanged(focused && inUse, direction, previouslyFocusedRect)
+
+    private fun replacement(keyCode: Int): Key? =
+        if (remote) replacementKey(keyCode, platform, koreanEnglishKey, Locale.getDefault().language == "ko") else null
+
+    /** The tablet's keyboard app gets a key before the page, and would switch its own language. */
+    override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+        if (!hostTypes || replacement(event.keyCode) == null) return super.dispatchKeyEventPreIme(event)
+        dispatchKeyEvent(event)
+        return true
+    }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val key = (if (remote) replacementKey(event.keyCode, platform) else null) ?: return super.dispatchKeyEvent(event)
+        val key = replacement(event.keyCode)
+        val rightAltIsReplaced = replacement(KeyEvent.KEYCODE_ALT_RIGHT) != null
+        val metaState = if (rightAltIsReplaced) withoutRightAlt(event.metaState) else event.metaState
+        if (key == null && metaState == event.metaState) return super.dispatchKeyEvent(event)
         return super.dispatchKeyEvent(
             KeyEvent(
-                event.downTime, event.eventTime, event.action, key.code, event.repeatCount, event.metaState,
-                event.deviceId, key.scanCode, event.flags, event.source,
+                event.downTime, event.eventTime, event.action, key?.code ?: event.keyCode, event.repeatCount, metaState,
+                event.deviceId, key?.scanCode ?: event.scanCode, event.flags, event.source,
             ),
         )
     }

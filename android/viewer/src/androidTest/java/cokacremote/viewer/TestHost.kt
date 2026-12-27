@@ -15,6 +15,7 @@ class TestHost(private val assets: AssetManager) : Closeable {
 
     /** The answer to /api/status: a host that waits for its password, or a signed-in one. */
     @Volatile var platform: String? = null
+    @Volatile var koreanEnglishKey = false
 
     init {
         thread(isDaemon = true) {
@@ -36,7 +37,7 @@ class TestHost(private val assets: AssetManager) : Closeable {
             path == "/api/status" && platform == null ->
                 socket.reply(401, "application/json", """{"code":"password-required","error":"Password required"}""".toByteArray())
             path == "/api/status" ->
-                socket.reply(200, "application/json", """{"platform":"$platform"}""".toByteArray())
+                socket.reply(200, "application/json", """{"platform":"$platform","koreanEnglishKey":$koreanEnglishKey}""".toByteArray())
             path == "/api/files/download" && headers.none { it.startsWith("Cookie:", true) && "grant=yes" in it } ->
                 socket.reply(401, "application/json", "{}".toByteArray())
             path == "/api/files/download" -> socket.reply(

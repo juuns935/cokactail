@@ -47,12 +47,13 @@
   }, true);
 
   let platform = null;
+  let koreanEnglishKey;
   let reported = '';
   const report = () => {
     const viewer = document.getElementById('viewer');
     const connection = document.getElementById('connection');
     const remote = Boolean(viewer && !viewer.hidden && connection?.hidden);
-    const state = JSON.stringify({ type: 'state', remote, platform });
+    const state = JSON.stringify({ type: 'state', remote, platform, koreanEnglishKey });
     if (state === reported) return;
     reported = state;
     app.postMessage(state);
@@ -65,6 +66,7 @@
     if (request[0] === '/api/status' && response.ok) {
       response.clone().json().then((status) => {
         platform = status.platform ?? null;
+        koreanEnglishKey = status.koreanEnglishKey;
         report();
       }, () => {});
     }

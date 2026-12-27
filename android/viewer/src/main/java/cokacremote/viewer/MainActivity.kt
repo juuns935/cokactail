@@ -30,6 +30,7 @@ class MainActivity : Activity(), HostPage.Listener {
 
     private var pageUrl = ""
     private var pageDesktop = false
+    private var inUse = false
     private var lastCrash: Long? = null
     private var formIsOld = false
 
@@ -86,6 +87,12 @@ class MainActivity : Activity(), HostPage.Listener {
         if (page == null) recreate() else formIsOld = true
     }
 
+    /** Unlike the focus of the window, this is lost when the user goes to an app on another screen. */
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        inUse = isTopResumedActivity
+        page?.inUse = inUse
+    }
+
     override fun onDestroy() {
         page?.close()
         super.onDestroy()
@@ -130,6 +137,7 @@ class MainActivity : Activity(), HostPage.Listener {
             it.requestFocus()
         }
         showPage(true)
+        page?.inUse = inUse
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, askToLeave)
     }
 
