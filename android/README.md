@@ -30,7 +30,8 @@ To disconnect, use the back gesture and confirm.
 **Saved passwords.** Turn on *Save the password of a host* on the first screen, connect, and enter the
 password. Once the host has accepted it, the tablet asks for a fingerprint or its screen lock and saves it.
 From then on the same confirmation enters it. This needs a screen lock on the tablet. If you cancel, type the
-password as before; the tablet then asks whether to save what you typed. A saved password that the host
+password as before; the tablet then asks whether to save what you typed. If the screen goes off or you go to
+another app while it asks, it asks again when you are back. A saved password that the host
 refuses is deleted, so after changing it on the host you type the new one once. Turning the box off deletes
 every saved password; so does taking the screen lock off, and the password of a host goes when its address
 leaves the last five. Whoever can unlock the tablet can then control the host. How they are protected is in
