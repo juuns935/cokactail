@@ -161,6 +161,7 @@ extension HostController {
         let preferredCodec: String?
         let hdr: Bool
         let hevcLevel: Int?
+        let hevcMaxDeltaBytes: UInt32
         let maxCaptureSize: (width: Int, height: Int)?
         let trace: Bool
         let switchDirection: Bool
@@ -190,6 +191,7 @@ extension HostController {
         let hdr = try JSONObject.optBool(o, "hdr") == true
         let hevcLevel = try JSONObject.optInt(o, "hevcLevel")
             .flatMap { $0 >= CaptureLimits.minHEVCLevel ? $0 : nil }
+        let hevcMaxDeltaBytes = UInt32(clamping: try JSONObject.optInt(o, "hevcMaxDeltaBytes") ?? 0)
         let rawMaxWidth = try JSONObject.optInt(o, "maxWidth")
         let rawMaxHeight = try JSONObject.optInt(o, "maxHeight")
         let maxCaptureSize: (width: Int, height: Int)? =
@@ -206,6 +208,7 @@ extension HostController {
             sdp: sdp, display: display, fps: fps, audio: audio,
             maxBitrateMbps: maxBitrateMbps, showCursor: showCursor,
             codec: codec, preferredCodec: preferredCodec, hdr: hdr, hevcLevel: hevcLevel,
+            hevcMaxDeltaBytes: hevcMaxDeltaBytes,
             maxCaptureSize: maxCaptureSize, trace: trace, switchDirection: switchDirection,
             clientID: clientID
         )
@@ -247,6 +250,7 @@ extension HostController {
                 sdp: parsed.sdp, displayID: parsed.display, fps: parsed.fps,
                 maxBitrateMbps: parsed.maxBitrateMbps, showCursor: parsed.showCursor,
                 codec: parsed.codec, preferredCodec: parsed.preferredCodec, hdr: parsed.hdr, hevcLevel: parsed.hevcLevel,
+                hevcMaxDeltaBytes: parsed.hevcMaxDeltaBytes,
                 maxCaptureSize: parsed.maxCaptureSize, audio: parsed.audio,
                 hostIPs: hostIPs, viewer: viewer, direct: req.direct,
                 ownerClientIP: Self.normalizeClientIP(req.clientIP),

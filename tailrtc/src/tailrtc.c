@@ -436,6 +436,16 @@ void tailrtc_set_prefer_h265_main10(tailrtc_t *rtc, int enabled)
     rtc->prefer_h265_main10 = enabled ? 1 : 0;
 }
 
+void tailrtc_set_h265_max_delta_bytes(tailrtc_t *rtc, uint32_t bytes)
+{
+    if (!rtc) {
+        return;
+    }
+    tailrtc_mutex_lock(&rtc->send_lock);
+    rtc->h265_max_delta_bytes = bytes;
+    tailrtc_mutex_unlock(&rtc->send_lock);
+}
+
 void tailrtc_set_tailscale_only(tailrtc_t *rtc, int enabled)
 {
     if (!rtc) {

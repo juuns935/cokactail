@@ -175,7 +175,14 @@ def run_data_saver_offer_check(
             raise RuntimeError(msg)
         return items[-1]
 
-    def assert_offer(offer: dict, label: str) -> None:
+    def set_system(system: str) -> None:
+        cdp.call("Emulation.setUserAgentOverride", {
+            "userAgent": f"Mozilla/5.0 ({system}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+        }, session_id=session)
+
+    def assert_offer(offer: dict, label: str, max_delta: int | None) -> None:
+        if offer.get("hevcMaxDeltaBytes") != max_delta:
+            raise RuntimeError(f"{label} offer limits H.265 frames to {offer.get('hevcMaxDeltaBytes')}, not {max_delta}")
         lvl = _max_h264_level(offer.get("sdp", ""))
         if offer.get("displayID") != "ds-h264" or offer.get("fps") != 30 or offer.get("maxBitrateMbps") != 3 or lvl < 0x2A:
             raise RuntimeError(f"{label} Data Saver offer mismatch: display={offer.get('displayID')}, fps={offer.get('fps')}, bitrate={offer.get('maxBitrateMbps')}, h264Level=0x{lvl:02x}")
@@ -189,15 +196,17 @@ def run_data_saver_offer_check(
             """,
         }, session_id=session)
 
+        set_system("Macintosh; Intel Mac OS X 10_15_7")
         offers_before = len(offer_requests)
         streams_before = len(stream_requests)
         cdp.call("Page.navigate", {"url": url}, session_id=session)
-        assert_offer(wait_next(offer_requests, offers_before, "Data Saver initial /api/offer not received"), "Initial")
+        assert_offer(wait_next(offer_requests, offers_before, "Data Saver initial /api/offer not received"), "Initial", None)
 
         time.sleep(0.6)
+        set_system("Linux; Android 10; K")
         offers_before_reconnect = len(offer_requests)
         cdp.evaluate("document.getElementById('reconnect').click()", session)
-        assert_offer(wait_next(offer_requests, offers_before_reconnect, "Post-detection Data Saver reconnect /api/offer not received"), "Post-detection")
+        assert_offer(wait_next(offer_requests, offers_before_reconnect, "Post-detection Data Saver reconnect /api/offer not received"), "Post-detection", 115000)
 
         offers_before_toggle = len(offer_requests)
         cdp.evaluate(

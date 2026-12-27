@@ -754,13 +754,16 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
         }
     }
 
+    /* Nothing more is sent until this key frame comes, so a request the host drops is repeated. */
+    int held_back = atomic_load_explicit(&rtc->h265_needs_keyframe, memory_order_acquire) &&
+                    atomic_load_explicit(&rtc->video_enabled, memory_order_acquire);
     int slab_recovery = (!request_keyframe &&
-                         atomic_load_explicit(&rtc->slab_kf_pending, memory_order_acquire) &&
+                         (held_back || atomic_load_explicit(&rtc->slab_kf_pending, memory_order_acquire)) &&
                          tailrtc_slab_used(&rtc->tx_slab) <= (TAILRTC_SLAB_SLOTS / 2u));
     if (request_keyframe || slab_recovery) {
-        (void)atomic_exchange_explicit(&rtc->slab_kf_pending, 0, memory_order_acq_rel);
+        int pending = atomic_exchange_explicit(&rtc->slab_kf_pending, 0, memory_order_acq_rel);
         int fired = tailrtc_fire_request_keyframe(rtc);
-        if (fired == 0) {
+        if (fired == 0 && (request_keyframe || pending)) {
             atomic_store_explicit(&rtc->slab_kf_pending, 1, memory_order_release);
         }
     }

@@ -558,6 +558,176 @@ static void test_exact_packet_count_and_atomic_admission(void)
     free_test_rtc(rtc);
 }
 
+/* An Android viewer takes a frame larger than its decoder expects only as a key frame. */
+static void expire_keyframe_debounce(tailrtc_t *rtc)
+{
+    uint64_t now = tailrtc_now_ms();
+    atomic_store(&rtc->last_kf_req_ms, now > 350ULL ? now - 350ULL : 0ULL);
+}
+
+static void test_large_delta_is_replaced_by_key_frame(void)
+{
+    slab_cb_state_t cb;
+    memset(&cb, 0, sizeof(cb));
+    tailrtc_t *rtc = alloc_test_rtc(&cb);
+
+    uint8_t *buf = (uint8_t *)calloc(1, 9001u);
+    CHECK(buf != NULL);
+    buf[3] = 1;
+    buf[4] = 1u << 1; /* TRAIL_R */
+    buf[5] = 1;
+
+    tailrtc_video_frame_t vf;
+    memset(&vf, 0, sizeof(vf));
+    vf.codec = TAILRTC_CODEC_H265;
+    vf.data = buf;
+
+    /* Without a limit every frame is sent. */
+    vf.len = 9001u;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) > 0);
+
+    tailrtc_set_h265_max_delta_bytes(rtc, 5000u);
+    vf.len = 5000u;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) > 0);
+
+    /* 0 tells the caller to make the next frame a key frame. */
+    vf.len = 5001u;
+    uint16_t seq_before = rtc->rtp_sender.seq;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) == 0);
+    /* The frames after it build on the one that was not sent. They were on their way
+     * before the key frame, so they do not ask for a second one. */
+    vf.len = 100u;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) == -1);
+    CHECK(rtc->rtp_sender.seq == seq_before);
+
+    /* A host may drop a request, so it is repeated until the key frame comes. */
+    tailrtc_slab_init(&rtc->tx_slab);
+    CHECK(tailrtc_drain_tx_slab(rtc) == 0);
+    CHECK(cb.kf_count == 1);
+    CHECK(tailrtc_drain_tx_slab(rtc) == 0);
+    CHECK(cb.kf_count == 1);
+    expire_keyframe_debounce(rtc);
+    CHECK(tailrtc_drain_tx_slab(rtc) == 0);
+    CHECK(cb.kf_count == 2);
+
+    vf.len = 8000u;
+    vf.is_keyframe = 1;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) > 0);
+
+    tailrtc_slab_init(&rtc->tx_slab);
+    expire_keyframe_debounce(rtc);
+    CHECK(tailrtc_drain_tx_slab(rtc) == 0);
+    CHECK(cb.kf_count == 2);
+
+    /* A decoder that goes on from this key frame has room for as much. */
+    vf.is_keyframe = 0;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) > 0);
+
+    /* It may never have seen that one if it goes on from a later, smaller key frame. */
+    vf.len = 3000u;
+    vf.is_keyframe = 1;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) > 0);
+    vf.is_keyframe = 0;
+    vf.len = 5000u;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) > 0);
+    atomic_store(&rtc->last_kf_req_ms, tailrtc_now_ms());
+    vf.len = 8000u;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) == 0);
+    /* An earlier request does not delay this one: its key frame has been sent. */
+    tailrtc_slab_init(&rtc->tx_slab);
+    CHECK(tailrtc_drain_tx_slab(rtc) == 0);
+    CHECK(cb.kf_count == 3);
+
+    /* Nobody can answer while the viewer has video turned off. */
+    atomic_store(&rtc->video_enabled, 0);
+    expire_keyframe_debounce(rtc);
+    CHECK(tailrtc_drain_tx_slab(rtc) == 0);
+    CHECK(cb.kf_count == 3);
+    atomic_store(&rtc->video_enabled, 1);
+
+    /* H.264 has a software decoder to fall back on. */
+    vf.codec = TAILRTC_CODEC_H264;
+    buf[4] = 0x41u;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) > 0);
+
+    free(buf);
+    free_test_rtc(rtc);
+}
+
+/* An encoder short of bits makes key frames smaller than the frames that follow them. */
+static void check_sustained_motion_is_not_held_back(int is_avcc)
+{
+    slab_cb_state_t cb;
+    memset(&cb, 0, sizeof(cb));
+    tailrtc_t *rtc = alloc_test_rtc(&cb);
+    tailrtc_set_h265_max_delta_bytes(rtc, 5000u);
+
+    uint8_t *buf = (uint8_t *)calloc(1, 12000u);
+    CHECK(buf != NULL);
+    buf[5] = 1;
+    tailrtc_video_frame_t vf;
+    memset(&vf, 0, sizeof(vf));
+    vf.codec = TAILRTC_CODEC_H265;
+    vf.data = buf;
+    vf.is_avcc = is_avcc;
+
+    int held = 0;
+    int key = 1;
+    for (int i = 0; i < 30; i++) {
+        tailrtc_slab_init(&rtc->tx_slab);
+        vf.is_keyframe = key;
+        vf.len = key ? 3000u : (i % 2 ? 9000u : 8000u);
+        buf[2] = is_avcc ? (uint8_t)((vf.len - 4u) >> 8) : 0;
+        buf[3] = is_avcc ? (uint8_t)(vf.len - 4u) : 1;
+        buf[4] = (uint8_t)((key ? 19u : 1u) << 1); /* IDR_W_RADL or TRAIL_R */
+        int rc = tailrtc_send_video_frame_ex(rtc, &vf);
+        CHECK(key ? rc > 0 : rc != -1);
+        if (key && held == 1) {
+            CHECK(rc == 3); /* sent as encoded */
+        }
+        if (key && held == 2) {
+            /* Filler data after the picture makes it larger than the frame held back. */
+            size_t filler = 0;
+            uint32_t n = tailrtc_slab_used(&rtc->tx_slab);
+            CHECK((uint32_t)rc == n);
+            for (uint32_t p = 0; p < n; p++) {
+                const tailrtc_slab_slot_t *slot = &rtc->tx_slab.slots[p];
+                const uint8_t *fu = slot->data + slot->hdr_len;
+                CHECK((fu[0] >> 1) == 49u);
+                CHECK(((slot->data[1] & 0x80u) != 0) == (p + 1u == n));
+                if ((fu[2] & 0x3Fu) != 38u) {
+                    CHECK(filler == 0);
+                    continue;
+                }
+                for (size_t b = 3u; b + slot->hdr_len < slot->len; b++) {
+                    int last = p + 1u == n && b + slot->hdr_len + 1u == slot->len;
+                    CHECK(fu[b] == (last ? 0x80u : 0xFFu));
+                    filler++;
+                }
+            }
+            CHECK(3000u + filler > 9000u);
+        }
+        key = rc == 0;
+        held += key;
+    }
+    CHECK(held == 2);
+
+    /* Much later it may be another picture, so the key frame goes out as encoded again. */
+    rtc->h265_replaced_ms = 0;
+    for (key = 0; key < 2; key++) {
+        tailrtc_slab_init(&rtc->tx_slab);
+        vf.is_keyframe = key;
+        vf.len = key ? 3000u : 12000u;
+        buf[2] = is_avcc ? (uint8_t)((vf.len - 4u) >> 8) : 0;
+        buf[3] = is_avcc ? (uint8_t)(vf.len - 4u) : 1;
+        buf[4] = (uint8_t)((key ? 19u : 1u) << 1);
+        CHECK(tailrtc_send_video_frame_ex(rtc, &vf) == (key ? 3 : 0));
+    }
+
+    free(buf);
+    free_test_rtc(rtc);
+}
+
 static void test_oversized_frame_triggers_bitrate_stepdown(void)
 {
     slab_cb_state_t cb;
@@ -729,6 +899,9 @@ int main(void)
     test_media_clock_contract();
     test_h264_and_h265_packetization();
     test_exact_packet_count_and_atomic_admission();
+    test_large_delta_is_replaced_by_key_frame();
+    check_sustained_motion_is_not_held_back(0);
+    check_sustained_motion_is_not_held_back(1);
     test_oversized_frame_triggers_bitrate_stepdown();
     test_slab_recovery_retries_after_debounce();
     test_stale_flush_sets_pending_and_retries();

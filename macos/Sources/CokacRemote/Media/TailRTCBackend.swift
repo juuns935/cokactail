@@ -512,6 +512,7 @@ final class TailRTCSession: @unchecked Sendable {
 
         tailrtc_set_preferred_codec(rtc, wantHEVC ? "H265" : "H264")
         tailrtc_set_prefer_h265_main10(rtc, options.hdr && wantHEVC ? 1 : 0)
+        tailrtc_set_h265_max_delta_bytes(rtc, options.hevcMaxDeltaBytes)
         tailrtc_set_tailscale_only(rtc, options.direct ? 0 : 1)
         if !options.direct {
             // Tie the media socket to the Tailscale interface, so that nothing arriving
