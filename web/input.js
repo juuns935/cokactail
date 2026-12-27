@@ -244,7 +244,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       (event?.shiftKey ? 1 : 0) |
       (event?.ctrlKey ? 2 : 0) |
       (event?.altKey ? 4 : 0) |
-      (event?.metaKey ? 8 : 0) |
+      // Chromium on Android leaves metaKey false while the key is held.
+      (event?.metaKey || hasPhysicalMeta() ? 8 : 0) |
       (event?.getModifierState?.('CapsLock') ? 16 : 0)
     );
   }

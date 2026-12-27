@@ -24,6 +24,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 - **Media keys are let go when the connection drops**: a volume, play or track key held at that moment stayed pressed on this Mac.
 - **Caps Lock no longer holds up the host**: while an app that hangs is asked to switch the input source, the picture and the pointer keep going, and the keys typed meanwhile follow in order.
 - **Korean/English key**: pressed on the connecting device, it switches this Mac between Korean and English, whatever the Caps Lock setting says. Until now it was entered as the Kana key of a Japanese keyboard. It still is if Korean is not among this Mac's input sources, or Japanese is.
+- **`⌘V` pressed on an Android device pastes what was copied there**: Chromium on Android does not tell a page that the `Meta` key is held. The viewer therefore did not see `⌘V` as a paste and did not send the device's clipboard first, so this Mac pasted its own.
 - **Mbed TLS 3.6.8**: the library that encrypts the connection to a viewer is updated from 3.6.4, with the fixes made since. One stops a cut-off first message from a viewer from being read past its end; another lets that message arrive in several pieces.
 
 ## CokacRemote 1.4.8 (2026-12-24)
