@@ -273,9 +273,14 @@ test('after a saved password that never arrived, a mistyped one does not count a
 });
 
 test('the password of the Mac account, asked for on its lock screen, never goes to the app', async () => {
-  const page = openSignIn({ savePassword: true });
-  page.answerSignIn({ ok: true }, true);
-  await page.window.fetch('/api/unlock', { method: 'POST', body: '{"password":"account"}' });
-  await settle();
-  assert.deepEqual(page.passwords().slice(1), []);
+  // The body and the answers are those of the host's password: only the address tells them apart.
+  for (const [saved, answer, ok] of [[null, GRANTED, true], ['saved', { code: 'password-invalid' }, false]]) {
+    const page = openSignIn({ savePassword: true });
+    page.reply({ id: 1, text: saved });
+    await settle();
+    page.answerSignIn(answer, ok);
+    await page.window.fetch('/api/unlock', { method: 'POST', body: new TextEncoder().encode('account') });
+    await settle();
+    assert.deepEqual(page.passwords().slice(1), []);
+  }
 });
