@@ -329,15 +329,14 @@ class ViewerTest {
         waitUntil("the tablet is locked") { keyguard.isKeyguardLocked }
         SystemClock.sleep(4_000)
         waitUntil("the tablet is unlocked") {
-            if (keyguard.isKeyguardLocked) {
-                shell("input keyevent KEYCODE_WAKEUP")
-                shell("wm dismiss-keyguard")
-                SystemClock.sleep(2_000)
-                shell("input text $PIN")
-                shell("input keyevent KEYCODE_ENTER")
-                SystemClock.sleep(2_000)
-            }
-            !keyguard.isKeyguardLocked
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
+            SystemClock.sleep(2_000)
+            shell("input text $PIN")
+            shell("input keyevent KEYCODE_ENTER")
+            // Unlocking takes seconds, and the app's question is there before its end: typing the
+            // PIN again too early would answer that.
+            (1..100).any { SystemClock.sleep(100); !keyguard.isKeyguardLocked }
         }
     }
 
