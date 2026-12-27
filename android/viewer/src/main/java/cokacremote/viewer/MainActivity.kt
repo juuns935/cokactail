@@ -101,14 +101,13 @@ class MainActivity : Activity(), HostPage.Listener {
         savePassword.isChecked = locked && preferences.getBoolean("savePassword", false)
         findViewById<TextView>(R.id.save_password_note)
             .setText(if (locked) R.string.save_password_note else R.string.save_password_unavailable)
-
-        inFront = true
-        onceInFront?.let { onceInFront = null; it() }
     }
 
-    override fun onPause() {
-        inFront = false
-        super.onPause()
+    /** Several apps can be resumed side by side in windows, but only one is in front. */
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        inFront = isTopResumedActivity
+        if (inFront) onceInFront?.let { onceInFront = null; it() }
     }
 
     /**
@@ -220,49 +219,67 @@ class MainActivity : Activity(), HostPage.Listener {
 
     override fun onPasswordWanted(answer: (String?) -> Unit) {
         val origin = originOf(pageUrl)
+        // A password that waits to be saved must not give way to a question with no answer.
         if (!passwords.has(origin)) return answer(null)
-        if (!inFront) {
-            // Android refuses to ask for an app that is not in front.
-            onceInFront = { onPasswordWanted(answer) }
-            return
-        }
-        confirm(R.string.password_use, passwords.cipherToRead(origin)) { cipher ->
+        confirm(R.string.password_use, { passwords.cipherToRead(origin) }) { cipher ->
             answer(cipher?.let { passwords.read(origin, it) })
         }
     }
 
     override fun onPasswordAccepted(password: String) {
         val origin = originOf(pageUrl)
-        confirm(R.string.password_save, passwords.cipherToSave()) { cipher ->
+        confirm(R.string.password_save, passwords::cipherToSave) { cipher ->
             cipher?.let { passwords.save(origin, password, it) }
         }
     }
 
     override fun onSavedPasswordRefused() = passwords.forget(originOf(pageUrl))
 
-    /** Has the user confirm with a fingerprint or the screen lock, which makes the cipher work once. */
-    private fun confirm(title: Int, cipher: Cipher?, done: (Cipher?) -> Unit) {
-        if (cipher == null) return done(null)
+    /**
+     * Has the user confirm with a fingerprint or the screen lock, which makes the cipher work once.
+     * Android asks only for the app in front, so the question waits until this is it.
+     */
+    private fun confirm(title: Int, cipher: () -> Cipher?, done: (Cipher?) -> Unit) {
         confirming?.cancel()
-        confirming = CancellationSignal()
+        onceInFront = null
+        val ask = { confirm(title, cipher, done) }
+        if (!inFront) {
+            onceInFront = ask
+            return
+        }
+        val locked = cipher() ?: return done(null)
+        val question = CancellationSignal().also { confirming = it }
         BiometricPrompt.Builder(this)
             .setTitle(getString(title))
             .setSubtitle(URI(pageUrl).host)
             .setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL)
             .build()
             .authenticate(
-                BiometricPrompt.CryptoObject(cipher), confirming!!, mainExecutor,
+                BiometricPrompt.CryptoObject(locked), question, mainExecutor,
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) =
                         done(result.cryptoObject.cipher)
 
-                    override fun onAuthenticationError(code: Int, reason: CharSequence?) = done(null)
+                    override fun onAuthenticationError(code: Int, reason: CharSequence?) {
+                        if (question.isCanceled) return done(null)
+                        // Android gives the same code when the user says no and when the screen goes
+                        // off or another app comes up. Only the last two take the front from this app,
+                        // a moment later, and then the question is asked again once it is back.
+                        onceInFront = ask
+                        container.postDelayed({
+                            if (inFront && onceInFront === ask) {
+                                onceInFront = null
+                                done(null)
+                            }
+                        }, LEAVING_MS)
+                    }
                 },
             )
     }
 
     private companion object {
         const val CRASH_LOOP_MS = 15_000L
+        const val LEAVING_MS = 2_000L
         val LAYOUTS = listOf(R.id.layout_auto, R.id.layout_touch, R.id.layout_desktop)
 
         /** Android 16 gained keyboard capture in its first minor release, 36.1. */

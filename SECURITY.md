@@ -23,7 +23,7 @@ The Android viewer app can keep the remote password on the tablet. This is off u
 - **One host each**: a password is saved only after the host accepted it, for that exact `https` origin (name and port), and is given only to a page of that origin. Links and redirects to other addresses do not open in the app.
 - **Not retried**: it is entered at most once for each time the sign-in page opens, and only after a confirmation. If the host answers that it is wrong, it is deleted.
 - **Not copied**: it is left out of Android's backups and transfers to another device, and is not written to logs.
-- **Limits**: whoever knows the tablet's screen lock can use the saved password, and with it the host. While it is being entered, the password is in the memory of the app and the page, as one that is typed is. A debug build, which is what the *Android Viewer* workflow makes, lets a computer that the tablet allows to debug it look into that memory.
+- **Limits**: whoever knows the tablet's screen lock can use the saved password, and with it the host. While it is being entered, or waits for the confirmation that saves it, the password is in the memory of the app and the page, as one that is typed is. A debug build, which is what the *Android Viewer* workflow makes, lets a computer that the tablet allows to debug it look into that memory.
 
 ## Access Log
 

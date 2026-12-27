@@ -32,6 +32,9 @@ class TestHost(private val assets: AssetManager, https: Boolean = false) : Close
     /** The one password that signs in. */
     @Volatile var password = "correct horse"
 
+    /** Where to send a browser that asks for the page, if anywhere. */
+    @Volatile var redirect: String? = null
+
     /** Every password that arrived. */
     val signIns = CopyOnWriteArrayList<String>()
 
@@ -53,6 +56,7 @@ class TestHost(private val assets: AssetManager, https: Boolean = false) : Close
         val headers = generateSequence { request.readLine() }.takeWhile { it.isNotEmpty() }.toList()
         val file = if (path == "/") "index.html" else path.drop(1)
         when {
+            path == "/" && redirect != null -> socket.reply(302, "text/plain", ByteArray(0), "Location: $redirect")
             path == "/api/auth/password" -> {
                 val length = headers.first { it.startsWith("Content-Length:", true) }.substringAfter(':').trim().toInt()
                 val body = CharArray(length).also { var at = 0; while (at < length) at += request.read(it, at, length - at) }
