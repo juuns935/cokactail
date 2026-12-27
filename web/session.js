@@ -1,4 +1,4 @@
-import { codecName, createHevcFallbackTracker, createJitterBufferController, hasMain10HEVC, setViewerOffer, sortVideoCodecs, supportsEfficientHEVC } from './codec.js';
+import { codecName, createHevcFallbackTracker, createJitterBufferController, hasMain10HEVC, hevcMaxDeltaBytes, setViewerOffer, sortVideoCodecs, supportsEfficientHEVC } from './codec.js';
 import { api, getClientId, sessionHeaders } from './api.js';
 import { resolveOfferMaxSize } from './display-mode.js';
 import { t } from './i18n.js';
@@ -577,6 +577,7 @@ export function initSession({
       } else if (autoHEVC) request.preferredCodec = 'H265';
       else if (hevcAutoFallback && prefs.codec === 'auto') request.preferredCodec = 'H264';
       if (offerMeta?.hevcLevel) request.hevcLevel = offerMeta.hevcLevel;
+      if (hevcMaxDeltaBytes()) request.hevcMaxDeltaBytes = hevcMaxDeltaBytes();
       if (switchDirection) request.switchDirection = true;
       const maxSize = resolveOfferMaxSize(touchViewer, streamGeometry, Boolean(prefs.dataSaver));
       if (maxSize) {

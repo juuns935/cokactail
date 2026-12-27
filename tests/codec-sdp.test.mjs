@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { probeHEVCLevel, setAudioOffer, setViewerOffer } from '../web/codec.js';
+import { hevcMaxDeltaBytes, probeHEVCLevel, setAudioOffer, setViewerOffer } from '../web/codec.js';
 
 function makePc(offerSdp, failPredicate = null) {
   const calls = [];
@@ -323,4 +323,18 @@ test('setViewerOffer upgrades H264/HEVC for Maxxing fps and preserves higher fal
     assert.equal(meta.hevcLevel, 120);
     assert.match(pcHevc.calls.at(-1), /a=fmtp:35 level-id=120;tx-mode=SRST\r\n/);
   });
+});
+
+test('only a viewer on Android limits H.265 frames that are not key frames', () => {
+  const chrome = (system) => `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36`;
+  // Chromium asks MediaCodec for this much room: 640x480 pixels, 3/2 bytes each, compressed to a quarter.
+  const room = 640 * 480 * 3 / 2 / 4;
+  for (const system of ['Linux; Android 10; K', 'X11; Linux x86_64']) {
+    const limit = hevcMaxDeltaBytes(chrome(system));
+    assert.ok(limit <= room && limit > room * 0.9, `${system}: ${limit}`);
+  }
+  for (const system of [
+    'Macintosh; Intel Mac OS X 10_15_7', 'Windows NT 10.0; Win64; x64',
+    'iPhone; CPU iPhone OS 26_0 like Mac OS X', 'iPad; CPU OS 26_0 like Mac OS X',
+  ]) assert.equal(hevcMaxDeltaBytes(chrome(system)), 0, system);
 });

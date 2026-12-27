@@ -183,6 +183,17 @@ int tailrtc_send_video_frame_ex(tailrtc_t *rtc, const tailrtc_video_frame_t *fra
     ctx.enqueue_ms = tailrtc_now_ms();
 
     tailrtc_mutex_lock(&rtc->send_lock);
+    int limited = frame->codec == TAILRTC_CODEC_H265 && rtc->h265_max_delta_bytes > 0;
+    if (limited && !frame->is_keyframe &&
+        (rtc->h265_needs_keyframe ||
+         (frame->len > rtc->h265_max_delta_bytes && frame->len > rtc->h265_last_key_bytes))) {
+        /* Later frames build on this one, so none goes out before the key frame. */
+        rtc->h265_needs_keyframe = 1;
+        tailrtc_mutex_unlock(&rtc->send_lock);
+        atomic_store_explicit(&rtc->slab_kf_pending, 1, memory_order_release);
+        tailrtc_wake_io_thread(rtc);
+        return 0;
+    }
     uint32_t need_pkts = tailrtc_video_frame_packet_count(&rtc->rtp_sender, frame);
     uint32_t used_slots = tailrtc_slab_used(&rtc->tx_slab);
     uint32_t free_slots = (used_slots < TAILRTC_SLAB_SLOTS) ? (TAILRTC_SLAB_SLOTS - used_slots) : 0u;
@@ -232,6 +243,10 @@ int tailrtc_send_video_frame_ex(tailrtc_t *rtc, const tailrtc_video_frame_t *fra
     }
     if (pkts > 0) {
         rtc->rtp_sender.last_rtp_mono_ms = tailrtc_media_now_ms();
+        if (limited && frame->is_keyframe) {
+            rtc->h265_needs_keyframe = 0;
+            rtc->h265_last_key_bytes = frame->len;
+        }
     }
     tailrtc_mutex_unlock(&rtc->send_lock);
 

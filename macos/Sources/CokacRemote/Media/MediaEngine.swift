@@ -10,6 +10,7 @@ struct MediaTransportOfferOptions {
     var preferredCodec: String? = nil
     var hdr: Bool = false
     var hevcLevel: Int? = nil
+    var hevcMaxDeltaBytes: UInt32 = 0
     var audio: Bool = false
     var hostIPs: [String]
     var direct: Bool = false
@@ -230,7 +231,7 @@ final class MediaEngine {
     }
 
     func answer(sdp: String, displayID: CGDirectDisplayID, fps: Int, maxBitrateMbps: Int? = nil, showCursor: Bool = false, codec: String?,
-                preferredCodec: String? = nil, hdr: Bool = false, hevcLevel: Int? = nil, maxCaptureSize: (width: Int, height: Int)? = nil, audio: Bool, hostIPs: [String], viewer: TSAccess.Node?, direct: Bool = false, ownerClientIP: String? = nil, switchDirection: Bool, clientID: String? = nil, trace: Bool = false, grant: RemoteGrant? = nil) async throws -> (sessionID: String, sdp: String) {
+                preferredCodec: String? = nil, hdr: Bool = false, hevcLevel: Int? = nil, hevcMaxDeltaBytes: UInt32 = 0, maxCaptureSize: (width: Int, height: Int)? = nil, audio: Bool, hostIPs: [String], viewer: TSAccess.Node?, direct: Bool = false, ownerClientIP: String? = nil, switchDirection: Bool, clientID: String? = nil, trace: Bool = false, grant: RemoteGrant? = nil) async throws -> (sessionID: String, sdp: String) {
         if grant?.valid == false { throw PlatformError("Authentication expired.", status: 401) }
         let id = UUID().uuidString
         let transport = try backend.makeSession()
@@ -283,6 +284,7 @@ final class MediaEngine {
                 preferredCodec: preferredCodec,
                 hdr: hdr && MediaColor.supportsHDR(displayID),
                 hevcLevel: hevcLevel,
+                hevcMaxDeltaBytes: hevcMaxDeltaBytes,
                 audio: audio,
                 hostIPs: hostIPs,
                 direct: direct,

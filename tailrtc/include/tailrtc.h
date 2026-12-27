@@ -105,6 +105,13 @@ void tailrtc_set_preferred_codec(tailrtc_t *rtc, const char *codec);
 void tailrtc_set_prefer_h265_main10(tailrtc_t *rtc, int enabled);
 
 /*
+ * Limits H.265 frames that are not key frames to the size the viewer's decoder is sure to
+ * take, 0 for no limit. A larger one is not sent: a key frame is requested in its place,
+ * for which such a decoder makes room. Frames after it may be as large as that key frame.
+ */
+void tailrtc_set_h265_max_delta_bytes(tailrtc_t *rtc, uint32_t bytes);
+
+/*
  * Enables (1) or disables (0) strict Tailscale-only ICE/UDP enforcement
  * (100.64.0.0/10 and fd7a:115c:a1e0::/48) before calling tailrtc_handle_offer().
  */

@@ -558,6 +558,70 @@ static void test_exact_packet_count_and_atomic_admission(void)
     free_test_rtc(rtc);
 }
 
+/* An Android viewer takes a frame larger than its decoder expects only as a key frame. */
+static void test_large_delta_is_replaced_by_key_frame(void)
+{
+    slab_cb_state_t cb;
+    memset(&cb, 0, sizeof(cb));
+    tailrtc_t *rtc = alloc_test_rtc(&cb);
+
+    uint8_t *buf = (uint8_t *)calloc(1, 9001u);
+    CHECK(buf != NULL);
+    buf[3] = 1;
+    buf[4] = 1u << 1; /* TRAIL_R */
+    buf[5] = 1;
+
+    tailrtc_video_frame_t vf;
+    memset(&vf, 0, sizeof(vf));
+    vf.codec = TAILRTC_CODEC_H265;
+    vf.data = buf;
+
+    /* Without a limit every frame is sent. */
+    vf.len = 9001u;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) > 0);
+
+    tailrtc_set_h265_max_delta_bytes(rtc, 5000u);
+    vf.len = 5000u;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) > 0);
+
+    vf.len = 5001u;
+    uint16_t seq_before = rtc->rtp_sender.seq;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) == 0);
+    tailrtc_slab_init(&rtc->tx_slab);
+    CHECK(tailrtc_drain_tx_slab(rtc) == 0);
+    CHECK(cb.kf_count == 1);
+    /* The frames after it build on the one that was not sent. */
+    vf.len = 100u;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) == 0);
+    CHECK(rtc->rtp_sender.seq == seq_before);
+
+    vf.len = 8000u;
+    vf.is_keyframe = 1;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) > 0);
+
+    /* A decoder that goes on from this key frame has room for as much. */
+    vf.is_keyframe = 0;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) > 0);
+
+    /* It may never have seen that one if it goes on from a later, smaller key frame. */
+    vf.len = 3000u;
+    vf.is_keyframe = 1;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) > 0);
+    vf.is_keyframe = 0;
+    vf.len = 5000u;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) > 0);
+    vf.len = 8000u;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) == 0);
+
+    /* H.264 has a software decoder to fall back on. */
+    vf.codec = TAILRTC_CODEC_H264;
+    buf[4] = 0x41u;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) > 0);
+
+    free(buf);
+    free_test_rtc(rtc);
+}
+
 static void test_oversized_frame_triggers_bitrate_stepdown(void)
 {
     slab_cb_state_t cb;
@@ -729,6 +793,7 @@ int main(void)
     test_media_clock_contract();
     test_h264_and_h265_packetization();
     test_exact_packet_count_and_atomic_admission();
+    test_large_delta_is_replaced_by_key_frame();
     test_oversized_frame_triggers_bitrate_stepdown();
     test_slab_recovery_retries_after_debounce();
     test_stale_flush_sets_pending_and_retries();

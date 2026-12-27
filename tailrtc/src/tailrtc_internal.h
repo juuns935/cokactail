@@ -549,6 +549,9 @@ struct tailrtc_s {
     tailrtc_rtcp_fir_state_t fir_state;
     tailrtc_mutex_t send_lock;
     tailrtc_slab_t tx_slab;
+    size_t h265_max_delta_bytes; /* 0 = no limit; under send_lock */
+    size_t h265_last_key_bytes;  /* under send_lock */
+    int h265_needs_keyframe;     /* a frame was held back; under send_lock */
 
     /* Priority audio ring (zero malloc, bypasses video pacer) */
     tailrtc_mutex_t audio_lock;

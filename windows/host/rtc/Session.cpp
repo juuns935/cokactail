@@ -267,7 +267,8 @@ void Session::syncAudioLocked(bool wantAudio) {
 bool Session::answer(const std::string& offer, const std::vector<std::string>& hostIps, bool audio,
                      std::string& sdpOut, std::string& errOut,
                      const std::string& codec, const std::string& preferredCodec, bool direct,
-                     int hevcLevel, int maxWidth, int maxHeight, bool hdr) {
+                     int hevcLevel, int maxWidth, int maxHeight, bool hdr,
+                     uint32_t hevcMaxDeltaBytes) {
     std::lock_guard lock(negotiation_);
     if (!transport_) {
         errOut = "Session is closed";
@@ -335,6 +336,7 @@ bool Session::answer(const std::string& offer, const std::vector<std::string>& h
 
         tailrtc_set_preferred_codec(transport_, wantH265 ? "H265" : "H264");
         tailrtc_set_prefer_h265_main10(transport_, wantMain10 ? 1 : 0);
+        tailrtc_set_h265_max_delta_bytes(transport_, hevcMaxDeltaBytes);
         tailrtc_set_tailscale_only(transport_, tailscaleOnly ? 1 : 0);
         if (tailscaleOnly) {
             // Tie the media socket to the Tailscale interface, so that nothing arriving on
