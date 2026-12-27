@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
 import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
@@ -78,14 +79,14 @@ internal class HostPage(
     private val hostTypes = desktop
 
     /**
-     * Whether the user is in this app. On a tablet that keeps a focused window on each of its
-     * screens, this one keeps its focus while the user works on another, and the page would not
-     * notice: it would put what the host copies in place of what the user has just copied there.
+     * Whether the user is in this app, and not in one next to it or on another screen. A WebView
+     * does not tell its page, which would take the tablet's clipboard for unchanged and put what
+     * the host copies in place of what the user has just copied there.
      */
     var inUse = false
         set(value) {
             field = value
-            onWindowFocusChanged(hasWindowFocus())
+            onFocusChanged(isFocused, FOCUS_DOWN, null)
         }
 
     /** The kind of host, such as "macos". Known once signed in. */
@@ -137,7 +138,8 @@ internal class HostPage(
     private fun clipboardText(): String? =
         if (remote && inUse && hasWindowFocus()) clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty() else null
 
-    override fun onWindowFocusChanged(hasWindowFocus: Boolean) = super.onWindowFocusChanged(hasWindowFocus && inUse)
+    override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) =
+        super.onFocusChanged(focused && inUse, direction, previouslyFocusedRect)
 
     /** The tablet's keyboard app gets a key before the page, and would switch its own language. */
     override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
