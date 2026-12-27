@@ -28,17 +28,20 @@ import java.util.Locale
 
 internal data class Key(val code: Int, val scanCode: Int)
 
-/** What the Korean/English key can arrive as. Korean keyboards have it in place of the right Alt. */
-private val LANGUAGE_KEYS = setOf(KeyEvent.KEYCODE_LANGUAGE_SWITCH, KeyEvent.KEYCODE_KANA, KeyEvent.KEYCODE_ALT_RIGHT)
+private val KOREAN_ENGLISH = Key(KeyEvent.KEYCODE_KANA, 122)
 
 /**
  * The key to send in place of one the host would not understand, or null to pass it on.
  * Scan codes are Linux's; Chromium names a key in the page by them.
+ * [koreanEnglishKey]: a Mac that switches between Korean and English on that key.
  */
-internal fun replacementKey(keyCode: Int, rightAltIsKorean: Boolean): Key? = when {
-    keyCode !in LANGUAGE_KEYS -> null
-    keyCode == KeyEvent.KEYCODE_ALT_RIGHT && !rightAltIsKorean -> null
-    else -> Key(KeyEvent.KEYCODE_KANA, 122)
+internal fun replacementKey(keyCode: Int, platform: String?, koreanEnglishKey: Boolean, koreanTablet: Boolean): Key? = when (keyCode) {
+    // Korean keyboards have the Korean/English key in its place. Windows makes that key out of it itself.
+    KeyEvent.KEYCODE_ALT_RIGHT -> if (koreanEnglishKey && koreanTablet) KOREAN_ENGLISH else null
+    // Another Mac has no such key, but can switch on Caps Lock.
+    KeyEvent.KEYCODE_LANGUAGE_SWITCH, KeyEvent.KEYCODE_KANA ->
+        if (platform == "macos" && !koreanEnglishKey) Key(KeyEvent.KEYCODE_CAPS_LOCK, 58) else KOREAN_ENGLISH
+    else -> null
 }
 
 internal fun withoutRightAlt(metaState: Int): Int {
@@ -92,6 +95,7 @@ internal class HostPage(
     /** The kind of host, such as "macos". Known once signed in. */
     var platform: String? = null
         private set
+    private var koreanEnglishKey = false
 
     init {
         settings.javaScriptEnabled = true
@@ -114,10 +118,11 @@ internal class HostPage(
         when (message.getString("type")) {
             "state" -> {
                 platform = if (message.isNull("platform")) null else message.getString("platform")
+                koreanEnglishKey = message.optBoolean("koreanEnglishKey")
                 remote = message.getBoolean("remote")
                 listener?.onRemoteShown(remote)
             }
-            "clipboardWrite" -> answer(message, reply, if (copy(message.getString("text"))) "" else null)
+            "clipboardWrite" -> answer(message, reply, if (inUse && copy(message.getString("text"))) "" else null)
             "clipboardRead" -> answer(message, reply, clipboardText())
         }
     }
@@ -141,18 +146,20 @@ internal class HostPage(
     override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) =
         super.onFocusChanged(focused && inUse, direction, previouslyFocusedRect)
 
+    private fun replacement(keyCode: Int): Key? =
+        if (remote) replacementKey(keyCode, platform, koreanEnglishKey, Locale.getDefault().language == "ko") else null
+
     /** The tablet's keyboard app gets a key before the page, and would switch its own language. */
     override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
-        if (!remote || !hostTypes || event.keyCode !in LANGUAGE_KEYS) return super.dispatchKeyEventPreIme(event)
+        if (!hostTypes || replacement(event.keyCode) == null) return super.dispatchKeyEventPreIme(event)
         dispatchKeyEvent(event)
         return true
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // Windows makes that key out of the right Alt itself. For a Mac it would be Option.
-        val rightAltIsKorean = remote && platform == "macos" && Locale.getDefault().language == "ko"
-        val key = if (remote) replacementKey(event.keyCode, rightAltIsKorean) else null
-        val metaState = if (rightAltIsKorean) withoutRightAlt(event.metaState) else event.metaState
+        val key = replacement(event.keyCode)
+        val rightAltIsReplaced = replacement(KeyEvent.KEYCODE_ALT_RIGHT) != null
+        val metaState = if (rightAltIsReplaced) withoutRightAlt(event.metaState) else event.metaState
         if (key == null && metaState == event.metaState) return super.dispatchKeyEvent(event)
         return super.dispatchKeyEvent(
             KeyEvent(

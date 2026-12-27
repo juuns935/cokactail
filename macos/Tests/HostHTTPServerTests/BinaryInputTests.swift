@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Foundation
 import XCTest
 @testable import CokacRemote
@@ -495,6 +496,52 @@ final class BinaryInputTests: XCTestCase {
         // A Japanese keyboard has its Kana key there.
         XCTAssertFalse(InputSourceSwitcher.hasKoreanEnglishKey(languages: ["en", "ja"]))
         XCTAssertFalse(InputSourceSwitcher.hasKoreanEnglishKey(languages: ["en", "ko", "ja"]))
+    }
+
+    @MainActor
+    func testWhereTheSwitchingKeysLead() {
+        typealias Source = InputSourceSwitcher.Source
+        let abc = Source(id: "abc", isLatin: true, language: "en"), russian = Source(id: "russian", isLatin: false, language: "ru")
+        let korean = Source(id: "2set", isLatin: false, language: "ko"), other = Source(id: "3set", isLatin: false, language: "ko")
+        let kana = Source(id: "kana", isLatin: false, language: "ja")
+        func target(_ code: String, from current: Source, among sources: [Source],
+                    capsLock: Bool = false, last: String? = nil) -> InputSourceSwitcher.Target? {
+            InputSourceSwitcher.target(of: code, from: current, among: sources, capsLockSwitches: capsLock, last: last)
+        }
+
+        // The Korean/English key does not ask for the Caps Lock setting, and leads to Korean only.
+        for capsLock in [false, true] {
+            XCTAssertEqual(target("Lang1", from: abc, among: [abc, russian, korean], capsLock: capsLock), .other("2set"))
+            XCTAssertEqual(target("Lang1", from: korean, among: [abc, russian, korean], capsLock: capsLock), .latin)
+        }
+        XCTAssertEqual(target("Lang1", from: abc, among: [abc, korean, other], last: "3set"), .other("3set"))
+        XCTAssertEqual(target("Lang1", from: abc, among: [abc, russian, korean], last: "russian"), .other("2set"))
+        // It is an ordinary key without Korean, and with Japanese.
+        XCTAssertNil(target("Lang1", from: abc, among: [abc, russian], capsLock: true))
+        XCTAssertNil(target("Lang1", from: abc, among: [abc, korean, kana], capsLock: true))
+
+        // Caps Lock leads to any source that is not Latin, if the setting is on.
+        XCTAssertNil(target("CapsLock", from: abc, among: [abc, korean]))
+        XCTAssertEqual(target("CapsLock", from: abc, among: [abc, russian, korean], capsLock: true), .other("russian"))
+        XCTAssertEqual(target("CapsLock", from: abc, among: [abc, russian, korean], capsLock: true, last: "2set"), .other("2set"))
+        XCTAssertEqual(target("CapsLock", from: russian, among: [abc, russian], capsLock: true), .latin)
+        XCTAssertNil(target("CapsLock", from: abc, among: [abc], capsLock: true))
+    }
+
+    /// What macOS says of the sources it comes with, whether they are switched on or not.
+    @MainActor
+    func testLanguagesOfTheSourcesOfMacOS() throws {
+        for (id, isLatin, language) in [
+            ("com.apple.keylayout.ABC", true, "en"),
+            ("com.apple.inputmethod.Korean.2SetKorean", false, "ko"),
+            ("com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese", false, "ja"),
+        ] {
+            let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
+            let found = try XCTUnwrap(TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource])
+            let source = InputSourceSwitcher.source(try XCTUnwrap(found.first))
+            XCTAssertEqual(source.language, language, id)
+            XCTAssertEqual(source.isLatin, isLatin, id)
+        }
     }
 
     @MainActor

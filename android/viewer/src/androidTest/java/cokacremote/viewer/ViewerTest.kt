@@ -97,8 +97,9 @@ class ViewerTest {
         assertEquals(expression, expected, last)
     }
 
-    private fun openKeyPage(platform: String, desktop: Boolean = true) {
+    private fun openKeyPage(platform: String, desktop: Boolean = true, koreanEnglishKey: Boolean = false) {
         host.platform = platform
+        host.koreanEnglishKey = koreanEnglishKey
         onActivity { it.connect(host.url + "keys.html", desktop) }
         waitForPage("window.ready === true")
         waitUntil("the app knows the state of the page") {
@@ -129,10 +130,10 @@ class ViewerTest {
     private fun pressControl(code: Int, scanCode: Int) =
         pressWith(KeyEvent.KEYCODE_CTRL_LEFT, 29, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON, code, scanCode)
 
-    /** Runs [check] as on a tablet whose language is Korean. */
-    private fun inKorean(check: () -> Unit) {
+    /** Runs [check] as on a tablet with this language. */
+    private fun inLanguage(language: Locale, check: () -> Unit) {
         val before = Locale.getDefault()
-        Locale.setDefault(Locale.KOREAN)
+        Locale.setDefault(language)
         try {
             check()
         } finally {
@@ -200,13 +201,19 @@ class ViewerTest {
     }
 
     @Test fun theKoreanEnglishKeyReachesAMac() {
-        openKeyPage("macos")
+        openKeyPage("macos", koreanEnglishKey = true)
         press(KeyEvent.KEYCODE_KANA, 122)
         waitForPage("keys()", "\"down Lang1 0, up Lang1 0\"")
     }
 
-    @Test fun theRightAltOfAKoreanTabletIsTheKoreanEnglishKeyOfAMac() = inKorean {
+    @Test fun aMacWithoutKoreanGetsCapsLockForTheKoreanEnglishKey() {
         openKeyPage("macos")
+        press(KeyEvent.KEYCODE_KANA, 122)
+        waitForPage("wire.map((e) => e.action + e.code).join()", "\"downCapsLock,upCapsLock\"")
+    }
+
+    @Test fun theRightAltOfAKoreanTabletIsTheKoreanEnglishKeyOfAMac() = inLanguage(Locale.KOREAN) {
+        openKeyPage("macos", koreanEnglishKey = true)
         key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ALT_RIGHT, 100, RIGHT_ALT)
         // Typed before that key is up again, and still not with Option.
         press(KeyEvent.KEYCODE_A, 30, RIGHT_ALT)
@@ -214,32 +221,34 @@ class ViewerTest {
         waitForPage("keys()", "\"down Lang1 0, down KeyA 0, up KeyA 0, up Lang1 0\"")
     }
 
-    @Test fun theRightAltStaysItselfForWindowsAndOnOtherTablets() {
-        val itself = "\"down AltRight 4, up AltRight 0\""
-        inKorean {
-            openKeyPage("windows")
+    @Test fun theRightAltStaysItselfForOtherHostsAndOnOtherTablets() {
+        fun check(language: Locale, platform: String, koreanEnglishKey: Boolean) = inLanguage(language) {
+            openKeyPage(platform, koreanEnglishKey = koreanEnglishKey)
             press(KeyEvent.KEYCODE_ALT_RIGHT, 100, RIGHT_ALT)
-            waitForPage("keys()", itself)
+            waitForPage("keys()", "\"down AltRight 4, up AltRight 0\"")
         }
-        openKeyPage("macos")
-        press(KeyEvent.KEYCODE_ALT_RIGHT, 100, RIGHT_ALT)
-        waitForPage("keys()", itself)
+        check(Locale.KOREAN, "windows", koreanEnglishKey = false)
+        check(Locale.KOREAN, "macos", koreanEnglishKey = false)
+        check(Locale.ENGLISH, "macos", koreanEnglishKey = true)
     }
 
-    @Test fun theTabletsKeyboardAppDoesNotGetTheKeysThatSwitchItsLanguage() {
-        fun keptFromIt(code: Int) = onActivity { it.page!!.dispatchKeyEventPreIme(KeyEvent(KeyEvent.ACTION_DOWN, code)) }
+    @Test fun theTabletsKeyboardAppDoesNotGetTheKeysThatSwitchItsLanguage() = inLanguage(Locale.KOREAN) {
         val keys = listOf(KeyEvent.KEYCODE_LANGUAGE_SWITCH, KeyEvent.KEYCODE_KANA, KeyEvent.KEYCODE_ALT_RIGHT)
+        fun keptFromIt() = (keys + KeyEvent.KEYCODE_A).filter { code ->
+            onActivity { it.page!!.dispatchKeyEventPreIme(KeyEvent(KeyEvent.ACTION_DOWN, code)) }
+        }
+        openKeyPage("macos", koreanEnglishKey = true)
+        assertEquals(keys, keptFromIt())
         openKeyPage("macos")
-        assertEquals(keys, keys.filter(::keptFromIt))
-        assertFalse(keptFromIt(KeyEvent.KEYCODE_A))
+        assertEquals("the right Alt is Option there", keys - KeyEvent.KEYCODE_ALT_RIGHT, keptFromIt())
         // In the touch layout text is typed with that app.
-        openKeyPage("macos", desktop = false)
-        assertEquals(emptyList<Int>(), keys.filter(::keptFromIt))
+        openKeyPage("macos", desktop = false, koreanEnglishKey = true)
+        assertEquals(emptyList<Int>(), keptFromIt())
     }
 
     @Test fun theKeyThatSwitchesTheLanguageOfTheTabletIsCapturedToo() {
         assumeKeysCanBeCaptured()
-        openKeyPage("macos")
+        openKeyPage("macos", koreanEnglishKey = true)
         press(KeyEvent.KEYCODE_LANGUAGE_SWITCH, 368)
         waitForPage("keys()", "\"down Lang1 0, up Lang1 0\"")
     }
@@ -341,8 +350,11 @@ class ViewerTest {
         js("fromHost({ type: 'clipboard-text', text: '호스트에서' }), 0")
         waitForPage("offered.length", "1")
         assertEquals("태블릿에서", copied)
-        js("navigator.clipboard.readText().then((text) => { window.read = text; }, (error) => { window.read = error.name; }), 0")
-        waitForPage("window.read", "\"NotAllowedError\"")
+        for (request in listOf("readText()", "writeText('호스트에서')")) {
+            js("window.answer = null; navigator.clipboard.$request.then(() => { answer = 'done'; }, (error) => { answer = error.name; }), 0")
+            waitForPage("window.answer", "\"NotAllowedError\"")
+        }
+        assertEquals("태블릿에서", copied)
 
         goToAnotherScreen(false)
         js("fromHost({ type: 'clipboard-text', text: '호스트에서' }), 0")

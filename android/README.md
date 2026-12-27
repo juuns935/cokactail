@@ -8,7 +8,7 @@ tab cannot do on a tablet.
 |---|---|---|
 | With a keyboard and trackpad attached | Stays in the touch layout | Opens the desktop layout, and typing goes to the host as keys |
 | `Meta+Tab`, `Alt+Tab`, `Meta` | Only in Chrome's full screen, Android 16 QPR2 or later | While the remote screen is in front, Android 16 QPR2 or later |
-| Korean/English key, Mac host | Only if the tablet lets it through | Switches the Mac's input source |
+| Korean/English key, Mac host | Not if the keyboard sends it as the right `Alt` | Switches the Mac's input source |
 | Address | Typed or bookmarked | The last five are kept |
 
 It needs Android 13 or later, [Tailscale](https://tailscale.com) signed in on the tablet, and a
@@ -34,12 +34,14 @@ on-screen keyboard.
 the viewer's settings panel, under *Advanced*: `Ctrl+C` then arrives as `⌘C`. Only the desktop layout
 offers it.
 
-**Korean/English key.** It switches a Mac between Korean and English, if Korean is among the Mac's input
-sources. This needs a host from the same version as this app or later; an earlier one takes the key for
-one of a Japanese keyboard. Many keyboards have this key in place of the right `Alt`. So on a tablet set
-to Korean the right `Alt` is the Korean/English key for a Mac, and not the right Option key. On some
-keyboards the key is one that Android uses to switch its own keyboard language; then it reaches the app
-only while system shortcuts go to the host.
+**Korean/English key.** It switches a Mac between Korean and English if the Mac's input sources include
+Korean and not Japanese, and its host is as new as this app. Many keyboards have this key in place of the
+right `Alt`. So on a tablet set to Korean the right `Alt` is the Korean/English key for such a Mac, and
+not the right Option key. Any other Mac gets Caps Lock for the key, which switches its input source if
+"Use the Caps Lock key to switch to and from ABC" is on in its keyboard settings, and the right `Alt`
+stays Option there. Connect again after changing the Mac's input sources. On some keyboards the key is
+one that Android uses to switch its own keyboard language; then it reaches the app only while system
+shortcuts go to the host.
 
 ## Known limits
 

@@ -60,6 +60,7 @@ extension HostController {
         var status: [String: Any] = [
             "name": deviceName,
             "platform": "macos",
+            "koreanEnglishKey": InputSourceSwitcher.hasKoreanEnglishKey,
             "url": access?.url.absoluteString as Any,
             "sameDevice": isSameDeviceRequest(req),
             "networkError": networkError as Any, "displayError": displayError as Any,

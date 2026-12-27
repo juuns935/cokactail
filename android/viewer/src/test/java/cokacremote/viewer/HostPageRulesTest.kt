@@ -9,16 +9,26 @@ class HostPageRulesTest {
     private val hangul = Key(KeyEvent.KEYCODE_KANA, 122)
 
     @Test fun `the Korean-English key is the same key whatever the tablet calls it`() {
-        for (rightAltIsKorean in listOf(true, false)) {
-            assertEquals(hangul, replacementKey(KeyEvent.KEYCODE_LANGUAGE_SWITCH, rightAltIsKorean))
-            assertEquals(hangul, replacementKey(KeyEvent.KEYCODE_KANA, rightAltIsKorean))
+        for (code in listOf(KeyEvent.KEYCODE_LANGUAGE_SWITCH, KeyEvent.KEYCODE_KANA)) {
+            assertEquals(hangul, replacementKey(code, "macos", koreanEnglishKey = true, koreanTablet = false))
+            assertEquals(hangul, replacementKey(code, "windows", koreanEnglishKey = false, koreanTablet = true))
         }
     }
 
-    @Test fun `the right Alt is that key only where it stands for it`() {
-        assertEquals(hangul, replacementKey(KeyEvent.KEYCODE_ALT_RIGHT, true))
-        assertNull(replacementKey(KeyEvent.KEYCODE_ALT_RIGHT, false))
-        assertNull(replacementKey(KeyEvent.KEYCODE_ALT_LEFT, true))
+    @Test fun `a Mac that does not know that key gets Caps Lock, which can switch it`() {
+        val capsLock = Key(KeyEvent.KEYCODE_CAPS_LOCK, 58)
+        for (code in listOf(KeyEvent.KEYCODE_LANGUAGE_SWITCH, KeyEvent.KEYCODE_KANA)) {
+            assertEquals(capsLock, replacementKey(code, "macos", koreanEnglishKey = false, koreanTablet = true))
+        }
+    }
+
+    @Test fun `the right Alt is that key only on a Korean tablet and for a host that knows it`() {
+        val right = KeyEvent.KEYCODE_ALT_RIGHT
+        assertEquals(hangul, replacementKey(right, "macos", koreanEnglishKey = true, koreanTablet = true))
+        assertNull(replacementKey(right, "macos", koreanEnglishKey = false, koreanTablet = true))
+        assertNull(replacementKey(right, "macos", koreanEnglishKey = true, koreanTablet = false))
+        assertNull(replacementKey(right, "windows", koreanEnglishKey = false, koreanTablet = true))
+        assertNull(replacementKey(KeyEvent.KEYCODE_ALT_LEFT, "macos", koreanEnglishKey = true, koreanTablet = true))
     }
 
     @Test fun `without the right Alt the other modifiers stay`() {
@@ -32,7 +42,7 @@ class HostPageRulesTest {
 
     @Test fun `every other key is passed on as it is`() {
         for (code in listOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_META_LEFT)) {
-            assertNull(replacementKey(code, true))
+            assertNull(replacementKey(code, "macos", koreanEnglishKey = true, koreanTablet = true))
         }
     }
 
