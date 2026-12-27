@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8" />
-<title>The viewer's own input code, with a wire that only records</title>
+<title>The viewer's own input and clipboard code, with a wire that only records</title>
 <main id="viewer"><div id="stage" tabindex="0"></div></main>
 <div id="connection"></div>
 <div id="touchCursor"></div>
@@ -9,11 +9,27 @@
 <a id="download" href="/api/files/download?token=1" download="ignored">file</a>
 <script type="module">
   import { installInput } from '/input.js';
+  import { installClipboard } from '/transfer-clipboard.js';
 
   const $ = (id) => document.getElementById(id);
   const box = { left: 0, top: 0, width: 100, height: 100 };
   const host = await (await fetch('/api/status')).json();
   window.wire = [];
+  window.posted = [];
+  window.offered = [];
+  const request = window.fetch;
+  window.fetch = async (path, options) => {
+    if (path !== '/api/clipboard') return request(path, options);
+    posted.push(JSON.parse(options.body).text);
+    return Response.json({});
+  };
+  const clipboard = installClipboard({
+    getCurrent: () => ({ id: 1 }),
+    getHostName: () => 'host',
+    showTransferToast: (text) => offered.push(text),
+    hideTransferToast() {},
+  });
+  window.fromHost = clipboard.handleRemoteMessage;
   installInput({
     stage: $('stage'),
     zoom: { frame: box, viewport: box },
@@ -24,6 +40,8 @@
     getHost: () => host,
     getSwapCtrlCmd: () => false,
     send: (event) => { wire.push(event); return true; },
+    onBeforePaste: clipboard.syncClipboardBeforePaste,
+    onRemoteClipboardAction: clipboard.noteRemoteClipboardAction,
   });
   window.keys = () => wire.filter((e) => e.type === 'key').map((e) => `${e.action} ${e.code} ${e.modifiers}`).join(', ');
   $('connection').hidden = true;

@@ -23,18 +23,26 @@ import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
+import java.util.Locale
 
 internal data class Key(val code: Int, val scanCode: Int)
+
+/** What the Korean/English key can arrive as. Korean keyboards have it in place of the right Alt. */
+private val LANGUAGE_KEYS = setOf(KeyEvent.KEYCODE_LANGUAGE_SWITCH, KeyEvent.KEYCODE_KANA, KeyEvent.KEYCODE_ALT_RIGHT)
 
 /**
  * The key to send in place of one the host would not understand, or null to pass it on.
  * Scan codes are Linux's; Chromium names a key in the page by them.
  */
-internal fun replacementKey(keyCode: Int, platform: String?): Key? = when {
-    keyCode != KeyEvent.KEYCODE_LANGUAGE_SWITCH && keyCode != KeyEvent.KEYCODE_KANA -> null
-    // A Mac has no Korean/English key. Its host switches the input source on Caps Lock.
-    platform == "macos" -> Key(KeyEvent.KEYCODE_CAPS_LOCK, 58)
+internal fun replacementKey(keyCode: Int, rightAltIsKorean: Boolean): Key? = when {
+    keyCode !in LANGUAGE_KEYS -> null
+    keyCode == KeyEvent.KEYCODE_ALT_RIGHT && !rightAltIsKorean -> null
     else -> Key(KeyEvent.KEYCODE_KANA, 122)
+}
+
+internal fun withoutRightAlt(metaState: Int): Int {
+    val others = metaState and KeyEvent.META_ALT_RIGHT_ON.inv()
+    return if (others and KeyEvent.META_ALT_LEFT_ON != 0) others else others and KeyEvent.META_ALT_ON.inv()
 }
 
 /** What Chrome on Android sends for "Desktop site". */
@@ -65,6 +73,20 @@ internal class HostPage(
     private val origin = originOf(url)
     private val clipboard = context.getSystemService(ClipboardManager::class.java)
     private var remote = false
+
+    /** In the desktop layout the host does the typing, not the tablet's keyboard app. */
+    private val hostTypes = desktop
+
+    /**
+     * Whether the user is in this app. On a tablet that keeps a focused window on each of its
+     * screens, this one keeps its focus while the user works on another, and the page would not
+     * notice: it would put what the host copies in place of what the user has just copied there.
+     */
+    var inUse = false
+        set(value) {
+            field = value
+            onWindowFocusChanged(hasWindowFocus())
+        }
 
     /** The kind of host, such as "macos". Known once signed in. */
     var platform: String? = null
@@ -113,14 +135,27 @@ internal class HostPage(
 
     /** What was copied in other apps stays on the tablet while the remote screen is not in front. */
     private fun clipboardText(): String? =
-        if (remote && hasWindowFocus()) clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty() else null
+        if (remote && inUse && hasWindowFocus()) clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty() else null
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) = super.onWindowFocusChanged(hasWindowFocus && inUse)
+
+    /** The tablet's keyboard app gets a key before the page, and would switch its own language. */
+    override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+        if (!remote || !hostTypes || event.keyCode !in LANGUAGE_KEYS) return super.dispatchKeyEventPreIme(event)
+        dispatchKeyEvent(event)
+        return true
+    }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val key = (if (remote) replacementKey(event.keyCode, platform) else null) ?: return super.dispatchKeyEvent(event)
+        // Windows makes that key out of the right Alt itself. For a Mac it would be Option.
+        val rightAltIsKorean = remote && platform == "macos" && Locale.getDefault().language == "ko"
+        val key = if (remote) replacementKey(event.keyCode, rightAltIsKorean) else null
+        val metaState = if (rightAltIsKorean) withoutRightAlt(event.metaState) else event.metaState
+        if (key == null && metaState == event.metaState) return super.dispatchKeyEvent(event)
         return super.dispatchKeyEvent(
             KeyEvent(
-                event.downTime, event.eventTime, event.action, key.code, event.repeatCount, event.metaState,
-                event.deviceId, key.scanCode, event.flags, event.source,
+                event.downTime, event.eventTime, event.action, key?.code ?: event.keyCode, event.repeatCount, metaState,
+                event.deviceId, key?.scanCode ?: event.scanCode, event.flags, event.source,
             ),
         )
     }

@@ -37,6 +37,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -115,6 +116,30 @@ class ViewerTest {
         instrumentation.uiAutomation.injectInputEvent(event, true)
     }
 
+    /** A key together with one that is held. */
+    private fun pressWith(modifier: Int, modifierScanCode: Int, meta: Int, code: Int, scanCode: Int) {
+        key(KeyEvent.ACTION_DOWN, modifier, modifierScanCode, meta)
+        press(code, scanCode, meta)
+        key(KeyEvent.ACTION_UP, modifier, modifierScanCode)
+    }
+
+    private fun pressCommand(code: Int, scanCode: Int) =
+        pressWith(KeyEvent.KEYCODE_META_LEFT, 125, KeyEvent.META_META_ON or KeyEvent.META_META_LEFT_ON, code, scanCode)
+
+    private fun pressControl(code: Int, scanCode: Int) =
+        pressWith(KeyEvent.KEYCODE_CTRL_LEFT, 29, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON, code, scanCode)
+
+    /** Runs [check] as on a tablet whose language is Korean. */
+    private fun inKorean(check: () -> Unit) {
+        val before = Locale.getDefault()
+        Locale.setDefault(Locale.KOREAN)
+        try {
+            check()
+        } finally {
+            Locale.setDefault(before)
+        }
+    }
+
     private fun assumeKeysCanBeCaptured() =
         assumeTrue("Android 16 QPR2 or later", Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1)
 
@@ -174,17 +199,49 @@ class ViewerTest {
         assertFalse(captured())
     }
 
-    @Test fun theKoreanEnglishKeyIsCapsLockForAMac() {
+    @Test fun theKoreanEnglishKeyReachesAMac() {
         openKeyPage("macos")
         press(KeyEvent.KEYCODE_KANA, 122)
-        waitForPage("wire.map((e) => e.action + e.code).join()", "\"downCapsLock,upCapsLock\"")
+        waitForPage("keys()", "\"down Lang1 0, up Lang1 0\"")
+    }
+
+    @Test fun theRightAltOfAKoreanTabletIsTheKoreanEnglishKeyOfAMac() = inKorean {
+        openKeyPage("macos")
+        key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ALT_RIGHT, 100, RIGHT_ALT)
+        // Typed before that key is up again, and still not with Option.
+        press(KeyEvent.KEYCODE_A, 30, RIGHT_ALT)
+        key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ALT_RIGHT, 100)
+        waitForPage("keys()", "\"down Lang1 0, down KeyA 0, up KeyA 0, up Lang1 0\"")
+    }
+
+    @Test fun theRightAltStaysItselfForWindowsAndOnOtherTablets() {
+        val itself = "\"down AltRight 4, up AltRight 0\""
+        inKorean {
+            openKeyPage("windows")
+            press(KeyEvent.KEYCODE_ALT_RIGHT, 100, RIGHT_ALT)
+            waitForPage("keys()", itself)
+        }
+        openKeyPage("macos")
+        press(KeyEvent.KEYCODE_ALT_RIGHT, 100, RIGHT_ALT)
+        waitForPage("keys()", itself)
+    }
+
+    @Test fun theTabletsKeyboardAppDoesNotGetTheKeysThatSwitchItsLanguage() {
+        fun keptFromIt(code: Int) = onActivity { it.page!!.dispatchKeyEventPreIme(KeyEvent(KeyEvent.ACTION_DOWN, code)) }
+        val keys = listOf(KeyEvent.KEYCODE_LANGUAGE_SWITCH, KeyEvent.KEYCODE_KANA, KeyEvent.KEYCODE_ALT_RIGHT)
+        openKeyPage("macos")
+        assertEquals(keys, keys.filter(::keptFromIt))
+        assertFalse(keptFromIt(KeyEvent.KEYCODE_A))
+        // In the touch layout text is typed with that app.
+        openKeyPage("macos", desktop = false)
+        assertEquals(emptyList<Int>(), keys.filter(::keptFromIt))
     }
 
     @Test fun theKeyThatSwitchesTheLanguageOfTheTabletIsCapturedToo() {
         assumeKeysCanBeCaptured()
         openKeyPage("macos")
         press(KeyEvent.KEYCODE_LANGUAGE_SWITCH, 368)
-        waitForPage("wire.map((e) => e.action + e.code).join()", "\"downCapsLock,upCapsLock\"")
+        waitForPage("keys()", "\"down Lang1 0, up Lang1 0\"")
     }
 
     @Test fun theKoreanEnglishKeyIsItselfForWindows() {
@@ -243,6 +300,61 @@ class ViewerTest {
         onActivity { clipboard.setPrimaryClip(ClipData.newPlainText(null, "태블릿에서")) }
         js("navigator.clipboard.readText().then((text) => { window.read = text; }), 0")
         waitForPage("window.read", "\"태블릿에서\"")
+    }
+
+    private var copied: String?
+        get() = onActivity { app.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString() }
+        set(text) = onActivity { app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, text)) }
+
+    /** The user goes to an app on another screen, or comes back. The window keeps its focus on some tablets. */
+    private fun goToAnotherScreen(gone: Boolean) = onActivity { it.onTopResumedActivityChanged(!gone) }
+
+    @Test fun textCopiedOnTheTabletIsPastedOnTheHost() {
+        assumeKeysCanBeCaptured()
+        openKeyPage("macos")
+        copied = "하나"
+        pressCommand(KeyEvent.KEYCODE_V, 47)
+        waitForPage("posted.join()", "\"하나\"")
+        copied = "둘"
+        pressControl(KeyEvent.KEYCODE_V, 47)
+        waitForPage("posted.join()", "\"하나,둘\"")
+        waitForPage("wire.filter((e) => e.code === 'KeyV' && e.action === 'down').length", "2")
+    }
+
+    @Test fun textCopiedOnAnotherScreenIsPastedOnTheHost() {
+        assumeKeysCanBeCaptured()
+        openKeyPage("macos")
+        // From here on the host's clipboard counts, until the user copies somewhere else.
+        pressCommand(KeyEvent.KEYCODE_C, 46)
+        waitForPage("wire.some((e) => e.code === 'KeyC' && e.action === 'up')")
+        goToAnotherScreen(true)
+        copied = "다른 화면에서"
+        goToAnotherScreen(false)
+        pressCommand(KeyEvent.KEYCODE_V, 47)
+        waitForPage("posted.join()", "\"다른 화면에서\"")
+    }
+
+    @Test fun theClipboardIsLeftAloneWhileTheUserIsOnAnotherScreen() {
+        openKeyPage("macos")
+        goToAnotherScreen(true)
+        copied = "태블릿에서"
+        js("fromHost({ type: 'clipboard-text', text: '호스트에서' }), 0")
+        waitForPage("offered.length", "1")
+        assertEquals("태블릿에서", copied)
+        js("navigator.clipboard.readText().then((text) => { window.read = text; }, (error) => { window.read = error.name; }), 0")
+        waitForPage("window.read", "\"NotAllowedError\"")
+
+        goToAnotherScreen(false)
+        js("fromHost({ type: 'clipboard-text', text: '호스트에서' }), 0")
+        waitUntil("text from the host is on the clipboard") { copied == "호스트에서" }
+    }
+
+    @Test fun aHeldKeyIsLetGoWhenTheUserGoesToAnotherScreen() {
+        openKeyPage("macos")
+        key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 30)
+        waitForPage("wire.at(-1)?.action", "\"down\"")
+        goToAnotherScreen(true)
+        waitForPage("wire.at(-1).action", "\"up\"")
     }
 
     @Test fun theClipboardStaysOnTheTabletWhileTheRemoteScreenIsNotInFront() {
@@ -441,5 +553,7 @@ class ViewerTest {
     private companion object {
         /** Only files the tests made: the app under test may be the one in use on this tablet. */
         const val TEST_FILES = "_display_name LIKE '시험%'"
+
+        const val RIGHT_ALT = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
     }
 }

@@ -6,22 +6,33 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class HostPageRulesTest {
-    private val capsLock = Key(KeyEvent.KEYCODE_CAPS_LOCK, 58)
     private val hangul = Key(KeyEvent.KEYCODE_KANA, 122)
 
-    @Test fun `the Korean-English key becomes Caps Lock on a Mac, which has no such key`() {
-        assertEquals(capsLock, replacementKey(KeyEvent.KEYCODE_LANGUAGE_SWITCH, "macos"))
-        assertEquals(capsLock, replacementKey(KeyEvent.KEYCODE_KANA, "macos"))
+    @Test fun `the Korean-English key is the same key whatever the tablet calls it`() {
+        for (rightAltIsKorean in listOf(true, false)) {
+            assertEquals(hangul, replacementKey(KeyEvent.KEYCODE_LANGUAGE_SWITCH, rightAltIsKorean))
+            assertEquals(hangul, replacementKey(KeyEvent.KEYCODE_KANA, rightAltIsKorean))
+        }
     }
 
-    @Test fun `the Korean-English key keeps its meaning on other hosts`() {
-        assertEquals(hangul, replacementKey(KeyEvent.KEYCODE_LANGUAGE_SWITCH, "windows"))
-        assertEquals(hangul, replacementKey(KeyEvent.KEYCODE_LANGUAGE_SWITCH, null))
+    @Test fun `the right Alt is that key only where it stands for it`() {
+        assertEquals(hangul, replacementKey(KeyEvent.KEYCODE_ALT_RIGHT, true))
+        assertNull(replacementKey(KeyEvent.KEYCODE_ALT_RIGHT, false))
+        assertNull(replacementKey(KeyEvent.KEYCODE_ALT_LEFT, true))
+    }
+
+    @Test fun `without the right Alt the other modifiers stay`() {
+        val right = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
+        val others = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON or KeyEvent.META_SHIFT_ON
+        assertEquals(0, withoutRightAlt(right))
+        assertEquals(KeyEvent.META_SHIFT_ON, withoutRightAlt(right or KeyEvent.META_SHIFT_ON))
+        assertEquals(others, withoutRightAlt(right or others))
+        assertEquals(0, withoutRightAlt(0))
     }
 
     @Test fun `every other key is passed on as it is`() {
         for (code in listOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_META_LEFT)) {
-            assertNull(replacementKey(code, "macos"))
+            assertNull(replacementKey(code, true))
         }
     }
 
