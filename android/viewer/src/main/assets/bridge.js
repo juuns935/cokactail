@@ -1,6 +1,7 @@
 // Runs in the host's page before the page's own scripts. HostPage.kt calls this function
-// with `desktop`: whether to open the desktop layout instead of the touch one.
-(desktop) => {
+// with `desktop`: whether to open the desktop layout instead of the touch one, and
+// `savePassword`: whether the user wants the app to keep the host's password.
+(desktop, savePassword) => {
   const app = window.cokacAndroid;
   const send = (message) => app.postMessage(JSON.stringify(message));
 
@@ -58,10 +59,36 @@
     app.postMessage(state);
   };
 
-  // Only the page's own signed-in status request says what kind of host this is.
+  // Once for each page: a saved password that the host refused is not tried again. The app
+  // asks the user for a fingerprint or the screen lock before it answers.
+  let asked = false;
+  let enteredSaved = false;
+  const enterSavedPassword = () => {
+    const form = document.getElementById('passwordForm');
+    if (!savePassword || asked || !form || form.hidden) return;
+    asked = true;
+    ask('savedPassword').then((password) => {
+      if (form.hidden) return;
+      document.getElementById('passwordInput').value = password;
+      enteredSaved = true;
+      form.requestSubmit();
+    }, () => {});
+  };
+
+  const signedIn = async (saved, { body }, response) => {
+    const { session, code } = await response.json();
+    if (saved && code === 'password-invalid') send({ type: 'savedPasswordRefused' });
+    if (!saved && response.ok && session) send({ type: 'signedIn', password: new TextDecoder().decode(body) });
+  };
+
   const fetch = window.fetch;
   window.fetch = async (...request) => {
+    const signIn = savePassword && request[0] === '/api/auth/password';
+    const saved = enteredSaved;
+    if (signIn) enteredSaved = false;
     const response = await fetch.apply(window, request);
+    if (signIn) signedIn(saved, request[1], response.clone()).catch(() => {});
+    // Only the page's own signed-in status request says what kind of host this is.
     if (request[0] === '/api/status' && response.ok) {
       response.clone().json().then((status) => {
         platform = status.platform ?? null;
@@ -71,9 +98,13 @@
     return response;
   };
 
-  document.addEventListener('DOMContentLoaded', () => {
+  const look = () => {
     report();
-    new MutationObserver(report).observe(document.documentElement, {
+    enterSavedPassword();
+  };
+  document.addEventListener('DOMContentLoaded', () => {
+    look();
+    new MutationObserver(look).observe(document.documentElement, {
       subtree: true, attributes: true, attributeFilter: ['hidden'],
     });
   });

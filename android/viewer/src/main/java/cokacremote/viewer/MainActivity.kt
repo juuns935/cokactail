@@ -2,9 +2,13 @@ package cokacremote.viewer
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.KeyguardManager
 import android.content.res.Configuration
+import android.hardware.biometrics.BiometricManager.Authenticators
+import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.View
@@ -20,6 +24,8 @@ import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import java.net.URI
+import javax.crypto.Cipher
 
 /** Asks for the host's address, then shows the host's page full screen. */
 class MainActivity : Activity(), HostPage.Listener {
@@ -32,6 +38,9 @@ class MainActivity : Activity(), HostPage.Listener {
     private var pageDesktop = false
     private var lastCrash: Long? = null
     private var formIsOld = false
+    private var inFront = false
+    private var onceInFront: (() -> Unit)? = null
+    private var confirming: CancellationSignal? = null
 
     private val preferences by lazy { getSharedPreferences("viewer", MODE_PRIVATE) }
     private val form by lazy { findViewById<View>(R.id.form) }
@@ -40,6 +49,8 @@ class MainActivity : Activity(), HostPage.Listener {
     private val message by lazy { findViewById<TextView>(R.id.message) }
     private val layoutChoice by lazy { findViewById<RadioGroup>(R.id.layout_choice) }
     private val captureKeys by lazy { findViewById<CheckBox>(R.id.capture_keys) }
+    private val savePassword by lazy { findViewById<CheckBox>(R.id.save_password) }
+    private val passwords by lazy { SavedPasswords(this) }
 
     /** A stray back gesture must not end the session. */
     private val askToLeave = OnBackInvokedCallback {
@@ -65,6 +76,10 @@ class MainActivity : Activity(), HostPage.Listener {
         captureKeys.isEnabled = CAN_CAPTURE_KEYS
         findViewById<TextView>(R.id.capture_keys_note)
             .setText(if (CAN_CAPTURE_KEYS) R.string.capture_keys_note else R.string.capture_keys_unavailable)
+        savePassword.setOnClickListener {
+            preferences.edit().putBoolean("savePassword", savePassword.isChecked).apply()
+            if (!savePassword.isChecked) passwords.clear()
+        }
 
         // Full screen leaves only the on-screen keyboard to make room for. In a window or a
         // split screen Android keeps its bars, which would cover the edges of the page.
@@ -75,6 +90,25 @@ class MainActivity : Activity(), HostPage.Listener {
             view.setPadding(taken.left, taken.top, taken.right, taken.bottom)
             WindowInsets.CONSUMED
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // The user may have come from the settings, with or without a screen lock now.
+        val locked = getSystemService(KeyguardManager::class.java).isDeviceSecure
+        if (!locked) passwords.clear()
+        savePassword.isEnabled = locked
+        savePassword.isChecked = locked && preferences.getBoolean("savePassword", false)
+        findViewById<TextView>(R.id.save_password_note)
+            .setText(if (locked) R.string.save_password_note else R.string.save_password_unavailable)
+
+        inFront = true
+        onceInFront?.let { onceInFront = null; it() }
+    }
+
+    override fun onPause() {
+        inFront = false
+        super.onPause()
     }
 
     /**
@@ -104,6 +138,7 @@ class MainActivity : Activity(), HostPage.Listener {
             .putInt("layout", LAYOUTS.indexOf(layoutChoice.checkedRadioButtonId))
             .putBoolean("captureKeys", captureKeys.isChecked)
             .apply()
+        passwords.keepOnly(hosts().map(::originOf))
         showHosts()
         connect(url, wantsDesktop())
     }
@@ -125,7 +160,7 @@ class MainActivity : Activity(), HostPage.Listener {
         disconnect()
         pageUrl = url
         pageDesktop = desktop
-        page = HostPage(this, url, desktop, this).also {
+        page = HostPage(this, url, desktop, savePassword.isChecked, this).also {
             container.addView(it)
             it.requestFocus()
         }
@@ -138,6 +173,8 @@ class MainActivity : Activity(), HostPage.Listener {
         val closing = page ?: return
         page = null
         leaveDialog?.dismiss()
+        onceInFront = null
+        confirming?.cancel()
         onBackInvokedDispatcher.unregisterOnBackInvokedCallback(askToLeave)
         closing.close(crashed)
         onRemoteShown(false)
@@ -179,6 +216,51 @@ class MainActivity : Activity(), HostPage.Listener {
         connect(pageUrl, pageDesktop)
         // The page has lost its session, so it asks for the password as if for no reason.
         Toast.makeText(this, R.string.page_reopened, Toast.LENGTH_LONG).show()
+    }
+
+    override fun onPasswordWanted(answer: (String?) -> Unit) {
+        val origin = originOf(pageUrl)
+        confirm(R.string.password_use, { passwords.cipherToRead(origin) }) { cipher ->
+            answer(cipher?.let { passwords.read(origin, it) })
+        }
+    }
+
+    override fun onPasswordAccepted(password: String) {
+        val origin = originOf(pageUrl)
+        if (passwords.has(origin)) return
+        confirm(R.string.password_save, passwords::cipherToSave) { cipher ->
+            cipher?.let { passwords.save(origin, password, it) }
+        }
+    }
+
+    override fun onSavedPasswordRefused() = passwords.forget(originOf(pageUrl))
+
+    /**
+     * Has the user confirm with a fingerprint or the screen lock, which makes the cipher work once.
+     * Android refuses to ask for an app that is not in front, so this waits until it is.
+     */
+    private fun confirm(title: Int, cipher: () -> Cipher?, done: (Cipher?) -> Unit) {
+        if (!inFront) {
+            onceInFront = { confirm(title, cipher, done) }
+            return
+        }
+        val locked = cipher() ?: return done(null)
+        confirming?.cancel()
+        confirming = CancellationSignal()
+        BiometricPrompt.Builder(this)
+            .setTitle(getString(title))
+            .setSubtitle(URI(pageUrl).host)
+            .setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL)
+            .build()
+            .authenticate(
+                BiometricPrompt.CryptoObject(locked), confirming!!, mainExecutor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) =
+                        done(result.cryptoObject.cipher)
+
+                    override fun onAuthenticationError(code: Int, reason: CharSequence?) = done(null)
+                },
+            )
     }
 
     private companion object {

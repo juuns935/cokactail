@@ -9,6 +9,11 @@
     <string name="capture_keys">시스템 단축키도 원격으로 보내기</string>
     <string name="capture_keys_note">Meta+Tab, Alt+Tab 등을 원격으로 보냅니다. 켜면 Esc를 누를 때마다 안드로이드가 안내를 띄우고, Esc를 길게 누르면 앱이 닫힙니다.</string>
     <string name="capture_keys_unavailable">이 태블릿의 안드로이드에는 없는 기능입니다(16 QPR2부터). Meta 키가 들어간 단축키는 태블릿이 가져갑니다.</string>
+    <string name="save_password">호스트 비밀번호 저장</string>
+    <string name="save_password_note">로그인에 성공하면 비밀번호를 이 태블릿에 암호화해 저장합니다. 다음부터는 지문이나 화면 잠금으로 확인하면 대신 입력합니다. 끄면 저장한 비밀번호를 모두 지웁니다.</string>
+    <string name="save_password_unavailable">이 태블릿에 화면 잠금(PIN, 패턴, 비밀번호)을 설정해야 쓸 수 있습니다. 화면 잠금이 저장한 비밀번호를 보호합니다.</string>
+    <string name="password_save">이 호스트의 비밀번호를 저장할까요?</string>
+    <string name="password_use">저장한 비밀번호로 접속</string>
     <string name="source">AGPL-3.0 자유 소프트웨어입니다. 소스 코드: https://github.com/juuns935/cokactail</string>
 
     <string name="leave_question">이 호스트와 연결을 끊을까요?</string>

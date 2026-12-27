@@ -10,6 +10,11 @@
     <string name="capture_keys">Send system shortcuts to the remote desktop</string>
     <string name="capture_keys_note">Meta+Tab, Alt+Tab and the like. Android shows a note whenever Esc is pressed, and closes the app when Esc is held.</string>
     <string name="capture_keys_unavailable">Needs a later version of Android (16 QPR2). Without it, Android keeps the shortcuts with the Meta key.</string>
+    <string name="save_password">Save the password of a host</string>
+    <string name="save_password_note">Once a host has accepted it, the password is kept encrypted on this tablet. From then on a fingerprint or the screen lock enters it. Turning this off deletes every saved password.</string>
+    <string name="save_password_unavailable">Needs a screen lock (PIN, pattern or password) on this tablet, which protects the saved passwords.</string>
+    <string name="password_save">Save the password of this host?</string>
+    <string name="password_use">Connect with the saved password</string>
     <string name="source">Free software under AGPL-3.0. Source code: https://github.com/juuns935/cokactail</string>
 
     <string name="leave_question">Disconnect from this host?</string>
