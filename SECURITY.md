@@ -15,6 +15,16 @@ CokacRemote is designed around peer-to-peer, end-to-end encrypted remote access:
 - **Direct Mode (LAN / VPN)**: Serves the web UI, authentication, and signaling over plain HTTP (no built-in TLS) using a host-generated access token, per-IP rate limiting, and `HttpOnly`/`SameSite` session cookies, with WebRTC DTLS/SRTP for media and data. Because HTTP authentication and WebRTC signaling are unencrypted, an active or passive attacker on an untrusted LAN can intercept the access token or session cookie, or perform a man-in-the-middle attack on signaling SDP (including DTLS fingerprints). Use Direct Mode only on a trusted private LAN or inside an encrypted VPN/mesh tunnel, and never expose the Direct Mode port to the public internet or untrusted networks.
 - **Nothing runs as root**: the host is an ordinary app of the logged-in user. Versions up to 1.4.8 could install a root daemon (Remote Unlock) and a root copy of the host for the login window; this version removes both when it starts, and says so if it could not. Their old log, if any, stays in `/Library/Logs/CokacRemote` (delete it with `sudo rm -r /Library/Logs/CokacRemote`).
 
+## Passwords Saved in the Android Viewer
+
+The Android viewer app can keep the remote password on the tablet. This is off until its user turns it on, and changes nothing on the host: a saved password is entered in the same sign-in page and meets the same check and limits. While it is off, a password manager set up on the tablet can offer to save the password, as in a browser; what follows does not apply to that.
+
+- **Encrypted**: with an AES-256-GCM key in the Android Keystore that cannot be exported and works once for each time the user confirms with a fingerprint or the screen lock. A tablet without a screen lock cannot save a password. Taking the screen lock off destroys the key.
+- **One host each**: a password is saved only after the host accepted it, for that exact `https` origin (name and port), and is given only to a page of that origin. Links and redirects to other addresses do not open in the app.
+- **Not retried**: it is entered at most once for each time the sign-in page opens, and only after a confirmation. If the host answers that it is wrong, it is deleted.
+- **Not copied**: it is left out of Android's backups and transfers to another device, and is not written to logs.
+- **Limits**: whoever knows the tablet's screen lock can use the saved password, and with it the host. While it is being entered, or waits for the confirmation that saves it, the password is in the memory of the app and the page, as one that is typed is. A debug build, which is what the *Android Viewer* workflow makes, lets a computer that the tablet allows to debug it look into that memory.
+
 ## Access Log
 
 The host keeps a record of who reached it and when, so that sign-in attempts you did not make are visible. Read it with `cokacremote log [N]`, or directly at `~/Library/Logs/CokacRemote/access.log` (also in Console.app under Log Reports) or, on Windows, `%ProgramData%\CokacRemote\Logs\access.log`.

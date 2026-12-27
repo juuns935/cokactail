@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.ViewGroup
+import android.view.ViewStructure
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
@@ -65,6 +66,7 @@ internal class HostPage(
     context: Context,
     private val url: String,
     desktop: Boolean,
+    savePassword: Boolean,
     private var listener: Listener?,
 ) : WebView(context) {
     interface Listener {
@@ -72,9 +74,17 @@ internal class HostPage(
         fun onRemoteShown(shown: Boolean)
         fun onFailed(reason: String)
         fun onCrashed()
+
+        /** The page wants the password: [answer] with the saved one, or with null to have it typed. */
+        fun onPasswordWanted(answer: (String?) -> Unit)
+
+        /** The host accepted a password that the user typed. */
+        fun onPasswordAccepted(password: String)
+        fun onSavedPasswordRefused()
     }
 
     private val origin = originOf(url)
+    private val keepsPassword = savePassword && origin.startsWith("https://")
     private val clipboard = context.getSystemService(ClipboardManager::class.java)
     private var remote = false
 
@@ -110,7 +120,7 @@ internal class HostPage(
             if (isMainFrame) onMessage(JSONObject(message.data.orEmpty()), reply)
         }
         val script = context.assets.open("bridge.js").bufferedReader().use { it.readText() }
-        WebViewCompat.addDocumentStartJavaScript(this, "($script)($desktop)", setOf(origin))
+        WebViewCompat.addDocumentStartJavaScript(this, "($script)($desktop, $keepsPassword)", setOf(origin))
         loadUrl(url)
     }
 
@@ -124,6 +134,11 @@ internal class HostPage(
             }
             "clipboardWrite" -> answer(message, reply, if (inUse && copy(message.getString("text"))) "" else null)
             "clipboardRead" -> answer(message, reply, clipboardText())
+            "savedPassword" -> if (keepsPassword) {
+                listener?.onPasswordWanted { if (listener != null) answer(message, reply, it) }
+            }
+            "signedIn" -> if (keepsPassword) listener?.onPasswordAccepted(message.getString("password"))
+            "savedPasswordRefused" -> if (keepsPassword) listener?.onSavedPasswordRefused()
         }
     }
 
@@ -154,6 +169,11 @@ internal class HostPage(
         if (!hostTypes || replacement(event.keyCode) == null) return super.dispatchKeyEventPreIme(event)
         dispatchKeyEvent(event)
         return true
+    }
+
+    /** The tablet's password manager would offer to save the password too, even one the host refused. */
+    override fun onProvideAutofillVirtualStructure(structure: ViewStructure, flags: Int) {
+        if (!keepsPassword) super.onProvideAutofillVirtualStructure(structure, flags)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

@@ -113,6 +113,19 @@ jobs:
             adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS
             ./gradlew --no-daemon :viewer:connectedDebugAndroidTest
 
+      # Some tests skip themselves on some devices, and Gradle tells only that nothing failed.
+      - name: List the tests with their results
+        if: always()
+        shell: python
+        run: |
+          import collections, glob, xml.etree.ElementTree as xml
+          reports = glob.glob('android/viewer/build/outputs/androidTest-results/**/TEST-*.xml', recursive=True)
+          tests = [(next((e.tag for e in test if e.tag != 'system-out'), 'passed'), test.get('name'))
+                   for report in reports for test in xml.parse(report).iter('testcase')]
+          for result, name in sorted(tests):
+              print(result, name)
+          print(dict(collections.Counter(result for result, _ in tests)))
+
       - name: Upload reports
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

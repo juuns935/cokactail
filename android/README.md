@@ -10,6 +10,7 @@ tab cannot do on a tablet.
 | `Meta+Tab`, `Alt+Tab`, `Meta` | Only in Chrome's full screen, Android 16 QPR2 or later | While the remote screen is in front, Android 16 QPR2 or later |
 | Korean/English key, Mac host | Not if the keyboard sends it as the right `Alt` | Switches the Mac's input source |
 | Address | Typed or bookmarked | The last five are kept |
+| Host's password | Up to the browser's password manager | Kept if you turn that on, behind a fingerprint or the screen lock |
 
 It needs Android 13 or later, [Tailscale](https://tailscale.com) signed in on the tablet, and a
 host with its password set.
@@ -19,12 +20,22 @@ host with its password set.
 1. Turn Tailscale on and open the app.
 2. Enter the host's address, for example `my-mac.your-tailnet.ts.net`. `https://` and `:7443` can
    be left out; any other port has to be typed.
-3. Enter the host's password. The app does not store it, so the host asks again each time you
-   connect, and after the app has been in the background for a few minutes.
+3. Enter the host's password. The host asks again each time you connect, and after the app has been
+   in the background for a few minutes. The app can enter it for you: see *Saved passwords*.
 
 The first time, Android explains how to leave full screen. Keys reach the host once you confirm that note.
 
 To disconnect, use the back gesture and confirm.
+
+**Saved passwords.** Turn on *Save the password of a host* on the first screen, connect, and enter the
+password. Once the host has accepted it, the tablet asks for a fingerprint or its screen lock and saves it.
+From then on the same confirmation enters it. This needs a screen lock on the tablet. If you cancel, type the
+password as before; the tablet then asks whether to save what you typed. If the screen goes off or you go
+straight to another app while it asks, it asks again when you are back. A saved password that the host
+refuses is deleted, so after changing it on the host you type the new one once. Turning the box off deletes
+every saved password; so does taking the screen lock off, and the password of a host goes when its address
+leaves the last five. Whoever can unlock the tablet can then control the host. How they are protected is in
+[SECURITY.md](../SECURITY.md#passwords-saved-in-the-android-viewer).
 
 **Layout.** *Automatic* opens the desktop layout if a keyboard and a mouse or trackpad are attached when
 you connect. Attaching them later changes nothing until the next connection. The desktop layout has no
@@ -52,7 +63,7 @@ shortcuts go to the host.
   the app when `Esc` is held. The check box on the first screen turns this off.
 - On Android 17 the sound of the host stops while the app is not on the screen.
 - When memory runs short, Android can close the page or the whole app, even while it is in use. The page
-  is opened again and asks for the password.
+  is opened again and asks for the password, or for the confirmation that enters the saved one.
 - A download stops if the app is closed before it finishes.
 - Only text goes between the clipboards of the tablet and the host, not pictures.
 - Files can be received, but the web viewer has no button to choose a file to send.
@@ -86,5 +97,6 @@ The app's identity is set in one place, `viewerApplicationId` in `gradle.propert
 | `HostAddress.kt` | What counts as a host's address, and the list of recent ones |
 | `HostPage.kt` | The page of one host: what may load, keys, clipboard |
 | `Downloads.kt` | Saves a file of the host to Downloads |
-| `MainActivity.kt` | The first screen, full screen, keyboard capture, errors |
+| `MainActivity.kt` | The first screen, full screen, keyboard capture, errors, the confirmation for saved passwords |
+| `SavedPasswords.kt` | Encrypts the passwords of hosts and keeps them |
 | `assets/bridge.js` | Runs in the page before the page's own scripts |

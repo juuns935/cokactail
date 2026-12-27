@@ -1,21 +1,43 @@
 package cokacremote.viewer
 
 import android.content.res.AssetManager
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import java.io.Closeable
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.util.concurrent.CopyOnWriteArrayList
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.security.auth.x500.X500Principal
 import kotlin.concurrent.thread
 
-/** Stands in for a host: serves the repository's web viewer from the test's assets. */
-class TestHost(private val assets: AssetManager) : Closeable {
-    private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
-    val url = "http://localhost:${server.localPort}/"
+/**
+ * Stands in for a host: serves the repository's web viewer from the test's assets. The page signs
+ * in only over https; for that the hosts share a certificate, which nobody trusts.
+ */
+class TestHost(private val assets: AssetManager, https: Boolean = false) : Closeable {
+    private val server = InetAddress.getByName("127.0.0.1").let {
+        if (https) certified.serverSocketFactory.createServerSocket(0, 50, it) else ServerSocket(0, 50, it)
+    }
+    val url = "${if (https) "https" else "http"}://localhost:${server.localPort}/"
 
     /** The answer to /api/status: a host that waits for its password, or a signed-in one. */
     @Volatile var platform: String? = null
     @Volatile var koreanEnglishKey = false
+
+    /** The one password that signs in. */
+    @Volatile var password = "correct horse"
+
+    /** Where to send a browser that asks for the page, if anywhere. */
+    @Volatile var redirect: String? = null
+
+    /** Every password that arrived. */
+    val signIns = CopyOnWriteArrayList<String>()
 
     init {
         thread(isDaemon = true) {
@@ -29,12 +51,22 @@ class TestHost(private val assets: AssetManager) : Closeable {
     override fun close() = server.close()
 
     private fun answer(socket: Socket) {
-        val request = socket.getInputStream().bufferedReader()
+        // One character for each byte: a body is as long as its header says, in bytes.
+        val request = socket.getInputStream().bufferedReader(Charsets.ISO_8859_1)
         val path = request.readLine()?.split(' ')?.getOrNull(1)?.substringBefore('?') ?: return
         val headers = generateSequence { request.readLine() }.takeWhile { it.isNotEmpty() }.toList()
         val file = if (path == "/") "index.html" else path.drop(1)
         when {
-            path == "/api/status" && platform == null ->
+            path == "/" && redirect != null -> socket.reply(302, "text/plain", ByteArray(0), "Location: $redirect")
+            path == "/api/auth/password" -> {
+                val length = headers.first { it.startsWith("Content-Length:", true) }.substringAfter(':').trim().toInt()
+                val body = CharArray(length).also { var at = 0; while (at < length) at += request.read(it, at, length - at) }
+                val typed = String(body).toByteArray(Charsets.ISO_8859_1).decodeToString()
+                signIns += typed
+                if (typed == password) socket.reply(200, "application/json", """{"session":"$SESSION"}""".toByteArray())
+                else socket.reply(401, "application/json", """{"code":"password-invalid"}""".toByteArray())
+            }
+            path == "/api/status" && platform == null && headers.none { it.endsWith(SESSION) } ->
                 socket.reply(401, "application/json", """{"code":"password-required","error":"Password required"}""".toByteArray())
             path == "/api/status" ->
                 socket.reply(200, "application/json", """{"platform":"$platform","koreanEnglishKey":$koreanEnglishKey}""".toByteArray())
@@ -64,6 +96,24 @@ class TestHost(private val assets: AssetManager) : Closeable {
 
     companion object {
         const val FILE = "from the host"
+        private val SESSION = "ab".repeat(32)
+
+        /** Made once: a new key takes the place of the one that a host still uses. */
+        private val certified: SSLContext by lazy {
+            KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
+                initialize(
+                    KeyGenParameterSpec.Builder("test host", KeyProperties.PURPOSE_SIGN)
+                        .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256)
+                        .setCertificateSubject(X500Principal("CN=localhost"))
+                        .build(),
+                )
+                generateKeyPair()
+            }
+            val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keys, null) }
+            SSLContext.getInstance("TLS").apply { init(managers.keyManagers, null, null) }
+        }
+
         private val TYPES = mapOf(
             "html" to "text/html; charset=utf-8", "js" to "text/javascript", "css" to "text/css",
             "svg" to "image/svg+xml", "json" to "application/json", "webmanifest" to "application/manifest+json",

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Host addresses stay on the tablet. -->
+<!-- Host addresses and saved passwords stay on the tablet. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" />

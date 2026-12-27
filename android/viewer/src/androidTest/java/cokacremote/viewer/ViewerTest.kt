@@ -1,14 +1,18 @@
 package cokacremote.viewer
 
 import android.Manifest
+import android.app.ActivityManager
+import android.app.KeyguardManager
 import android.app.UiAutomation
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
+import android.content.Context
 import android.content.DialogInterface
 import android.content.pm.PackageManager
 import android.graphics.Insets
 import android.hardware.display.DisplayManager
+import android.net.http.SslError
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -19,8 +23,14 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityEvent
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.TextView
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -33,10 +43,13 @@ import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
+import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -58,6 +71,7 @@ class ViewerTest {
     @After fun stop() {
         scenario.close()
         host.close()
+        secureHosts.forEach(TestHost::close)
     }
 
     private fun <T> onActivity(run: (MainActivity) -> T): T {
@@ -295,6 +309,368 @@ class ViewerTest {
         onActivity { it.connect(host.url, desktop = false) }
         waitForPage("document.getElementById('passwordForm')?.hidden === false")
         assertEquals("true", js("document.body.classList.contains('touch-mode')"))
+    }
+
+    // Saved passwords
+
+    /** An emulator has a screen lock only if a test left it there, which is no reason to skip the next. */
+    private fun assumeNotInUse() = assumeFalse(
+        "a tablet in use keeps its screen lock and its saved passwords",
+        app.getSystemService(KeyguardManager::class.java).isDeviceSecure && Build.HARDWARE != "ranchu",
+    )
+
+    /** Gives the tablet a screen lock for the time of [check]. */
+    private fun withScreenLock(check: () -> Unit) {
+        assumeNotInUse()
+        shell("locksettings set-pin $PIN")
+        try {
+            scenario.recreate()
+            check()
+        } finally {
+            savingIsOn(false)
+            shell("locksettings clear --old $PIN")
+        }
+    }
+
+    private fun savingIsOn(on: Boolean) = onActivity {
+        it.findViewById<CheckBox>(R.id.save_password).run { if (isChecked != on) performClick() }
+    }
+
+    /**
+     * Opens a page of a host whose certificate only this test trusts. Unlike the app, it follows
+     * the page to other hosts, to see what they are given.
+     */
+    private fun openSecure(url: String) = onActivity {
+        it.connect(url, desktop = true)
+        val page = it.page!!
+        val client = page.webViewClient
+        page.webViewClient = object : WebViewClient() {
+            override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) = handler.proceed()
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) =
+                client.onRenderProcessGone(view, detail)
+        }
+    }
+
+    private fun openSignIn(host: TestHost) {
+        openSecure(host.url)
+        waitForPage("document.getElementById('passwordForm')?.hidden === false")
+    }
+
+    private fun signIn(password: String) {
+        val before = signIns.size
+        js("document.getElementById('passwordInput').value = '$password'")
+        js("document.getElementById('passwordForm').requestSubmit()")
+        waitUntil("the password arrived") { signIns.size > before }
+        assertEquals(password, signIns.last())
+    }
+
+    private fun askedToConfirm() = "BiometricPrompt" in shell("dumpsys window displays").lines().first { "mCurrentFocus" in it }
+
+    private fun confirmWithPin() {
+        waitUntil("the tablet asks for its screen lock") { askedToConfirm() }
+        waitUntil("the screen lock is confirmed") {
+            // The question can be in front before it takes keys; what is lost is typed again.
+            SystemClock.sleep(1_000)
+            shell("input text $PIN")
+            shell("input keyevent KEYCODE_ENTER")
+            SystemClock.sleep(2_000)
+            !askedToConfirm()
+        }
+    }
+
+    /** Goes to the home screen while the tablet asks, which takes the question away, and at once back. */
+    private fun goHomeAndBack() {
+        waitUntil("the tablet asks for its screen lock") { askedToConfirm() }
+        shell("input keyevent KEYCODE_HOME")
+        waitUntil("the question is gone") { !askedToConfirm() }
+        val task = onActivity { it.taskId }
+        app.getSystemService(ActivityManager::class.java).appTasks.first { it.taskInfo?.taskId == task }.moveToFront()
+    }
+
+    /** Turns the screen off for a while while the tablet asks, which takes the question away too. */
+    private fun lockAndUnlock() {
+        waitUntil("the tablet asks for its screen lock") { askedToConfirm() }
+        shell("input keyevent KEYCODE_SLEEP")
+        val keyguard = app.getSystemService(KeyguardManager::class.java)
+        waitUntil("the tablet is locked") { keyguard.isKeyguardLocked }
+        SystemClock.sleep(4_000)
+        waitUntil("the tablet is unlocked") {
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
+            SystemClock.sleep(2_000)
+            shell("input text $PIN")
+            shell("input keyevent KEYCODE_ENTER")
+            // Unlocking takes seconds, and the app's question is there before its end: typing the
+            // PIN again too early would answer that.
+            (1..100).any { SystemClock.sleep(100); !keyguard.isKeyguardLocked }
+        }
+    }
+
+    private fun assertNotAskedToConfirm(why: String) {
+        val end = SystemClock.uptimeMillis() + 3_000
+        while (SystemClock.uptimeMillis() < end) assertFalse(why, askedToConfirm())
+    }
+
+    private fun hasPassword(host: TestHost = secureHost) = onActivity { SavedPasswords(it).has(originOf(host.url)) }
+
+    private val secureHost by lazy { TestHost(instrumentation.context.assets, https = true).also { secureHosts += it } }
+    private val secureHosts = mutableListOf<TestHost>()
+    private val signIns get() = secureHost.signIns
+
+    private fun savePassword() {
+        savingIsOn(true)
+        openSignIn(secureHost)
+        signIn(secureHost.password)
+        confirmWithPin()
+        waitUntil("the password is saved") { hasPassword() }
+    }
+
+    @Test fun aPasswordIsNotSavedUnlessTheUserTurnsThatOn() = withScreenLock {
+        assertFalse(onActivity { it.findViewById<CheckBox>(R.id.save_password).isChecked })
+        openSignIn(secureHost)
+        signIn(secureHost.password)
+        assertNotAskedToConfirm("saving is off")
+        assertFalse(hasPassword())
+    }
+
+    @Test fun withoutAScreenLockNoPasswordCanBeSaved() {
+        assumeNotInUse()
+        assertFalse(onActivity { it.findViewById<CheckBox>(R.id.save_password).isEnabled })
+        onActivity { assertNull(SavedPasswords(it).cipherToSave()) }
+    }
+
+    @Test fun aPasswordTheHostAcceptedIsSavedAndEnteredTheNextTime() = withScreenLock {
+        savingIsOn(true)
+        openSignIn(secureHost)
+        signIn("not it")
+        assertNotAskedToConfirm("the host refused this password")
+        signIn(secureHost.password)
+        confirmWithPin()
+        waitUntil("the password is saved") { hasPassword() }
+        val saved = File(app.dataDir, "shared_prefs/passwords.xml")
+        waitUntil("it is written") { saved.exists() && originOf(secureHost.url) in saved.readText() }
+        val entry = app.getSharedPreferences("passwords", Context.MODE_PRIVATE).getString(originOf(secureHost.url), null)
+        assertFalse("it is not encrypted", secureHost.password in Base64.getDecoder().decode(entry).decodeToString())
+
+        openSignIn(secureHost)
+        assertEquals("nothing is sent before the user confirms", 2, signIns.size)
+        confirmWithPin()
+        waitUntil("the saved password arrived") { signIns.size == 3 }
+        assertEquals(secureHost.password, signIns.last())
+        waitForPage("document.getElementById('passwordForm').hidden")
+        assertNotAskedToConfirm("the password is saved already")
+
+        // The page's storage reaches the files only after a while, so it is asked itself as well.
+        assertEquals("false", js("JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]).includes('${secureHost.password}')"))
+        val files = app.dataDir.walk().filter { it.isFile }.filter { secureHost.password in it.readBytes().decodeToString() }
+        assertEquals("the password can be read here", emptyList<String>(), files.map { it.path }.toList())
+    }
+
+    @Test fun aSavedPasswordStaysWithTheHostItIsFor() = withScreenLock {
+        savePassword()
+        // The same name, but another port: another origin.
+        val other = TestHost(instrumentation.context.assets, https = true).also { secureHosts += it }
+        openSignIn(other)
+        assertNotAskedToConfirm("nothing is saved for this host")
+        assertEquals(emptyList<String>(), other.signIns.toList())
+        assertFalse(hasPassword(other))
+    }
+
+    @Test fun aHostThatSendsThePageElsewhereDoesNotSendTheSavedPassword() = withScreenLock {
+        savePassword()
+        val other = TestHost(instrumentation.context.assets, https = true).also { secureHosts += it }
+        secureHost.redirect = other.url
+        openSignIn(secureHost)
+        assertEquals("the page is the other host's", "\"${originOf(other.url)}\"", js("location.origin"))
+        assertNotAskedToConfirm("the password is not for this page")
+        assertEquals("it cannot even ask", "\"undefined\"", js("typeof window.cokacAndroid"))
+        assertEquals(emptyList<String>(), other.signIns.toList())
+    }
+
+    @Test fun aFrameInsideThePageGetsNoSavedPassword() = withScreenLock {
+        savePassword()
+        val before = signIns.size
+        openSecure(secureHost.url + "keys.html")
+        waitForPage("window.ready === true")
+        js("document.body.append(Object.assign(document.createElement('iframe'), { src: '/' })), 0")
+        waitForPage("document.querySelector('iframe').contentDocument?.getElementById('passwordForm')?.hidden === false")
+        assertEquals("it can ask", "\"object\"", js("typeof document.querySelector('iframe').contentWindow.cokacAndroid"))
+        assertNotAskedToConfirm("only the page itself is answered")
+        assertEquals(before, signIns.size)
+    }
+
+    @Test fun thePasswordOfAHostWithoutHttpsIsNotSaved() = withScreenLock {
+        savingIsOn(true)
+        onActivity { it.connect(host.url, desktop = true) }
+        waitForPage("document.getElementById('passwordForm')?.hidden === false")
+        // The host's page signs in over https only, so this says what it would say.
+        js("cokacAndroid.postMessage(JSON.stringify({ type: 'signedIn', password: 'typed' }))")
+        assertNotAskedToConfirm("the password came over http")
+    }
+
+    @Test fun aSavedPasswordGoesWithItsAddress() = withScreenLock {
+        savePassword()
+        val recent = app.getSharedPreferences("viewer", Context.MODE_PRIVATE)
+        val before = recent.getString("hosts", null)
+        recent.edit().putString("hosts", secureHost.url).commit()
+        fun visit(address: String) = onActivity {
+            it.findViewById<EditText>(R.id.address).setText(address)
+            it.submit()
+        }
+        try {
+            for (port in 1..4) visit("127.0.0.1:$port")
+            assertTrue("one of the last five", hasPassword())
+            visit("127.0.0.1:5")
+            assertFalse("no longer one of the last five", hasPassword())
+        } finally {
+            recent.edit().putString("hosts", before).commit()
+        }
+    }
+
+    @Test fun aSavedPasswordThatIsRefusedIsTriedOnceAndForgotten() = withScreenLock {
+        savePassword()
+        val before = signIns.size
+        secureHost.password = "a new one"
+        openSignIn(secureHost)
+        confirmWithPin()
+        waitUntil("the password is forgotten") { !hasPassword() }
+        assertNotAskedToConfirm("there is nothing left to enter")
+        waitForPage("document.getElementById('passwordForm').hidden", "false")
+        assertEquals(before + 1, signIns.size)
+        // The new one is saved in its place.
+        signIn("a new one")
+        confirmWithPin()
+        waitUntil("the new password is saved") { hasPassword() }
+    }
+
+    @Test fun withoutTheUsersConsentTheSavedPasswordStaysWhereItIs() = withScreenLock {
+        savePassword()
+        val before = signIns.size
+        openSignIn(secureHost)
+        waitUntil("the tablet asks for its screen lock") { askedToConfirm() }
+        shell("input keyevent KEYCODE_BACK")
+        waitUntil("the question is gone") { !askedToConfirm() }
+        assertNotAskedToConfirm("the user said no")
+        scenario.moveToState(Lifecycle.State.CREATED)
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        assertNotAskedToConfirm("the user said no to this page")
+        assertEquals(before, signIns.size)
+        assertTrue(hasPassword())
+    }
+
+    @Test fun aQuestionThatLeavingTheAppTookAwayIsAskedAgain() = withScreenLock {
+        savingIsOn(true)
+        openSignIn(secureHost)
+        signIn(secureHost.password)
+        goHomeAndBack()
+        confirmWithPin()
+        waitUntil("the password is saved") { hasPassword() }
+
+        val before = signIns.size
+        openSignIn(secureHost)
+        lockAndUnlock()
+        confirmWithPin()
+        waitUntil("the saved password arrived") { signIns.size == before + 1 }
+    }
+
+    @Test fun aPasswordAcceptedWhileTheAppIsAwayIsSavedOnceTheAppIsBack() = withScreenLock {
+        savingIsOn(true)
+        openSignIn(secureHost)
+        scenario.moveToState(Lifecycle.State.CREATED)
+        signIn(secureHost.password)
+        assertNotAskedToConfirm("the app is not in front")
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        confirmWithPin()
+        waitUntil("the password is saved") { hasPassword() }
+    }
+
+    @Test fun aSavedPasswordIsEnteredEvenIfThePageHasNoFocus() = withScreenLock {
+        savePassword()
+        waitForPage("document.hasFocus()")
+        val before = signIns.size
+        openSignIn(secureHost)
+        waitUntil("the tablet asks for its screen lock") { askedToConfirm() }
+        goToAnotherScreen(gone = true)
+        waitForPage("document.hasFocus()", "false")
+        confirmWithPin()
+        waitUntil("the saved password arrived") { signIns.size == before + 1 }
+        waitForPage("document.getElementById('passwordForm').hidden")
+        goToAnotherScreen(gone = false)
+        waitForPage("document.hasFocus()")
+    }
+
+    @Test fun aPasswordTypedInsteadOfTheSavedOneTakesItsPlace() = withScreenLock {
+        savePassword()
+        secureHost.password = "a new one"
+        openSignIn(secureHost)
+        waitUntil("the tablet asks for its screen lock") { askedToConfirm() }
+        shell("input keyevent KEYCODE_BACK")
+        waitUntil("the question is gone") { !askedToConfirm() }
+        signIn("a new one")
+        confirmWithPin()
+        val before = signIns.size
+        openSignIn(secureHost)
+        confirmWithPin()
+        waitUntil("the saved password arrived") { signIns.size == before + 1 }
+        assertEquals("a new one", signIns.last())
+    }
+
+    @Test fun theQuestionGoesWithThePageItWasFor() = withScreenLock {
+        savePassword()
+        val before = signIns.size
+        openSignIn(secureHost)
+        waitUntil("the tablet asks for its screen lock") { askedToConfirm() }
+        js("window.old = true")
+        onActivity { it.page!!.reload() }
+        waitForPage("!window.old && document.getElementById('passwordForm')?.hidden === false")
+        confirmWithPin()
+        waitUntil("the saved password arrived") { signIns.size > before }
+        assertNotAskedToConfirm("each page asks once")
+        assertEquals(before + 1, signIns.size)
+
+        openSignIn(secureHost)
+        waitUntil("the tablet asks for its screen lock") { askedToConfirm() }
+        onActivity { it.onFailed("the host is gone") }
+        waitUntil("the question is gone") { !askedToConfirm() }
+        assertEquals(before + 1, signIns.size)
+    }
+
+    @Test fun aPageThatOpensAgainWhileTheAppIsAwayAsksOnceTheAppIsBack() = withScreenLock {
+        savePassword()
+        val before = signIns.size
+        scenario.moveToState(Lifecycle.State.CREATED)
+        // As the page does when its session has ended.
+        onActivity { it.page!!.reload() }
+        waitForPage("document.getElementById('passwordForm')?.hidden === false")
+        assertNotAskedToConfirm("the app is not in front")
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        confirmWithPin()
+        waitUntil("the saved password arrived") { signIns.size == before + 1 }
+    }
+
+    @Test fun turningSavingOffDeletesWhatWasSaved() = withScreenLock {
+        savePassword()
+        onActivity { it.onFailed("back to the first screen") }
+        savingIsOn(false)
+        assertFalse(hasPassword())
+        openSignIn(secureHost)
+        assertNotAskedToConfirm("nothing is saved any more")
+    }
+
+    @Test fun takingTheScreenLockOffDeletesWhatWasSaved() = withScreenLock {
+        savePassword()
+        shell("locksettings clear --old $PIN")
+        onActivity { assertNull("the key is gone", SavedPasswords(it).cipherToRead(originOf(secureHost.url))) }
+        assertFalse(hasPassword())
+    }
+
+    @Test fun comingBackWithoutAScreenLockDeletesWhatWasSaved() = withScreenLock {
+        savePassword()
+        scenario.moveToState(Lifecycle.State.CREATED)
+        shell("locksettings clear --old $PIN")
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        assertFalse(hasPassword())
+        assertFalse(onActivity { it.findViewById<CheckBox>(R.id.save_password).isEnabled })
     }
 
     // Clipboard and files
@@ -565,6 +941,7 @@ class ViewerTest {
     private companion object {
         /** Only files the tests made: the app under test may be the one in use on this tablet. */
         const val TEST_FILES = "_display_name LIKE '시험%'"
+        const val PIN = "1470"
 
         const val RIGHT_ALT = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
     }

@@ -2,9 +2,14 @@ package cokacremote.viewer
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.KeyguardManager
 import android.content.res.Configuration
+import android.hardware.biometrics.BiometricManager.Authenticators
+import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.View
@@ -20,6 +25,8 @@ import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import java.net.URI
+import javax.crypto.Cipher
 
 /** Asks for the host's address, then shows the host's page full screen. */
 class MainActivity : Activity(), HostPage.Listener {
@@ -30,9 +37,11 @@ class MainActivity : Activity(), HostPage.Listener {
 
     private var pageUrl = ""
     private var pageDesktop = false
-    private var inUse = false
     private var lastCrash: Long? = null
     private var formIsOld = false
+    private var inFront = false
+    private var onceInFront: (() -> Unit)? = null
+    private var confirming: CancellationSignal? = null
 
     private val preferences by lazy { getSharedPreferences("viewer", MODE_PRIVATE) }
     private val form by lazy { findViewById<View>(R.id.form) }
@@ -41,6 +50,8 @@ class MainActivity : Activity(), HostPage.Listener {
     private val message by lazy { findViewById<TextView>(R.id.message) }
     private val layoutChoice by lazy { findViewById<RadioGroup>(R.id.layout_choice) }
     private val captureKeys by lazy { findViewById<CheckBox>(R.id.capture_keys) }
+    private val savePassword by lazy { findViewById<CheckBox>(R.id.save_password) }
+    private val passwords by lazy { SavedPasswords(this) }
 
     /** A stray back gesture must not end the session. */
     private val askToLeave = OnBackInvokedCallback {
@@ -66,6 +77,10 @@ class MainActivity : Activity(), HostPage.Listener {
         captureKeys.isEnabled = CAN_CAPTURE_KEYS
         findViewById<TextView>(R.id.capture_keys_note)
             .setText(if (CAN_CAPTURE_KEYS) R.string.capture_keys_note else R.string.capture_keys_unavailable)
+        savePassword.setOnClickListener {
+            preferences.edit().putBoolean("savePassword", savePassword.isChecked).apply()
+            if (!savePassword.isChecked) passwords.clear()
+        }
 
         // Full screen leaves only the on-screen keyboard to make room for. In a window or a
         // split screen Android keeps its bars, which would cover the edges of the page.
@@ -78,6 +93,28 @@ class MainActivity : Activity(), HostPage.Listener {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // The user may have come from the settings, with or without a screen lock now.
+        val locked = getSystemService(KeyguardManager::class.java).isDeviceSecure
+        if (!locked) passwords.clear()
+        savePassword.isEnabled = locked
+        savePassword.isChecked = locked && preferences.getBoolean("savePassword", false)
+        findViewById<TextView>(R.id.save_password_note)
+            .setText(if (locked) R.string.save_password_note else R.string.save_password_unavailable)
+    }
+
+    /**
+     * Several apps can be resumed side by side or on other screens, but only one is in front.
+     * The focus of the window does not tell: it stays when the user goes to an app on another screen.
+     */
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        inFront = isTopResumedActivity
+        page?.inUse = inFront
+        if (inFront) onceInFront?.let { onceInFront = null; it() }
+    }
+
     /**
      * Android leaves the activity as it is, for the page to go on. The form was laid out for the
      * window, the screen and the settings of before, so it is made again, now or after the page.
@@ -85,12 +122,6 @@ class MainActivity : Activity(), HostPage.Listener {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (page == null) recreate() else formIsOld = true
-    }
-
-    /** Unlike the focus of the window, this is lost when the user goes to an app on another screen. */
-    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
-        inUse = isTopResumedActivity
-        page?.inUse = inUse
     }
 
     override fun onDestroy() {
@@ -111,6 +142,7 @@ class MainActivity : Activity(), HostPage.Listener {
             .putInt("layout", LAYOUTS.indexOf(layoutChoice.checkedRadioButtonId))
             .putBoolean("captureKeys", captureKeys.isChecked)
             .apply()
+        passwords.keepOnly(hosts().map(::originOf))
         showHosts()
         connect(url, wantsDesktop())
     }
@@ -132,12 +164,12 @@ class MainActivity : Activity(), HostPage.Listener {
         disconnect()
         pageUrl = url
         pageDesktop = desktop
-        page = HostPage(this, url, desktop, this).also {
+        page = HostPage(this, url, desktop, savePassword.isChecked, this).also {
             container.addView(it)
             it.requestFocus()
         }
         showPage(true)
-        page?.inUse = inUse
+        page?.inUse = inFront
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, askToLeave)
     }
 
@@ -146,6 +178,8 @@ class MainActivity : Activity(), HostPage.Listener {
         val closing = page ?: return
         page = null
         leaveDialog?.dismiss()
+        onceInFront = null
+        confirming?.cancel()
         onBackInvokedDispatcher.unregisterOnBackInvokedCallback(askToLeave)
         closing.close(crashed)
         onRemoteShown(false)
@@ -189,8 +223,71 @@ class MainActivity : Activity(), HostPage.Listener {
         Toast.makeText(this, R.string.page_reopened, Toast.LENGTH_LONG).show()
     }
 
+    override fun onPasswordWanted(answer: (String?) -> Unit) {
+        val origin = originOf(pageUrl)
+        // A password that waits to be saved must not give way to a question with no answer.
+        if (!passwords.has(origin)) return answer(null)
+        confirm(R.string.password_use, { passwords.cipherToRead(origin) }) { cipher ->
+            answer(cipher?.let { passwords.read(origin, it) })
+        }
+    }
+
+    override fun onPasswordAccepted(password: String) {
+        val origin = originOf(pageUrl)
+        confirm(R.string.password_save, passwords::cipherToSave) { cipher ->
+            cipher?.let { passwords.save(origin, password, it) }
+        }
+    }
+
+    override fun onSavedPasswordRefused() = passwords.forget(originOf(pageUrl))
+
+    /**
+     * Has the user confirm with a fingerprint or the screen lock, which makes the cipher work once.
+     * Android asks only for the app in front, so the question waits until this is it.
+     */
+    private fun confirm(title: Int, cipher: () -> Cipher?, done: (Cipher?) -> Unit) {
+        confirming?.cancel()
+        onceInFront = null
+        val ask = { confirm(title, cipher, done) }
+        if (!inFront) {
+            onceInFront = ask
+            return
+        }
+        val locked = cipher() ?: return done(null)
+        val question = CancellationSignal().also { confirming = it }
+        BiometricPrompt.Builder(this)
+            .setTitle(getString(title))
+            .setSubtitle(URI(pageUrl).host)
+            .setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL)
+            .build()
+            .authenticate(
+                BiometricPrompt.CryptoObject(locked), question, mainExecutor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) =
+                        done(result.cryptoObject.cipher)
+
+                    override fun onAuthenticationError(code: Int, reason: CharSequence?) {
+                        if (question.isCanceled) return done(null)
+                        // Android gives the same code when the user says no and when the screen goes
+                        // off or another app comes up. Only the last two take the front from this app,
+                        // and then the question is asked again once it is back. That is a moment
+                        // later, or up to seconds when the screen goes off.
+                        onceInFront = ask
+                        container.postDelayed({
+                            val screenIsOn = getSystemService(PowerManager::class.java).isInteractive
+                            if (inFront && screenIsOn && onceInFront === ask) {
+                                onceInFront = null
+                                done(null)
+                            }
+                        }, LEAVING_MS)
+                    }
+                },
+            )
+    }
+
     private companion object {
         const val CRASH_LOOP_MS = 15_000L
+        const val LEAVING_MS = 2_000L
         val LAYOUTS = listOf(R.id.layout_auto, R.id.layout_touch, R.id.layout_desktop)
 
         /** Android 16 gained keyboard capture in its first minor release, 36.1. */
