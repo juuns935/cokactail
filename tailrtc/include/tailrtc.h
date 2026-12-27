@@ -108,6 +108,7 @@ void tailrtc_set_prefer_h265_main10(tailrtc_t *rtc, int enabled);
  * Limits H.265 frames that are not key frames to the size the viewer's decoder is sure to
  * take, 0 for no limit. A larger one is not sent: a key frame is requested in its place,
  * for which such a decoder makes room. Frames after it may be as large as that key frame.
+ * If one is still too large within two seconds, filler data makes the next key frame larger.
  */
 void tailrtc_set_h265_max_delta_bytes(tailrtc_t *rtc, uint32_t bytes);
 
@@ -197,7 +198,9 @@ int tailrtc_send_audio_packet(tailrtc_t *rtc,
 /*
  * Packetizes an H.264 or H.265 video frame directly into the pre-allocated
  * slab ring buffer with zero malloc on the hot path.
- * Returns number of RTP packets enqueued (>= 0), or negative on error.
+ * Returns the number of RTP packets enqueued, 0 if the caller should make the next
+ * frame a key frame (not connected yet, or the first frame that
+ * tailrtc_set_h265_max_delta_bytes holds back), or negative if the frame was dropped.
  */
 int tailrtc_send_video_frame_ex(tailrtc_t *rtc, const tailrtc_video_frame_t *frame);
 

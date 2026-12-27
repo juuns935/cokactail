@@ -1,5 +1,6 @@
 #include "tailrtc_internal.h"
 
+#include <stdlib.h>
 #include <string.h>
 #if defined(__APPLE__)
 #include <time.h>
@@ -164,6 +165,31 @@ uint32_t tailrtc_video_frame_packet_count(const tailrtc_rtp_sender_t *sender,
     return (total > UINT32_MAX) ? UINT32_MAX : (uint32_t)total;
 }
 
+/* Copies a frame and adds filler data (H.265 7.3.2.5), which decoders skip, up to len bytes. */
+static uint8_t *pad_h265_frame(const tailrtc_video_frame_t *frame, size_t len, tailrtc_video_frame_t *out)
+{
+    enum { FILLER_NAL = 38, MIN_UNIT = 4 + 2 + 1 }; /* length or start code, header, end */
+    if (len < frame->len + MIN_UNIT) {
+        len = frame->len + MIN_UNIT;
+    }
+    uint8_t *data = (uint8_t *)malloc(len);
+    if (!data) {
+        return NULL;
+    }
+    uint8_t *unit = data + frame->len;
+    size_t unit_len = len - frame->len - 4u;
+    memcpy(data, frame->data, frame->len);
+    tailrtc_wr_be32(unit, frame->is_avcc ? (uint32_t)unit_len : 1u);
+    memset(unit + 4, 0xFF, unit_len);
+    unit[4] = FILLER_NAL << 1;
+    unit[5] = 1;
+    data[len - 1u] = 0x80;
+    *out = *frame;
+    out->data = data;
+    out->len = len;
+    return data;
+}
+
 int tailrtc_send_video_frame_ex(tailrtc_t *rtc, const tailrtc_video_frame_t *frame)
 {
     if (!rtc || !frame || !frame->data || frame->len == 0) {
@@ -184,21 +210,40 @@ int tailrtc_send_video_frame_ex(tailrtc_t *rtc, const tailrtc_video_frame_t *fra
 
     tailrtc_mutex_lock(&rtc->send_lock);
     int limited = frame->codec == TAILRTC_CODEC_H265 && rtc->h265_max_delta_bytes > 0;
+    int waiting = atomic_load_explicit(&rtc->h265_needs_keyframe, memory_order_relaxed);
     if (limited && !frame->is_keyframe &&
-        (rtc->h265_needs_keyframe ||
+        (waiting ||
          (frame->len > rtc->h265_max_delta_bytes && frame->len > rtc->h265_last_key_bytes))) {
+        /* A second hold this soon means that key frames come out smaller than the frames
+         * between them. A larger one ends that. */
+        size_t larger = frame->len + frame->len / 4u;
+        if (ctx.enqueue_ms - rtc->h265_replaced_ms < 2000u && larger > rtc->h265_min_key_bytes) {
+            rtc->h265_min_key_bytes = larger;
+        }
+        if (!waiting) {
+            /* An earlier request was for an earlier picture, so it must not delay this one. */
+            atomic_store_explicit(&rtc->last_kf_req_ms, 0, memory_order_relaxed);
+        }
         /* Later frames build on this one, so none goes out before the key frame. */
-        rtc->h265_needs_keyframe = 1;
+        atomic_store_explicit(&rtc->h265_needs_keyframe, 1, memory_order_release);
         tailrtc_mutex_unlock(&rtc->send_lock);
-        atomic_store_explicit(&rtc->slab_kf_pending, 1, memory_order_release);
         tailrtc_wake_io_thread(rtc);
-        return 0;
+        return waiting ? -1 : 0;
     }
-    uint32_t need_pkts = tailrtc_video_frame_packet_count(&rtc->rtp_sender, frame);
     uint32_t used_slots = tailrtc_slab_used(&rtc->tx_slab);
     uint32_t free_slots = (used_slots < TAILRTC_SLAB_SLOTS) ? (TAILRTC_SLAB_SLOTS - used_slots) : 0u;
+    tailrtc_video_frame_t padded;
+    uint8_t *padding = NULL;
+    if (limited && frame->is_keyframe && frame->len < rtc->h265_min_key_bytes) {
+        padding = pad_h265_frame(frame, rtc->h265_min_key_bytes, &padded);
+        if (padding && tailrtc_video_frame_packet_count(&rtc->rtp_sender, &padded) <= free_slots) {
+            frame = &padded;
+        }
+    }
+    uint32_t need_pkts = tailrtc_video_frame_packet_count(&rtc->rtp_sender, frame);
     if (need_pkts > free_slots) {
         tailrtc_mutex_unlock(&rtc->send_lock);
+        free(padding);
         atomic_fetch_add_explicit(&rtc->tx_slab.drops, 1u, memory_order_relaxed);
         if (need_pkts > TAILRTC_SLAB_SLOTS) {
             atomic_store_explicit(&rtc->slab_oversized_stepdown, 1, memory_order_release);
@@ -243,12 +288,17 @@ int tailrtc_send_video_frame_ex(tailrtc_t *rtc, const tailrtc_video_frame_t *fra
     }
     if (pkts > 0) {
         rtc->rtp_sender.last_rtp_mono_ms = tailrtc_media_now_ms();
-        if (limited && frame->is_keyframe) {
-            rtc->h265_needs_keyframe = 0;
+        if (frame->is_keyframe) {
+            if (waiting) {
+                rtc->h265_replaced_ms = ctx.enqueue_ms;
+            }
+            atomic_store_explicit(&rtc->h265_needs_keyframe, 0, memory_order_release);
+            rtc->h265_min_key_bytes = 0;
             rtc->h265_last_key_bytes = frame->len;
         }
     }
     tailrtc_mutex_unlock(&rtc->send_lock);
+    free(padding);
 
     if (ctx.pkts_added > 0) {
         if (pkts > 0) {

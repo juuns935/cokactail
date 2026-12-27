@@ -450,10 +450,15 @@ export function createJitterBufferController(pc, isActive) {
  *
  * Chromium on Android makes every WebRTC decoder for 640x480 and asks for input buffers of
  * 115200 bytes, whatever the picture size. For a larger key frame it makes a new decoder. Any
- * other larger frame ends the decoder, and H.265 has no other one. "Desktop site" says Linux.
+ * other larger frame ends the decoder, and H.265 has no other one.
+ *
+ * With "Desktop site" the user agent no longer says Android. The viewer app still puts
+ * cokacAndroid into the page, and Chrome still names an ARM platform, which it does only there.
  */
-export function hevcMaxDeltaBytes(userAgent = navigator.userAgent) {
-  return /Linux/.test(userAgent) ? 115000 : 0;
+export function hevcMaxDeltaBytes(page = globalThis) {
+  const { userAgent, platform } = page.navigator;
+  const android = /Android/.test(userAgent) || 'cokacAndroid' in page || /^Linux (arm|aarch)/.test(platform);
+  return android ? 115000 : 0;
 }
 
 export function codecName(name) {
