@@ -6,22 +6,43 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class HostPageRulesTest {
-    private val capsLock = Key(KeyEvent.KEYCODE_CAPS_LOCK, 58)
     private val hangul = Key(KeyEvent.KEYCODE_KANA, 122)
 
-    @Test fun `the Korean-English key becomes Caps Lock on a Mac, which has no such key`() {
-        assertEquals(capsLock, replacementKey(KeyEvent.KEYCODE_LANGUAGE_SWITCH, "macos"))
-        assertEquals(capsLock, replacementKey(KeyEvent.KEYCODE_KANA, "macos"))
+    @Test fun `the Korean-English key is the same key whatever the tablet calls it`() {
+        for (code in listOf(KeyEvent.KEYCODE_LANGUAGE_SWITCH, KeyEvent.KEYCODE_KANA)) {
+            assertEquals(hangul, replacementKey(code, "macos", koreanEnglishKey = true, koreanTablet = false))
+            assertEquals(hangul, replacementKey(code, "windows", koreanEnglishKey = false, koreanTablet = true))
+        }
     }
 
-    @Test fun `the Korean-English key keeps its meaning on other hosts`() {
-        assertEquals(hangul, replacementKey(KeyEvent.KEYCODE_LANGUAGE_SWITCH, "windows"))
-        assertEquals(hangul, replacementKey(KeyEvent.KEYCODE_LANGUAGE_SWITCH, null))
+    @Test fun `a Mac that does not know that key gets Caps Lock, which can switch it`() {
+        val capsLock = Key(KeyEvent.KEYCODE_CAPS_LOCK, 58)
+        for (code in listOf(KeyEvent.KEYCODE_LANGUAGE_SWITCH, KeyEvent.KEYCODE_KANA)) {
+            assertEquals(capsLock, replacementKey(code, "macos", koreanEnglishKey = false, koreanTablet = true))
+        }
+    }
+
+    @Test fun `the right Alt is that key only on a Korean tablet and for a host that knows it`() {
+        val right = KeyEvent.KEYCODE_ALT_RIGHT
+        assertEquals(hangul, replacementKey(right, "macos", koreanEnglishKey = true, koreanTablet = true))
+        assertNull(replacementKey(right, "macos", koreanEnglishKey = false, koreanTablet = true))
+        assertNull(replacementKey(right, "macos", koreanEnglishKey = true, koreanTablet = false))
+        assertNull(replacementKey(right, "windows", koreanEnglishKey = false, koreanTablet = true))
+        assertNull(replacementKey(KeyEvent.KEYCODE_ALT_LEFT, "macos", koreanEnglishKey = true, koreanTablet = true))
+    }
+
+    @Test fun `without the right Alt the other modifiers stay`() {
+        val right = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
+        val others = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON or KeyEvent.META_SHIFT_ON
+        assertEquals(0, withoutRightAlt(right))
+        assertEquals(KeyEvent.META_SHIFT_ON, withoutRightAlt(right or KeyEvent.META_SHIFT_ON))
+        assertEquals(others, withoutRightAlt(right or others))
+        assertEquals(0, withoutRightAlt(0))
     }
 
     @Test fun `every other key is passed on as it is`() {
         for (code in listOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_META_LEFT)) {
-            assertNull(replacementKey(code, "macos"))
+            assertNull(replacementKey(code, "macos", koreanEnglishKey = true, koreanTablet = true))
         }
     }
 

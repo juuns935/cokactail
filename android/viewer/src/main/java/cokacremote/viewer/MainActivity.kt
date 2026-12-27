@@ -104,10 +104,14 @@ class MainActivity : Activity(), HostPage.Listener {
             .setText(if (locked) R.string.save_password_note else R.string.save_password_unavailable)
     }
 
-    /** Several apps can be resumed side by side in windows, but only one is in front. */
+    /**
+     * Several apps can be resumed side by side or on other screens, but only one is in front.
+     * The focus of the window does not tell: it stays when the user goes to an app on another screen.
+     */
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
         inFront = isTopResumedActivity
+        page?.inUse = inFront
         if (inFront) onceInFront?.let { onceInFront = null; it() }
     }
 
@@ -165,6 +169,7 @@ class MainActivity : Activity(), HostPage.Listener {
             it.requestFocus()
         }
         showPage(true)
+        page?.inUse = inFront
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, askToLeave)
     }
 

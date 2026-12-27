@@ -23,6 +23,9 @@ Each release section is the single source of truth for GitHub Release notes (ext
 - **A folder drop no longer loses files silently**: if part of a dropped folder cannot be read, the transfer is reported as failed.
 - **Media keys are let go when the connection drops**: a volume, play or track key held at that moment stayed pressed on this Mac.
 - **Caps Lock no longer holds up the host**: while an app that hangs is asked to switch the input source, the picture and the pointer keep going, and the keys typed meanwhile follow in order.
+- **Korean/English key**: pressed on the connecting device, it switches this Mac between Korean and English, whatever the Caps Lock setting says. Until now it was entered as the Kana key of a Japanese keyboard. It still is if Korean is not among this Mac's input sources, or Japanese is. The Android viewer on a tablet set to Korean sends its right `Alt` as this key, but only to a Mac where it switches; elsewhere it stays the right Option key.
+- **`⌘V` pressed on an Android device pastes what was copied there**: Chromium on Android does not tell a page that the `Meta` key is held. The viewer therefore did not see `⌘V` as a paste and did not send the device's clipboard first, so this Mac pasted its own.
+- **Android viewer beside another app**: with another app in use on a second screen or in a split screen, the viewer did not notice that its user had left. Text copied there was then not pasted on this Mac, or was replaced by what this Mac copied. The viewer now leaves the device's clipboard alone meanwhile, and reads it again at the next paste.
 - **Mbed TLS 3.6.8**: the library that encrypts the connection to a viewer is updated from 3.6.4, with the fixes made since. One stops a cut-off first message from a viewer from being read past its end; another lets that message arrive in several pieces.
 
 ## CokacRemote 1.4.8 (2026-12-24)

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Foundation
 import XCTest
 @testable import CokacRemote
@@ -456,30 +457,91 @@ final class BinaryInputTests: XCTestCase {
     }
 
     @MainActor
-    func testCapsLockSwitchesInputSourceOncePerPress() {
-        var switches = 0
-        func post(switching: Bool) -> [CGEvent] {
+    func testKeysThatSwitchTheInputSourceDoItOncePerPress() {
+        var switches: [String] = []
+        func post(_ code: String, switching: Bool) -> [CGEvent] {
             var posted: [CGEvent] = []
-            switches = 0
-            let session = PlatformInputSession(bounds: .zero, switchInputSource: { done in
-                switches += 1
+            switches = []
+            let session = PlatformInputSession(bounds: .zero, switchInputSource: { code, done in
+                switches.append(code)
                 done(switching)
             }) { posted.append($0) }
             for _ in 0..<2 {
                 for down in [true, false] {
-                    session.handle(Self.makeKeyFrame(down: down, mods: 16, code: "CapsLock"))
+                    session.handle(Self.makeKeyFrame(down: down, mods: 16, code: code))
                 }
             }
             return posted
         }
 
-        // Switched: once per press, and no key is posted.
-        XCTAssertTrue(post(switching: true).isEmpty)
-        XCTAssertEqual(switches, 2)
-        // Not a switching key on this Mac: posted as Caps Lock, as before.
-        let plain = post(switching: false)
-        XCTAssertEqual(plain.count, 4)
-        XCTAssertTrue(plain.allSatisfy { $0.type == .flagsChanged && $0.getIntegerValueField(.keyboardEventKeycode) == 57 })
+        // Lang1 is the Korean/English key.
+        for (code, key, types) in [
+            ("CapsLock", Int64(0x39), [CGEventType.flagsChanged, .flagsChanged]),
+            ("Lang1", Int64(0x68), [.keyDown, .keyUp]),
+        ] {
+            // Switched: once per press, and no key is posted.
+            XCTAssertTrue(post(code, switching: true).isEmpty)
+            XCTAssertEqual(switches, [code, code])
+            // Not a switching key on this Mac: posted as itself, as before.
+            let plain = post(code, switching: false)
+            XCTAssertEqual(plain.map(\.type), types + types)
+            XCTAssertTrue(plain.allSatisfy { $0.getIntegerValueField(.keyboardEventKeycode) == key })
+        }
+    }
+
+    @MainActor
+    func testKoreanEnglishKeyNeedsAKoreanSource() {
+        XCTAssertTrue(InputSourceSwitcher.hasKoreanEnglishKey(languages: ["en", "ko"]))
+        XCTAssertFalse(InputSourceSwitcher.hasKoreanEnglishKey(languages: ["en", "fr"]))
+        // A Japanese keyboard has its Kana key there.
+        XCTAssertFalse(InputSourceSwitcher.hasKoreanEnglishKey(languages: ["en", "ja"]))
+        XCTAssertFalse(InputSourceSwitcher.hasKoreanEnglishKey(languages: ["en", "ko", "ja"]))
+    }
+
+    @MainActor
+    func testWhereTheSwitchingKeysLead() {
+        typealias Source = InputSourceSwitcher.Source
+        let abc = Source(id: "abc", isLatin: true, language: "en"), russian = Source(id: "russian", isLatin: false, language: "ru")
+        let korean = Source(id: "2set", isLatin: false, language: "ko"), other = Source(id: "3set", isLatin: false, language: "ko")
+        let kana = Source(id: "kana", isLatin: false, language: "ja")
+        func target(_ code: String, from current: Source, among sources: [Source],
+                    capsLock: Bool = false, last: String? = nil) -> InputSourceSwitcher.Target? {
+            InputSourceSwitcher.target(of: code, from: current, among: sources, capsLockSwitches: capsLock, last: last)
+        }
+
+        // The Korean/English key does not ask for the Caps Lock setting, and leads to Korean only.
+        for capsLock in [false, true] {
+            XCTAssertEqual(target("Lang1", from: abc, among: [abc, russian, korean], capsLock: capsLock), .other("2set"))
+            XCTAssertEqual(target("Lang1", from: korean, among: [abc, russian, korean], capsLock: capsLock), .latin)
+        }
+        XCTAssertEqual(target("Lang1", from: abc, among: [abc, korean, other], last: "3set"), .other("3set"))
+        XCTAssertEqual(target("Lang1", from: abc, among: [abc, russian, korean], last: "russian"), .other("2set"))
+        // It is an ordinary key without Korean, and with Japanese.
+        XCTAssertNil(target("Lang1", from: abc, among: [abc, russian], capsLock: true))
+        XCTAssertNil(target("Lang1", from: abc, among: [abc, korean, kana], capsLock: true))
+
+        // Caps Lock leads to any source that is not Latin, if the setting is on.
+        XCTAssertNil(target("CapsLock", from: abc, among: [abc, korean]))
+        XCTAssertEqual(target("CapsLock", from: abc, among: [abc, russian, korean], capsLock: true), .other("russian"))
+        XCTAssertEqual(target("CapsLock", from: abc, among: [abc, russian, korean], capsLock: true, last: "2set"), .other("2set"))
+        XCTAssertEqual(target("CapsLock", from: russian, among: [abc, russian], capsLock: true), .latin)
+        XCTAssertNil(target("CapsLock", from: abc, among: [abc], capsLock: true))
+    }
+
+    /// What macOS says of the sources it comes with, whether they are switched on or not.
+    @MainActor
+    func testLanguagesOfTheSourcesOfMacOS() throws {
+        for (id, isLatin, language) in [
+            ("com.apple.keylayout.ABC", true, "en"),
+            ("com.apple.inputmethod.Korean.2SetKorean", false, "ko"),
+            ("com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese", false, "ja"),
+        ] {
+            let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
+            let found = try XCTUnwrap(TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource])
+            let source = InputSourceSwitcher.source(try XCTUnwrap(found.first))
+            XCTAssertEqual(source.language, language, id)
+            XCTAssertEqual(source.isLatin, isLatin, id)
+        }
     }
 
     @MainActor
@@ -487,7 +549,7 @@ final class BinaryInputTests: XCTestCase {
         var posted: [CGEvent] = []
         var finish: [@Sendable (Bool) -> Void] = []
         let session = PlatformInputSession(bounds: CGRect(x: 0, y: 0, width: 100, height: 100),
-                                           switchInputSource: { finish.append($0) }) { posted.append($0) }
+                                           switchInputSource: { finish.append($1) }) { posted.append($0) }
         func press(_ code: String) {
             session.handle(Self.makeKeyFrame(down: true, mods: 0, code: code))
             session.handle(Self.makeKeyFrame(down: false, mods: 0, code: code))

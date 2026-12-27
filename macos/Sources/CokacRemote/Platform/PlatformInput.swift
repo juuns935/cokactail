@@ -133,13 +133,13 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
     private var wheelAccY: Double = 0
     private var lastWheelIsPixel: Bool?
     private let postEvent: (CGEvent) -> Void
-    /// `done` gets false if Caps Lock does not switch input sources here: it is then an
+    /// `done` gets false if the key does not switch input sources here: it is then an
     /// ordinary key.
-    private let switchInputSource: (_ done: @escaping @Sendable (_ switched: Bool) -> Void) -> Void
-    /// Caps Lock was pressed and the focused app may be switching. What follows waits, so that
-    /// it is typed in the new source; only the pointer keeps moving as long as nothing else waits.
+    private let switchInputSource: (_ code: String, _ done: @escaping @Sendable (_ switched: Bool) -> Void) -> Void
+    /// One of `switchingKeys` was pressed and the focused app may be switching. What follows waits,
+    /// so that it is typed in the new source; only the pointer keeps moving as long as nothing else waits.
     private var switchingInputSource = false
-    private var capsLockModifiers: Int?
+    private var switchingKey: (code: String, modifiers: Int)?
     private var waitingInput: [Data] = []
     private let postSystemKey: (_ key: CGKeyCode, _ down: Bool, _ flags: CGEventFlags) -> Bool
     private let textKeys: () -> TextKeys
@@ -155,9 +155,9 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
         bounds = CGDisplayBounds(display)
         postEvent = { $0.post(tap: .cghidEventTap) }
         // Input sources belong to the main thread, which this queue must never wait for.
-        switchInputSource = { done in
+        switchInputSource = { code, done in
             Task { @MainActor in
-                if !InputSourceSwitcher.capsLockPressed(done: { done(true) }) { done(false) }
+                if !InputSourceSwitcher.keyPressed(code, done: { done(true) }) { done(false) }
             }
         }
         postSystemKey = SystemKey.post
@@ -171,7 +171,7 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
-    init(bounds: CGRect, switchInputSource: @escaping (_ done: @escaping @Sendable (Bool) -> Void) -> Void = { $0(false) },
+    init(bounds: CGRect, switchInputSource: @escaping (_ code: String, _ done: @escaping @Sendable (Bool) -> Void) -> Void = { $1(false) },
          postSystemKey: @escaping (CGKeyCode, Bool, CGEventFlags) -> Bool = { _, _, _ in false },
          textKeys: @escaping () -> TextKeys = PlatformInputSession.currentTextKeys,
          screenIsLocked: @escaping () -> Bool = { false },
@@ -219,7 +219,7 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
         if let pinchLocation { postMagnify(at: pinchLocation, phase: 4, amount: 0) }
         pinchLocation = nil
         waitingInput.removeAll()
-        capsLockModifiers = nil
+        switchingKey = nil
         releaseForceQuit()
         for key in mediaKeysDown {
             if let event = Self.makeMediaEvent(key, down: false, isRepeat: false, flags: []) { postEvent(event) }
@@ -268,15 +268,15 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
         }
     }
 
-    private func pressCapsLock(modifiers: Int) {
+    private func pressSwitchingKey(code: String, modifiers: Int) {
         switchingInputSource = true
-        capsLockModifiers = modifiers
-        switchInputSource { [weak self] switched in
+        switchingKey = (code, modifiers)
+        switchInputSource(code) { [weak self] switched in
             guard let self else { return }
             Self.perform {
                 guard !self.stopped else { return }
-                if !switched, let modifiers = self.capsLockModifiers {
-                    self.postNamedKey(code: "CapsLock", down: true, modifiers: modifiers, isRepeat: false)
+                if !switched, let key = self.switchingKey {
+                    self.postNamedKey(code: key.code, down: true, modifiers: key.modifiers, isRepeat: false)
                 }
                 self.switchingInputSource = false
                 while !self.switchingInputSource, !self.waitingInput.isEmpty {
@@ -499,12 +499,12 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
     }
 
     private func postKey(code: String, down: Bool, modifiers: Int, isRepeat: Bool) {
-        if code == "CapsLock" {
+        if Self.switchingKeys.contains(code) {
             if down {
-                if !isRepeat { pressCapsLock(modifiers: modifiers) }
+                if !isRepeat { pressSwitchingKey(code: code, modifiers: modifiers) }
                 return
             }
-            guard keysDown.contains(Self.capsLockKeyCode) else { return } // its press switched the input source
+            guard let key = Self.keyCode(for: code), keysDown.contains(key) else { return } // its press switched the input source
         }
         postNamedKey(code: code, down: down, modifiers: modifiers, isRepeat: isRepeat)
     }
@@ -895,7 +895,8 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
     ]
 
     private static let fnKeyCode: CGKeyCode = 0x3F
-    private static let capsLockKeyCode: CGKeyCode = 0x39
+    /// Keys that can switch the input source, see `InputSourceSwitcher`.
+    private static let switchingKeys: Set = ["CapsLock", "Lang1"]
     private static let escapeKeyCode: CGKeyCode = 0x35
     private static let modifierKeys: ClosedRange<CGKeyCode> = 0x36...0x3F
     private static let nativeKeyClassificationFlags: CGEventFlags = [

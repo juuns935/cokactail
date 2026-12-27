@@ -87,6 +87,14 @@ test('the kind of host comes from the status the page asked for', async () => {
   assert.equal(await response.text(), '{"platform":"macos"}');
 });
 
+test('a host that switches on the Korean/English key says so in its status', async () => {
+  const page = openPage({ status: { platform: 'macos', koreanEnglishKey: true } });
+  page.loaded();
+  await page.window.fetch('/api/status');
+  await settle();
+  assert.equal(page.sent.at(-1).koreanEnglishKey, true);
+});
+
 test('a refused status and other requests do not set the kind of host', async () => {
   const refused = openPage({ statusOk: false });
   await refused.window.fetch('/api/status');
