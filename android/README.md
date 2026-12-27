@@ -28,12 +28,13 @@ The first time, Android explains how to leave full screen. Keys reach the host o
 To disconnect, use the back gesture and confirm.
 
 **Saved passwords.** Turn on *Save the password of a host* on the first screen, connect, and enter the
-password. Once the host has accepted it, the tablet asks for a fingerprint or its screen lock and saves
-it. From then on the same confirmation enters it. This needs a screen lock on the tablet. If you cancel, type
-the password as before. A saved password that the host refuses is deleted, so after changing it on the host you
-type the new one once. Turning the box off deletes every saved password; so does taking the screen lock off, and
-the password of a host goes when its address leaves the last five. Whoever can unlock the tablet can then
-control the host. How they are protected is in [SECURITY.md](../SECURITY.md#passwords-saved-in-the-android-viewer).
+password. Once the host has accepted it, the tablet asks for a fingerprint or its screen lock and saves it.
+From then on the same confirmation enters it. This needs a screen lock on the tablet. If you cancel, type the
+password as before; the tablet then asks whether to save what you typed. A saved password that the host
+refuses is deleted, so after changing it on the host you type the new one once. Turning the box off deletes
+every saved password; so does taking the screen lock off, and the password of a host goes when its address
+leaves the last five. Whoever can unlock the tablet can then control the host. How they are protected is in
+[SECURITY.md](../SECURITY.md#passwords-saved-in-the-android-viewer).
 
 **Layout.** *Automatic* opens the desktop layout if a keyboard and a mouse or trackpad are attached when
 you connect. Attaching them later changes nothing until the next connection. The desktop layout has no

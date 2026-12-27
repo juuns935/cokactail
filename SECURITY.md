@@ -17,7 +17,7 @@ CokacRemote is designed around peer-to-peer, end-to-end encrypted remote access:
 
 ## Passwords Saved in the Android Viewer
 
-The Android viewer app can keep the remote password on the tablet. This is off until its user turns it on, and changes nothing on the host: a saved password is entered in the same sign-in page and meets the same check and limits.
+The Android viewer app can keep the remote password on the tablet. This is off until its user turns it on, and changes nothing on the host: a saved password is entered in the same sign-in page and meets the same check and limits. While it is off, a password manager set up on the tablet can offer to save the password, as in a browser; what follows does not apply to that.
 
 - **Encrypted**: with an AES-256-GCM key in the Android Keystore that cannot be exported and works once for each time the user confirms with a fingerprint or the screen lock. A tablet without a screen lock cannot save a password. Taking the screen lock off destroys the key.
 - **One host each**: a password is saved only after the host accepted it, for that exact `https` origin (name and port), and is given only to a page of that origin. Links and redirects to other addresses do not open in the app.

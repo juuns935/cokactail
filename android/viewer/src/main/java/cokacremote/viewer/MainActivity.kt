@@ -220,31 +220,29 @@ class MainActivity : Activity(), HostPage.Listener {
 
     override fun onPasswordWanted(answer: (String?) -> Unit) {
         val origin = originOf(pageUrl)
-        confirm(R.string.password_use, { passwords.cipherToRead(origin) }) { cipher ->
+        if (!passwords.has(origin)) return answer(null)
+        if (!inFront) {
+            // Android refuses to ask for an app that is not in front.
+            onceInFront = { onPasswordWanted(answer) }
+            return
+        }
+        confirm(R.string.password_use, passwords.cipherToRead(origin)) { cipher ->
             answer(cipher?.let { passwords.read(origin, it) })
         }
     }
 
     override fun onPasswordAccepted(password: String) {
         val origin = originOf(pageUrl)
-        if (passwords.has(origin)) return
-        confirm(R.string.password_save, passwords::cipherToSave) { cipher ->
+        confirm(R.string.password_save, passwords.cipherToSave()) { cipher ->
             cipher?.let { passwords.save(origin, password, it) }
         }
     }
 
     override fun onSavedPasswordRefused() = passwords.forget(originOf(pageUrl))
 
-    /**
-     * Has the user confirm with a fingerprint or the screen lock, which makes the cipher work once.
-     * Android refuses to ask for an app that is not in front, so this waits until it is.
-     */
-    private fun confirm(title: Int, cipher: () -> Cipher?, done: (Cipher?) -> Unit) {
-        if (!inFront) {
-            onceInFront = { confirm(title, cipher, done) }
-            return
-        }
-        val locked = cipher() ?: return done(null)
+    /** Has the user confirm with a fingerprint or the screen lock, which makes the cipher work once. */
+    private fun confirm(title: Int, cipher: Cipher?, done: (Cipher?) -> Unit) {
+        if (cipher == null) return done(null)
         confirming?.cancel()
         confirming = CancellationSignal()
         BiometricPrompt.Builder(this)
@@ -253,7 +251,7 @@ class MainActivity : Activity(), HostPage.Listener {
             .setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL)
             .build()
             .authenticate(
-                BiometricPrompt.CryptoObject(locked), confirming!!, mainExecutor,
+                BiometricPrompt.CryptoObject(cipher), confirming!!, mainExecutor,
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) =
                         done(result.cryptoObject.cipher)

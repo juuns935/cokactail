@@ -7,7 +7,6 @@ import android.security.keystore.KeyProperties
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.ProviderException
-import java.security.UnrecoverableKeyException
 import java.util.Base64
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -76,9 +75,11 @@ internal class SavedPasswords(context: Context) {
     /** Null if the Keystore refuses. */
     private fun <T> attempt(run: () -> T): T? = try {
         run()
-    } catch (refusal: GeneralSecurityException) {
+    } catch (_: KeyPermanentlyInvalidatedException) {
         // Taking the screen lock off destroys the key. What it encrypted can never be read again.
-        if (refusal is KeyPermanentlyInvalidatedException || refusal is UnrecoverableKeyException) clear()
+        clear()
+        null
+    } catch (_: GeneralSecurityException) {
         null
     } catch (_: ProviderException) {
         null
