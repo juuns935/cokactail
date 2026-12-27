@@ -9,6 +9,7 @@ import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.View
@@ -264,10 +265,12 @@ class MainActivity : Activity(), HostPage.Listener {
                         if (question.isCanceled) return done(null)
                         // Android gives the same code when the user says no and when the screen goes
                         // off or another app comes up. Only the last two take the front from this app,
-                        // a moment later, and then the question is asked again once it is back.
+                        // and then the question is asked again once it is back. That is a moment
+                        // later, or up to seconds when the screen goes off.
                         onceInFront = ask
                         container.postDelayed({
-                            if (inFront && onceInFront === ask) {
+                            val screenIsOn = getSystemService(PowerManager::class.java).isInteractive
+                            if (inFront && screenIsOn && onceInFront === ask) {
                                 onceInFront = null
                                 done(null)
                             }

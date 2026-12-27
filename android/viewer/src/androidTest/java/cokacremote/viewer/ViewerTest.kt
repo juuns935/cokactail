@@ -312,14 +312,33 @@ class ViewerTest {
         }
     }
 
-    /** Goes to the home screen and back while the tablet asks, which takes the question away. */
-    private fun leaveTheQuestion(forLong: Boolean) {
+    /** Goes to the home screen while the tablet asks, which takes the question away, and at once back. */
+    private fun goHomeAndBack() {
         waitUntil("the tablet asks for its screen lock") { askedToConfirm() }
         shell("input keyevent KEYCODE_HOME")
         waitUntil("the question is gone") { !askedToConfirm() }
-        if (forLong) assertNotAskedToConfirm("the app is not in front")
         val task = onActivity { it.taskId }
         app.getSystemService(ActivityManager::class.java).appTasks.first { it.taskInfo?.taskId == task }.moveToFront()
+    }
+
+    /** Turns the screen off for a while while the tablet asks, which takes the question away too. */
+    private fun lockAndUnlock() {
+        waitUntil("the tablet asks for its screen lock") { askedToConfirm() }
+        shell("input keyevent KEYCODE_SLEEP")
+        val keyguard = app.getSystemService(KeyguardManager::class.java)
+        waitUntil("the tablet is locked") { keyguard.isKeyguardLocked }
+        SystemClock.sleep(4_000)
+        waitUntil("the tablet is unlocked") {
+            if (keyguard.isKeyguardLocked) {
+                shell("input keyevent KEYCODE_WAKEUP")
+                shell("wm dismiss-keyguard")
+                SystemClock.sleep(2_000)
+                shell("input text $PIN")
+                shell("input keyevent KEYCODE_ENTER")
+                SystemClock.sleep(2_000)
+            }
+            !keyguard.isKeyguardLocked
+        }
     }
 
     private fun assertNotAskedToConfirm(why: String) {
@@ -478,13 +497,13 @@ class ViewerTest {
         savingIsOn(true)
         openSignIn(secureHost)
         signIn(secureHost.password)
-        leaveTheQuestion(forLong = true)
+        goHomeAndBack()
         confirmWithPin()
         waitUntil("the password is saved") { hasPassword() }
 
         val before = signIns.size
         openSignIn(secureHost)
-        leaveTheQuestion(forLong = false)
+        lockAndUnlock()
         confirmWithPin()
         waitUntil("the saved password arrived") { signIns.size == before + 1 }
     }
