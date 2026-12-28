@@ -287,7 +287,10 @@ actor TailHTTPServer {
         transfers[id] = transfer
         connection.stateUpdateHandler = { state in
             switch state {
-            case .failed, .cancelled: transfer.cancel()
+            case .failed, .cancelled:
+                // A send that began as the peer reset the connection ends only when the connection is cancelled.
+                connection.cancel()
+                transfer.cancel()
             default: break
             }
         }
