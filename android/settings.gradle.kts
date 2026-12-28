@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "cokacremote-android"
 include(":viewer")
+include(":host")

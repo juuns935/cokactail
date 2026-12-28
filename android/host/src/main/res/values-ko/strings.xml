@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="channel">화면 공유</string>
+    <string name="start">화면 공유 시작</string>
+    <string name="stop">중지</string>
+    <string name="save">저장</string>
+    <string name="saved">저장했습니다.</string>
+
+    <string name="state_off">꺼져 있습니다. 아무도 접속할 수 없습니다.</string>
+    <string name="state_waiting">Tailscale을 기다리는 중입니다. 아무도 접속할 수 없습니다.</string>
+    <string name="state_ready">접속할 수 있습니다: %1$s</string>
+    <string name="state_watched">%1$s에서 이 화면을 보고 있습니다.</string>
+    <string name="state_not_shared">화면 공유가 끝났습니다. 중지한 다음 다시 시작하세요.</string>
+    <string name="state_problem">Tailscale 네트워크에서 접속을 받을 수 없습니다: %1$s</string>
+
+    <string name="password_label">원격 비밀번호(8~1024바이트). 보는 쪽에서 매번 입력해야 합니다.</string>
+    <string name="password_hint">아직 정하지 않았습니다</string>
+    <string name="password_hint_set">정해져 있습니다. 바꾸려면 새로 입력하세요.</string>
+    <string name="addresses_label">브라우저에서 이 기기를 열 때 쓸 수 있는 주소를 한 줄에 하나씩 적으세요. 이 기기의 Tailscale IP 주소는 항상 됩니다.</string>
+    <string name="addresses_hint">my-tablet.tailnet.ts.net</string>
+    <string name="fingerprint">인증서의 SHA-256 지문: %1$s</string>
+    <string name="show_log">접속 기록</string>
+    <string name="log_empty">아직 없습니다.</string>
+    <string name="source">AGPL-3.0 자유 소프트웨어입니다. 소스 코드: https://github.com/juuns935/cokactail</string>
+
+    <string name="error_address">호스트의 주소가 아닙니다: %1$s</string>
+    <string name="error_password">비밀번호는 8~1024바이트여야 합니다.</string>
+    <string name="error_no_password">원격 비밀번호를 먼저 정하세요.</string>
+    <string name="error_refused">화면 공유를 허용하지 않아 아무도 접속할 수 없습니다.</string>
+</resources>

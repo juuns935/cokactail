@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">CokacRemote Host</string>
+    <string name="channel">Screen sharing</string>
+    <string name="start">Start sharing the screen</string>
+    <string name="stop">Stop</string>
+    <string name="save">Save</string>
+    <string name="saved">Saved.</string>
+
+    <string name="state_off">Off. Nobody can connect.</string>
+    <string name="state_waiting">Waiting for Tailscale. Nobody can connect.</string>
+    <string name="state_ready">Ready at %1$s</string>
+    <string name="state_watched">%1$s is watching this screen.</string>
+    <string name="state_not_shared">The screen is no longer shared. Stop, then start again.</string>
+    <string name="state_problem">Cannot listen on the Tailscale network: %1$s</string>
+
+    <string name="password_label">Remote password (8 to 1024 bytes). Every viewer has to enter it.</string>
+    <string name="password_hint">Not set yet</string>
+    <string name="password_hint_set">Set. Type a new one to change it.</string>
+    <string name="addresses_label">Addresses under which a browser may open this device, one on each line. Its own Tailscale IP address is always allowed.</string>
+    <string name="addresses_hint">my-tablet.tailnet.ts.net</string>
+    <string name="fingerprint">SHA-256 fingerprint of the certificate: %1$s</string>
+    <string name="show_log">Who connected</string>
+    <string name="log_empty">Nobody yet.</string>
+    <string name="source">Free software under AGPL-3.0. Source code: https://github.com/juuns935/cokactail</string>
+
+    <string name="error_address">This is not an address of a host: %1$s</string>
+    <string name="error_password">The password must have 8 to 1024 bytes.</string>
+    <string name="error_no_password">Set a remote password first.</string>
+    <string name="error_refused">Android was not allowed to share the screen, so nobody can connect.</string>
+</resources>
