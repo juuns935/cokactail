@@ -124,7 +124,7 @@ class HostService : Service() {
         handler.post {
             server?.close()
             viewing.close()
-            thread.quitSafely()
+            thread.quit() // Not "safely": what waits here, such as look, could start a server again.
         }
         thread.join(3000)
         onChange?.invoke()
