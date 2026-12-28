@@ -154,6 +154,9 @@ static inline tailrtc_sock_t make_loopback_udp_sock(uint16_t *out_port)
     tailrtc_sock_t s = socket(AF_INET, SOCK_DGRAM, 0);
     CHECK(tailrtc_sock_is_valid(s));
     test_set_nonblock(s);
+    /* As large as that of tailrtc: a slow machine does not read a large frame as fast as it comes. */
+    int buf_sz = 1024 * 1024;
+    (void)tailrtc_setsockopt(s, SOL_SOCKET, SO_RCVBUF, &buf_sz, sizeof(buf_sz));
 
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
