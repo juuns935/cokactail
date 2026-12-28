@@ -5,7 +5,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from .web_harness import open_cdp_target
+from .web_desktop_checks import DIRECT_TOUCH_INIT_SCRIPT
+from .web_harness import close_cdp_target, open_cdp_target
 
 
 def run_display_panel_scroll_check(
@@ -756,3 +757,101 @@ def run_folder_drop_error_check(
             cdp.call("Target.closeTarget", {"targetId": target_id})
         except Exception:
             pass
+
+
+def run_view_only_check(
+    cdp: Any,
+    base_url: str,
+    status_state: dict[str, Any],
+    wait_until: Any,
+) -> None:
+    """Verify a view-only (Android) host is marked as such and receives no input, and a normal host is unchanged."""
+    prev_status = dict(status_state)
+    target_id, sid = open_cdp_target(cdp)
+    try:
+        cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5}, session_id=sid)
+        cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": DIRECT_TOUCH_INIT_SCRIPT}, session_id=sid)
+
+        def open_display(display_id: str, extra: dict[str, Any]) -> None:
+            status_state.clear()
+            status_state.update(_desktop_status(display_id), **extra)
+            cdp.call("Page.navigate", {"url": f"{base_url}/display/{display_id}"}, session_id=sid)
+            wait_until(
+                lambda: cdp.evaluate(f"location.pathname === '/display/{display_id}' && Boolean(window.__directInputCh?.onmessage)", sid),
+                f"Input channel did not open for {display_id}",
+            )
+            cdp.evaluate("""(async () => {
+              const canvas = document.createElement('canvas');
+              canvas.width = 1920; canvas.height = 1080;
+              canvas.getContext('2d').fillRect(0, 0, 1920, 1080);
+              const video = document.getElementById('screen');
+              video.srcObject = canvas.captureStream(5); await video.play();
+              video.dispatchEvent(new Event('resize'));
+              await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            })()""", sid)
+
+        def use() -> dict[str, Any]:
+            return cdp.evaluate("""(() => {
+              const $ = (id) => document.getElementById(id);
+              const stage = $('stage');
+              window.__directInputEvents.length = 0;
+              const key = (type, code) => {
+                const ev = new KeyboardEvent(type, { code, key: code, bubbles: true, cancelable: true });
+                stage.dispatchEvent(ev);
+                return ev.defaultPrevented;
+              };
+              key('keydown', 'KeyA'); key('keyup', 'KeyA');
+              const f5Prevented = key('keydown', 'F5'); key('keyup', 'F5');
+              const r = stage.getBoundingClientRect();
+              const at = { bubbles: true, cancelable: true, button: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+              stage.dispatchEvent(new MouseEvent('mousedown', { ...at, buttons: 1 }));
+              window.dispatchEvent(new MouseEvent('mouseup', { ...at, buttons: 0 }));
+              const transfer = new DataTransfer();
+              transfer.items.add(new File(['x'], 'x.txt'));
+              const drag = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer });
+              stage.dispatchEvent(drag);
+              const shown = (id) => Boolean($(id)) && getComputedStyle($(id)).display !== 'none';
+              let locked = false;
+              Object.defineProperty(navigator, 'keyboard', { configurable: true, value: { lock: async () => { locked = true; }, unlock() {} } });
+              Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: document.documentElement });
+              document.dispatchEvent(new Event('fullscreenchange'));
+              delete document.fullscreenElement;
+              document.dispatchEvent(new Event('fullscreenchange'));
+              return {
+                locked, sent: window.__directInputEvents.length, f5Prevented, dragPrevented: drag.defaultPrevented,
+                pill: shown('viewOnly'), mouseButton: shown('mouseButton'), mouseDock: shown('mouseDock'),
+                keyDock: shown('dockKeyboard'), cursor: shown('touchCursor'), sound: shown('sound'),
+                mismatchDot: shown('displayMismatchDot'),
+              };
+            })()""", sid)
+
+        def screen(message: str) -> bool:
+            return cdp.evaluate(f"""(async () => {{
+              await window.__directInputCh.onmessage({{ data: '{message}' }});
+              return !document.getElementById('screenOff').hidden;
+            }})()""", sid)
+
+        open_display("view-only-1", {"platform": "android", "viewOnly": True, "displayModes": False, "virtualDisplays": False, "audio": False})
+        state = use()
+        expected = {
+            "locked": False, "sent": 0, "f5Prevented": False, "dragPrevented": True, "pill": True, "mouseButton": False,
+            "mouseDock": False, "keyDock": False, "cursor": False, "sound": False, "mismatchDot": False,
+        }
+        if state != expected:
+            raise RuntimeError(f"View-only host check failed: {state!r}")
+        if not screen("screen-off") or screen("screen-on") or not screen("screen-off"):
+            raise RuntimeError("View-only host screen-off notice did not follow the host")
+        cdp.evaluate("window.__directInputCh = null; document.getElementById('reconnect').click()", sid)
+        wait_until(
+            lambda: cdp.evaluate("Boolean(window.__directInputCh?.onmessage) && document.getElementById('screenOff').hidden", sid),
+            "Reconnect did not hide the screen-off notice",
+        )
+
+        open_display("normal-1", {})
+        state = use()
+        if not state["sent"] or state["pill"] or not all(state[k] for k in ("locked", "f5Prevented", "dragPrevented", "mouseButton", "mouseDock", "keyDock", "sound")):
+            raise RuntimeError(f"Normal host check failed: {state!r}")
+    finally:
+        status_state.clear()
+        status_state.update(prev_status)
+        close_cdp_target(cdp, target_id, sid, clear_touch=True)

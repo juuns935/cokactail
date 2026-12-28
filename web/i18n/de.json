@@ -1,5 +1,7 @@
 {
   "stage.aria": "Remote-Desktop",
+  "host.viewOnly": "Nur ansehen",
+  "host.screenOff": "Der Bildschirm dieses Geräts ist aus.",
   "hud.connecting": "Verbinden…",
   "hud.waiting": "Warten…",
   "hud.loss": "{pct}% Verlust",

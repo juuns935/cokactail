@@ -16,7 +16,8 @@
 #include <sys/time.h>
 #if !defined(__APPLE__)
 #include <sys/random.h>
-#else
+#endif
+#if defined(__APPLE__) || defined(__ANDROID__)
 #include <ifaddrs.h>
 #include <net/if.h>
 #endif
@@ -464,7 +465,7 @@ int tailrtc_bind_to_tailscale_interface(tailrtc_t *rtc,
             return -3;
         }
     }
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
     struct ifaddrs *interfaces = NULL;
     if (getifaddrs(&interfaces) != 0 || !interfaces) {
         return -5;
@@ -507,6 +508,14 @@ int tailrtc_bind_to_tailscale_interface(tailrtc_t *rtc,
     if (ifindex == 0) {
         return -3;
     }
+#if defined(__ANDROID__)
+    /* Linux 5.7 and later let any process do this once for a socket. */
+    char name[IF_NAMESIZE];
+    if (!if_indextoname(ifindex, name) ||
+        setsockopt(rtc->sock, SOL_SOCKET, SO_BINDTODEVICE, name, (socklen_t)strlen(name)) != 0) {
+        return -5;
+    }
+#else
     int scope = (int)ifindex;
     if (rtc->is_dual_stack) {
         /* One socket carries both families: the IPv6 option scopes the socket, and the
@@ -518,6 +527,7 @@ int tailrtc_bind_to_tailscale_interface(tailrtc_t *rtc,
     } else if (setsockopt(rtc->sock, IPPROTO_IP, IP_BOUND_IF, &scope, sizeof(scope)) != 0) {
         return -5;
     }
+#endif
     return 0;
 #elif defined(_WIN32)
     if (host_ip_count != 1) {

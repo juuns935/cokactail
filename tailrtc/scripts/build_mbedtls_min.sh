@@ -20,6 +20,8 @@ BUILD_SRV_DIR="$DEPS_DIR/build-mbedtls-srv-${MBEDTLS_VERSION}"
 INSTALL_DIR="${TAILRTC_MBEDTLS_PREFIX:-$DEPS_DIR/mbedtls-min}"
 STAMP_FILE="$INSTALL_DIR/.tailrtc-mbedtls-stamp"
 
+# The system the libraries are for. A build for Android sets it, with CMAKE_TOOLCHAIN_FILE and ARCH.
+SYSTEM="${TAILRTC_TARGET_SYSTEM:-$(uname -s)}"
 OSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
 TARGET_ARCH="${ARCH:-$(uname -m)}"
 
@@ -41,7 +43,7 @@ fi
 
 CONFIG_HASH="$(sha256_file "$CONFIG_FILE")"
 ALT_HASH="none"
-if [[ "$(uname -s)" == "Darwin" && -d "$APPLE_ALT_DIR" ]]; then
+if [[ "$SYSTEM" == "Darwin" && -d "$APPLE_ALT_DIR" ]]; then
     ALT_HASH=""
     for alt_h in "$APPLE_ALT_DIR"/*.h; do
         [[ -f "$alt_h" ]] || continue
@@ -49,7 +51,7 @@ if [[ "$(uname -s)" == "Darwin" && -d "$APPLE_ALT_DIR" ]]; then
     done
 fi
 SCRIPT_HASH="$(sha256_file "$SCRIPT_DIR/build_mbedtls_min.sh")"
-ARCH_ID="$(uname -s)-${TARGET_ARCH}-macos${OSX_DEPLOYMENT_TARGET}"
+ARCH_ID="${SYSTEM}-${TARGET_ARCH}-macos${OSX_DEPLOYMENT_TARGET}"
 EXPECTED_STAMP="${MBEDTLS_VERSION}:${MBEDTLS_SHA256}:${CONFIG_HASH}:${ALT_HASH}:${SCRIPT_HASH}:${ARCH_ID}"
 
 if [[ -f "$INSTALL_DIR/lib/libmbedtls.a" && \
@@ -98,16 +100,16 @@ tar -xjf "$TARBALL_PATH" -C "$SRC_PARENT"
 # Replace the default config header so installed headers match the compiled static libraries
 # without requiring consumers (CMakeLists.txt / Package.swift) to pass -DMBEDTLS_CONFIG_FILE.
 cp "$CONFIG_FILE" "$SRC_DIR/include/mbedtls/mbedtls_config.h"
-if [[ "$(uname -s)" == "Darwin" && -d "$APPLE_ALT_DIR" ]]; then
+if [[ "$SYSTEM" == "Darwin" && -d "$APPLE_ALT_DIR" ]]; then
     cp "$APPLE_ALT_DIR"/*.h "$SRC_DIR/include/mbedtls/"
 fi
 
 C_FLAGS="-Oz -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fvisibility=hidden -DNDEBUG"
 EXTRA_CMAKE_ARGS=()
-if [[ "$(uname -s)" == "Darwin" ]]; then
+if [[ "$SYSTEM" == "Darwin" ]]; then
     C_FLAGS+=" -flto=thin"
     EXTRA_CMAKE_ARGS+=(-DCMAKE_OSX_DEPLOYMENT_TARGET="$OSX_DEPLOYMENT_TARGET" -DCMAKE_OSX_ARCHITECTURES="$TARGET_ARCH")
-elif [[ "$(uname -s)" == "Linux" ]]; then
+elif [[ "$SYSTEM" == "Linux" || "$SYSTEM" == "Android" ]]; then
     C_FLAGS+=" -fno-exceptions -fomit-frame-pointer -fno-ident -fmerge-all-constants"
 fi
 CMAKE_ARGS=(
@@ -122,7 +124,7 @@ CMAKE_ARGS=(
     -DUSE_STATIC_MBEDTLS_LIBRARY=ON
     -DUSE_SHARED_MBEDTLS_LIBRARY=OFF
     -DMBEDTLS_FATAL_WARNINGS=OFF
-    "${EXTRA_CMAKE_ARGS[@]}"
+    ${EXTRA_CMAKE_ARGS[@]+"${EXTRA_CMAKE_ARGS[@]}"}
 )
 
 echo "Configuring minimal Mbed TLS ${MBEDTLS_VERSION}..."
@@ -149,7 +151,7 @@ CMAKE_ARGS_SRV=(
     -DUSE_STATIC_MBEDTLS_LIBRARY=ON
     -DUSE_SHARED_MBEDTLS_LIBRARY=OFF
     -DMBEDTLS_FATAL_WARNINGS=OFF
-    "${EXTRA_CMAKE_ARGS[@]}"
+    ${EXTRA_CMAKE_ARGS[@]+"${EXTRA_CMAKE_ARGS[@]}"}
 )
 echo "Configuring DTLS-server-only Mbed TLS ${MBEDTLS_VERSION}..."
 cmake "${CMAKE_ARGS_SRV[@]}"
@@ -159,7 +161,7 @@ cp "$BUILD_SRV_DIR/library/libmbedtls.a" "$INSTALL_DIR/lib/libmbedtls_srv.a"
 
 # Ensure the installed mbedtls_config.h and ALT headers match our minimal config
 cp "$CONFIG_FILE" "$INSTALL_DIR/include/mbedtls/mbedtls_config.h"
-if [[ "$(uname -s)" == "Darwin" && -d "$APPLE_ALT_DIR" ]]; then
+if [[ "$SYSTEM" == "Darwin" && -d "$APPLE_ALT_DIR" ]]; then
     cp "$APPLE_ALT_DIR"/*.h "$INSTALL_DIR/include/mbedtls/"
 fi
 

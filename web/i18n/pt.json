@@ -1,5 +1,7 @@
 {
   "stage.aria": "Área de trabalho remota",
+  "host.viewOnly": "Somente visualização",
+  "host.screenOff": "A tela deste dispositivo está desligada.",
   "hud.connecting": "Conectando…",
   "hud.waiting": "Aguardando…",
   "hud.loss": "{pct}% perda",

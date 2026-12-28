@@ -41,9 +41,12 @@ export function installMobileUI({
   let draggingCount = 0;
 
   function refreshTouchMode() {
-    if (!touchViewer) {
+    const viewOnly = Boolean(getHost()?.viewOnly);
+    mouseButton.hidden = viewOnly;
+    if (!touchViewer || viewOnly) {
       mouseDock.hidden = true;
       if (dockKeyboard) dockKeyboard.hidden = true;
+      input.syncCursor();
       return;
     }
     const prefs = getPrefs();

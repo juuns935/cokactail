@@ -1,5 +1,7 @@
 {
   "stage.aria": "원격 데스크톱",
+  "host.viewOnly": "보기 전용",
+  "host.screenOff": "이 기기의 화면이 꺼져 있습니다.",
   "hud.connecting": "연결 중…",
   "hud.waiting": "대기 중…",
   "hud.loss": "{pct}% 손실",

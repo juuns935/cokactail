@@ -1,4 +1,4 @@
-export const I18N_VERSION = 'aa0914e1fe17';
+export const I18N_VERSION = 'e5f921367fd6';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -20,6 +20,8 @@ const STORAGE_PREFIX = 'cokacremote.i18n.';
 
 const EN_DICT = {
   "stage.aria": "Remote desktop",
+  "host.viewOnly": "View only",
+  "host.screenOff": "The screen of this device is off.",
   "hud.connecting": "Connecting…",
   "hud.waiting": "Waiting…",
   "hud.loss": "{pct}% loss",

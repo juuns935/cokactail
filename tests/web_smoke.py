@@ -28,7 +28,7 @@ if __package__:
     from .e2e.smoke.web_password_checks import run_password_checks
     from .e2e.smoke.cdp import CDPClient
     from .e2e.smoke.web_ime_checks import run_ime_checks
-    from .e2e.smoke.web_checks import run_direct_touch_pan_and_drag_check, run_display_panel_scroll_check, run_folder_drop_error_check, run_touch_cursor_pulse_check
+    from .e2e.smoke.web_checks import run_direct_touch_pan_and_drag_check, run_display_panel_scroll_check, run_folder_drop_error_check, run_touch_cursor_pulse_check, run_view_only_check
     from .e2e.smoke.web_desktop_checks import run_desktop_and_orientation_checks
     from .e2e.smoke.web_session_checks import run_data_saver_offer_check, run_missing_webrtc_check, run_unavailable_storage_check
     from .e2e.smoke.web_trackpad_checks import run_trackpad_bottom_check
@@ -38,7 +38,7 @@ else:
     from e2e.smoke.web_password_checks import run_password_checks
     from e2e.smoke.cdp import CDPClient
     from e2e.smoke.web_ime_checks import run_ime_checks
-    from e2e.smoke.web_checks import run_direct_touch_pan_and_drag_check, run_display_panel_scroll_check, run_folder_drop_error_check, run_touch_cursor_pulse_check
+    from e2e.smoke.web_checks import run_direct_touch_pan_and_drag_check, run_display_panel_scroll_check, run_folder_drop_error_check, run_touch_cursor_pulse_check, run_view_only_check
     from e2e.smoke.web_desktop_checks import run_desktop_and_orientation_checks
     from e2e.smoke.web_session_checks import run_data_saver_offer_check, run_missing_webrtc_check, run_unavailable_storage_check
     from e2e.smoke.web_trackpad_checks import run_trackpad_bottom_check
@@ -704,6 +704,7 @@ def main() -> int:
             run_touch_cursor_pulse_check(cdp, f"http://127.0.0.1:{port}", status_state, wait_until)
             run_direct_touch_pan_and_drag_check(cdp, f"http://127.0.0.1:{port}", status_state, wait_until)
             run_folder_drop_error_check(cdp, f"http://127.0.0.1:{port}", status_state, wait_until)
+            run_view_only_check(cdp, f"http://127.0.0.1:{port}", status_state, wait_until)
             run_desktop_and_orientation_checks(cdp, f"http://127.0.0.1:{port}", status_state, mode_requests, wait_until, win_modes)
             run_trackpad_bottom_check(cdp, f"http://127.0.0.1:{port}", status_state, wait_until)
 

@@ -1,9 +1,9 @@
-# Notice for the Android viewer
+# Notice for the Android apps
 
-CokacRemote Viewer for Android is part of CokacRemote and has the same license,
+CokacRemote Viewer and CokacRemote Host for Android are part of CokacRemote and have the same license,
 [AGPL-3.0](../LICENSE). See also the repository's [NOTICE.md](../NOTICE.md).
 
-It uses work from:
+The viewer uses work from:
 
 - **CokacRemote Viewer for macOS** (<https://github.com/kstost/cokactail-viewer>, AGPL-3.0).
   The approach is taken from it: show the host's own web viewer, watch the page's
@@ -12,7 +12,13 @@ It uses work from:
 - **The CokacRemote icon** (`web/icon.svg` of this repository), redrawn as the launcher icon.
 - **Gradle Wrapper** 9.9.4 (<https://github.com/gradle/gradle>, Apache License 2.0):
   `gradlew`, `gradlew.bat` and `gradle/wrapper/gradle-wrapper.jar`, unmodified. They build
-  the app and are not in it.
+  the apps and are not in them.
 
-The app contains these libraries, all under the Apache License 2.0: AndroidX WebKit and the
+The viewer contains these libraries, all under the Apache License 2.0: AndroidX WebKit and the
 AndroidX libraries it depends on, and the Kotlin standard library.
+
+The host contains the web viewer, `tailrtc/`, `shared/auth/` and `shared/TailOpus.c` of this
+repository, Mbed TLS 3.6 (Apache License 2.0), Argon2 (CC0 1.0) and the Kotlin
+standard library (Apache License 2.0). Their notices are in
+[THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md). Its icon is that of CokacRemote as well.
+JUnit, the AndroidX test libraries and `org.json` are used by the tests only.
