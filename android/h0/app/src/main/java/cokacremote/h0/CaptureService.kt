@@ -57,7 +57,7 @@ class CaptureService : Service() {
             override fun onCapturedContentResize(width: Int, height: Int) = say("captured size ${width}x$height")
             override fun onCapturedContentVisibilityChanged(visible: Boolean) = say("captured content visible=$visible locked=${locked()}")
         }, handler)
-        handler.post { start(made) }
+        handler.post { runCatching { start(made) }.onFailure { say("capture failed: $it"); stopSelf() } }
         return START_NOT_STICKY
     }
 
@@ -65,9 +65,13 @@ class CaptureService : Service() {
 
     private fun start(projection: MediaProjection) {
         val bounds = getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
-        val (width, height) = (bounds.width() and 1.inv()) to (bounds.height() and 1.inv())
         val codec = MediaCodec.createEncoderByType(mime)
         encoder = codec
+        val can = codec.codecInfo.getCapabilitiesForType(mime).videoCapabilities!!
+        var share = 8
+        while (share > 1 && !can.isSizeSupported(bounds.width() * share / 8 and 15.inv(), bounds.height() * share / 8 and 15.inv())) share--
+        val width = bounds.width() * share / 8 and 15.inv()
+        val height = bounds.height() * share / 8 and 15.inv()
         codec.setCallback(object : MediaCodec.Callback() {
             override fun onInputBufferAvailable(codec: MediaCodec, index: Int) = Unit
             override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
@@ -90,7 +94,7 @@ class CaptureService : Service() {
         )
         surface = codec.createInputSurface()
         codec.start()
-        say("capture ${codec.name} ${width}x$height hardware=${codec.codecInfo.isHardwareAccelerated}")
+        say("capture ${codec.name} ${width}x$height of ${bounds.width()}x${bounds.height()}, hardware=${codec.codecInfo.isHardwareAccelerated}, 60/s supported=${can.areSizeAndRateSupported(width, height, 60.0)}")
         since = SystemClock.elapsedRealtime()
         display = projection.createVirtualDisplay(
             "h0", width, height, resources.configuration.densityDpi,

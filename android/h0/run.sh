@@ -44,7 +44,7 @@ echo "== input"
 if [ "$services" = null ] || [ -z "$services" ]; then list=$S; else list=$services:$S; fi
 sh settings put secure enabled_accessibility_services "$list"
 sh settings put secure accessibility_enabled 1
-sleep 3
+act --es do none; sleep 3
 tell --es do tap; sleep 1
 tell --es do stroke; sleep 3
 for ms in 16 33 50; do tell --es do live --ei ms $ms; sleep 7; done
