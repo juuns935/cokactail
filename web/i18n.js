@@ -1,4 +1,4 @@
-export const I18N_VERSION = '84054103a875';
+export const I18N_VERSION = '6f046e375764';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -62,6 +62,8 @@ const EN_DICT = {
   "conn.displayGone": "This display is no longer connected.",
   "conn.needScreenPerm": "Enable Screen Recording on the host to view its desktop.",
   "conn.noDisplay": "No display connected on this device.",
+  "conn.desktopUnavailable": "Sign in to your Linux desktop to start streaming.",
+  "conn.desktopRoot": "Sign in to your Linux desktop and run CokacRemote as your regular user instead of root.",
   "conn.activeOtherTab": "This display is active in another tab.",
   "conn.noWebRTC": "This browser cannot show the remote desktop. Try another browser.",
   "conn.directionSwitched": "Control switched to the other desktop.",
@@ -115,19 +117,9 @@ const EN_DICT = {
   "panel.sendCad": "Send Ctrl+Alt+Del",
   "sas.requiresUnlock": "Enable Remote Unlock in the Windows CokacRemote app to send Ctrl+Alt+Del.",
   "panel.advanced": "Advanced & diagnostics",
-  "panel.hdr": "HDR",
   "panel.swapCtrlCmd": "Swap Ctrl / Cmd",
   "panel.relayFixAction": "Copy AI fix prompt",
   "panel.relayFixCopied": "Copied",
-  "wol.section": "Offline devices on this LAN",
-  "wol.offline": "Offline",
-  "wol.wake": "Wake",
-  "time.justNow": "just now",
-  "time.minAgo": "{n}m ago",
-  "time.hourAgo": "{n}h ago",
-  "time.dayAgo": "{n}d ago",
-  "wol.sentVia": "Wake packet sent via {host}",
-  "wol.failed": "Could not wake device",
   "panel.relayFixPrompt": "Read https://github.com/kstost/cokactail/blob/main/SKILL.md and diagnose why CokacRemote on {host} is relayed via {path}{detail}, then help me switch to a direct P2P connection.",
   "mode.retina": "Retina",
   "mode.retinaAria": "Retina scaling",

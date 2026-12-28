@@ -12,6 +12,9 @@ inline constexpr const wchar_t* kLocalKeyHeaderW = L"X-CokacRemote-Local";
 inline constexpr size_t kLocalKeyBytes = 32;
 inline constexpr size_t kLocalKeyHexLen = kLocalKeyBytes * 2;
 
+bool isValidDeviceId(std::string_view id);
+std::string loadOrCreateDeviceId();
+
 // Thread-safe read of %LOCALAPPDATA%\CokacRemote\settings.json (returns {} on missing/corrupt).
 JsonDoc read();
 bool preserveServiceUser();

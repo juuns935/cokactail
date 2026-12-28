@@ -1,7 +1,9 @@
 #include "HostInternal.h"
 #include "DisplayModes.h"
+#include "input/Stylus.h"
 #include "media/DesktopSync.h"
 #include "Service.h"
+#include "SettingsStore.h"
 #include "VirtualDisplay.h"
 #include "media/VirtualDisplayPolicy.h"
 #include "WakeOnLAN.h"
@@ -203,8 +205,10 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
             }
         }
         auto doc = MutJsonDoc::object();
-        doc.root().set("service", "cokacremote")
-                  .set("name", deviceName())
+        const std::string devId = settings::loadOrCreateDeviceId();
+        doc.root().set("service", "cokacremote");
+        if (!devId.empty()) doc.root().set("deviceId", devId);
+        doc.root().set("name", deviceName())
                   .set("deviceType", deviceType())
                   .set("viewing", viewing);
         if (!isDirect) {
@@ -279,12 +283,16 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
             }
         }
 
+        if (const std::string devId = settings::loadOrCreateDeviceId(); !devId.empty()) {
+            payload.set("deviceId", devId);
+        }
         payload.set("name", deviceName())
                .set("platform", "windows")
                .set("deviceType", deviceType())
                .set("url", netAuthority.empty() ? std::string() : "https://" + netAuthority)
                .set("screenRecording", !outputs.empty())
-               .set("accessibility", true);
+               .set("accessibility", true)
+               .set("stylus", stylusSupported());
         auto codecs = payload.addArr("codecs");
         if (rtc.hevcSupported()) codecs.push("H265");
         codecs.push("H264");

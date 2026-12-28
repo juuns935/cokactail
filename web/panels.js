@@ -51,6 +51,8 @@ export function installPanels({
   getSelectionGeneration,
   isSelectionCurrent,
   connect,
+  hdrChanged,
+  onHdrChange,
   load,
   refreshBadges,
   refreshHud,
@@ -181,6 +183,7 @@ export function installPanels({
   document.addEventListener('pointerdown', (e) => {
     if (!panel.open) return;
     if (panel.contains(e.target) || toolbar.contains(e.target)) return;
+    if (panel.querySelector('details[open]')) return;
     closePanel();
   });
   document.addEventListener('keydown', (e) => {
@@ -342,8 +345,9 @@ export function installPanels({
         } else if (applied) {
           syncOpenDisplayPanel?.(updated);
         }
+        if (!applied) return onHdrChange();
         const connState = getCurrent()?.pc?.connectionState;
-        if (applied && (updated.reconnectRequired || !getCurrent()?.id || connState === 'failed' || connState === 'disconnected' || connState === 'closed')) return connect();
+        if (hdrChanged() || updated.reconnectRequired || !getCurrent()?.id || connState === 'failed' || connState === 'disconnected' || connState === 'closed') return connect();
       };
       if (hostData.platform === 'windows') {
         disposeModes = windowsDisplayModes(modeHost, getDisplay(), modeChanged, () => getCurrent()?.id);
@@ -412,10 +416,12 @@ export function installPanels({
     const displayChanged =
       resized ||
       (latestDisplay &&
-        (Boolean(latestDisplay.canRestore) !== Boolean(prevDisplay.canRestore) ||
+        (Boolean(latestDisplay.hdr) !== Boolean(prevDisplay.hdr) ||
+          Boolean(latestDisplay.canRestore) !== Boolean(prevDisplay.canRestore) ||
           Boolean(latestDisplay.isVirtual) !== Boolean(prevDisplay.isVirtual)));
     if (displayChanged) {
       setDisplay(latestDisplay);
+      onHdrChange();
       refreshBadges();
       if (!touchViewer && resized && getPrefs()) zoom.setViewMode(getPrefs().view);
     }
@@ -427,15 +433,6 @@ export function installPanels({
     }
   }
   $('displayButton').onclick = () => openDisplayPanel($('displayButton'));
-
-  function preference(key, value) {
-    const prefs = getPrefs();
-    if (prefs[key] === value) return;
-    prefs[key] = value;
-    save();
-    refreshBadges();
-    connect();
-  }
 
   function updateLiveStream(payload, onSuccess) {
     const session = getCurrent();
@@ -473,6 +470,7 @@ export function installPanels({
     save();
     refreshBadges();
     syncDataSaverUi?.(currentPrefs.dataSaver);
+    if (hdrChanged()) return connect();
     const nextMaxSize = resolveOfferMaxSize(touchViewer, getDisplay(), currentPrefs.dataSaver);
     updateLiveStream({
       fps: mode.fps,
@@ -495,19 +493,16 @@ export function installPanels({
       touchViewer,
       input,
       getHost,
-      getDisplay,
       getPrefs,
       getSwapCtrlCmd,
       setSwapCtrlCmd,
       getCurrent,
       save,
-      preference,
       setDataSaver,
       refreshHud,
       subscribeRtcStats,
       getLatestRtcStats,
       closePanel,
-      showToast,
     });
     syncDataSaverUi = streamPanel.syncDataSaverUi;
     disposeStream = streamPanel.dispose;
