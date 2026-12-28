@@ -107,7 +107,8 @@ class InputService : AccessibilityService() {
 
     /**
      * Whether a key of the PIN pad can be pressed: one digit, then the delete key, never enter.
-     * Presses nothing unless it has found the delete key as well. Reports lengths, no digits.
+     * Some pads show the delete key only after a digit. Without one, turning the screen off
+     * empties the entry. Reports lengths and names of keys, no digits.
      */
     private fun pinPad() {
         if (!getSystemService(KeyguardManager::class.java).isKeyguardLocked) return say("pin: not locked, nothing pressed")
@@ -117,23 +118,35 @@ class InputService : AccessibilityService() {
             nodes += node
             for (i in 0 until node.childCount) walk(node.getChild(i))
         }
-        windows.mapNotNull { it.root }.filter { it.packageName == "com.android.systemui" }.forEach(::walk)
+        fun look() {
+            nodes.clear()
+            windows.mapNotNull { it.root }.filter { it.packageName == "com.android.systemui" }.forEach(::walk)
+        }
         fun byId(id: String) = nodes.firstOrNull { it.viewIdResourceName?.endsWith("/$id") == true }
-        val one = byId("key1") ?: nodes.firstOrNull { it.isClickable && (it.text ?: it.contentDescription)?.trim() == "1" }
-        val delete = byId("delete_button")
-            ?: nodes.firstOrNull { it.isClickable && it.contentDescription?.contains(Regex("delete|삭제|지우", RegexOption.IGNORE_CASE)) == true }
-        val entry = byId("pinEntry") ?: nodes.firstOrNull { it.isPassword }
-        say("pin: ${nodes.size} nodes, digit key ${one != null}, delete key ${delete != null}, entry ${entry != null}")
-        if (one == null || delete == null) return
-        fun length() = entry?.let { it.refresh(); it.text?.length ?: 0 } ?: -1
+        fun delete() = byId("delete_button")
+            ?: nodes.firstOrNull { it.isClickable && it.contentDescription?.contains(Regex("delete|backspace|삭제|지우", RegexOption.IGNORE_CASE)) == true }
+        fun entry() = byId("pinEntry") ?: nodes.firstOrNull { it.isPassword }
+        fun length() = entry()?.let { it.refresh(); it.text?.length ?: 0 } ?: -1
         fun press(node: AccessibilityNodeInfo, then: (Boolean) -> Unit) {
             val r = Rect().also(node::getBoundsInScreen)
             send(StrokeDescription(Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }, 0, 60)) { ok -> main.postDelayed({ then(ok) }, 700) }
         }
+        look()
+        val one = byId("key1") ?: nodes.firstOrNull { it.isClickable && (it.text ?: it.contentDescription)?.trim() == "1" }
+        val names = nodes.filter { it.isClickable }.map { it.viewIdResourceName?.substringAfter('/') ?: "unnamed" }.distinct()
+        say("pin: ${nodes.size} nodes, digit key ${one != null}, delete key ${delete() != null}, entry ${entry() != null}, keys $names")
+        if (one == null || entry() == null) return
         val before = length()
         press(one) { pressed ->
+            look()
             val after = length()
-            press(delete) { deleted -> say("pin: touch on digit $pressed, length $before -> $after, touch on delete $deleted, length ${length()}") }
+            val key = delete()
+            say("pin: touch on digit $pressed, length $before -> $after, delete key ${key != null}")
+            if (key == null) {
+                say("pin: screen turned off to empty the entry: ${performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)}")
+            } else {
+                press(key) { deleted -> look(); say("pin: touch on delete $deleted, length ${length()}") }
+            }
         }
     }
 }

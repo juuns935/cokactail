@@ -53,7 +53,12 @@ sh settings put secure accessibility_enabled 1
 act --es do none; sleep 3
 [ -z "${CODECS-x}" ] || { tell --es do tap; sleep 1; tell --es do stroke; sleep 3; }
 for ms in ${CODECS-16 33 50}; do tell --es do live --ei ms $ms; sleep 7; done
-if [ "${1:-}" = lock ]; then
+if [ "${1:-}" = pin ]; then
+    # Only on a device that is locked already.
+    tell --es do wake; sleep 2
+    act --ez locked true --es do bouncer; sleep 3
+    tell --es do pin; sleep 5
+elif [ "${1:-}" = lock ]; then
     echo "== lock"
     act --es do stop; sleep 1
     act --es do capture --ez locked true; sleep 7
