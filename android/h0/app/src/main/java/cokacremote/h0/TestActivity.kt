@@ -77,6 +77,7 @@ class TestActivity : Activity() {
     override fun onResume() {
         super.onResume()
         inFront = true
+        say("screen of the test app in front, locked=${getSystemService(KeyguardManager::class.java).isKeyguardLocked}")
         CaptureService.live?.show(true)
     }
 

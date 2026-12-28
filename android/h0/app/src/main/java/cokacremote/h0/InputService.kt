@@ -12,6 +12,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -29,6 +30,11 @@ class InputService : AccessibilityService() {
             "stroke" -> gesture("stroke") { _, _ -> StrokeDescription(circle(0.0, 1.0), 0, 2000) }
             "live" -> live(intent.getIntExtra("ms", 33).toLong())
             "lock" -> say("lock screen: ${performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)}")
+            // As a host would when someone connects while the screen is off.
+            "wake" -> {
+                say("wake: asked, screen on=${getSystemService(PowerManager::class.java).isInteractive}")
+                startActivity(Intent(this@InputService, TestActivity::class.java).putExtra("locked", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
             "pin" -> pinPad()
             else -> Unit
         }
