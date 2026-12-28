@@ -1,6 +1,7 @@
 package cokacremote.host
 
 import android.app.NotificationManager
+import android.app.UiAutomation
 import android.content.Intent
 import android.net.http.SslError
 import android.os.ParcelFileDescriptor
@@ -207,10 +208,15 @@ class HostTest {
         val sessions = sessions()
         assertEquals("true", page.js("!document.getElementById('viewOnly').hidden"))
         assertEquals("true", page.js("document.getElementById('screenOff').hidden"))
-        val (width, height) = page.js("[video.videoWidth, video.videoHeight].join()", "const video = document.querySelector('video');").trim('"').split(',').map { it.toInt() }
         waitFor("sound", { page.received() }) { page.received().let { "audio" in it && "audio 0" !in it } }
-        val metrics = context.resources.displayMetrics
-        assertEquals("$width x $height", metrics.widthPixels > metrics.heightPixels, width > height)
+
+        for (turned in listOf(UiAutomation.ROTATION_FREEZE_90, UiAutomation.ROTATION_FREEZE_0)) {
+            val wide = !page.isWide()
+            assertTrue(InstrumentationRegistry.getInstrumentation().uiAutomation.setRotation(turned))
+            waitFor("the device to turn") { context.resources.displayMetrics.run { widthPixels > heightPixels } == wide }
+            open().onActivity { page.showIn(it) } // Android has made another one, without the page.
+            waitFor("the picture to turn", { page.received() }) { page.isWide() == wide }
+        }
 
         // A page that comes back to the front asks for a picture, also when nothing moves.
         SystemClock.sleep(3000)
@@ -338,13 +344,20 @@ class HostTest {
                     @android.annotation.SuppressLint("WebViewClientOnReceivedSslError") // As the user does who knows the fingerprint.
                     override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler, error: SslError?) = handler.proceed()
                 }
-                activity.addContentView(this, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                showIn(activity)
                 loadUrl("https://${TestVpn.V4}:$PORT/")
             }
         }
         waitFor("the page") { view.js("document.readyState") == "\"complete\"" }
         return view
     }
+
+    private fun WebView.showIn(activity: HostActivity) {
+        (parent as? ViewGroup)?.removeView(this)
+        activity.addContentView(this, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+
+    private fun WebView.isWide() = js("video.videoWidth > video.videoHeight", "const video = document.querySelector('video');") == "true"
 
     private fun WebView.js(expression: String, before: String = ""): String {
         var value = ""
@@ -418,6 +431,7 @@ class HostTest {
 
         @JvmStatic @AfterClass fun finish() {
             vpn("off")
+            InstrumentationRegistry.getInstrumentation().uiAutomation.setRotation(UiAutomation.ROTATION_UNFREEZE)
             shell("wm size reset")
             shell("wm density reset")
         }
