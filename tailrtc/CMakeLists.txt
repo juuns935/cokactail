@@ -138,7 +138,9 @@ else()
     target_link_libraries(tailrtc PUBLIC ${MBEDTLS_SSL_LIB} ${MBEDX509_LIB} ${MBEDCRYPTO_LIB})
 endif()
 
-if(UNIX AND NOT APPLE)
+if(ANDROID)
+    target_link_libraries(tailrtc PUBLIC m) # threads are in libc
+elseif(UNIX AND NOT APPLE)
     target_link_libraries(tailrtc PUBLIC pthread m)
 elseif(APPLE)
     target_link_libraries(tailrtc PUBLIC pthread "-framework Security" "-framework CoreFoundation")

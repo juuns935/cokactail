@@ -6,6 +6,6 @@ target_compile_definitions(password_auth PRIVATE ARGON2_NO_THREADS)
 set_target_properties(password_auth PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 if(WIN32)
     target_link_libraries(password_auth PUBLIC bcrypt)
-else()
+elseif(NOT ANDROID) # there threads are in libc
     target_link_libraries(password_auth PUBLIC pthread)
 endif()
