@@ -40,7 +40,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: h0-app
-          path: android/h0/app/build/outputs/apk/debug/app-debug.apk
+          path: android/h0/app/build/outputs/apk/debug/h0-debug.apk
           if-no-files-found: error
 
       - name: Let the emulator use KVM
@@ -57,7 +57,7 @@ jobs:
           arch: x86_64
           profile: pixel_tablet
           script: |
-            adb install android/h0/app/build/outputs/apk/debug/app-debug.apk
+            adb install android/h0/app/build/outputs/apk/debug/h0-debug.apk
             adb shell locksettings set-pin 2580
             adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS
             android/h0/run.sh lock
