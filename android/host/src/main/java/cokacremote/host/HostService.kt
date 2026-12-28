@@ -24,6 +24,7 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.security.GeneralSecurityException
+import javax.net.ssl.SSLContext
 
 private const val CHANNEL = "sharing"
 private const val NOTE = 1
@@ -143,8 +144,8 @@ class HostService : Service() {
         problem = null
         if (next != null) {
             try {
-                identity.tls(names(next)) // Now, so that the first viewer need not wait for a key.
-                server = HostServer(next, { identity.tls(names(next)) }, routes::answer)
+                tls(next) // Now, so that the first viewer need not wait for a key.
+                server = HostServer(next, { tls(next) }, routes::answer)
             } catch (e: IOException) {
                 problem = e.message
             } catch (e: GeneralSecurityException) {
@@ -159,6 +160,12 @@ class HostService : Service() {
     private fun origins(): Set<String> = settings.origins.toSet() + listOfNotNull(link?.let(::ownOrigin))
 
     private fun ownOrigin(link: Link) = "https://${link.v4.hostAddress}:$PORT"
+
+    /** Can make another certificate, which the app has to show before someone compares the two. */
+    private fun tls(link: Link): SSLContext {
+        val before = fingerprint
+        return identity.tls(names(link)).also { if (fingerprint != before) onChange?.invoke() }
+    }
 
     /** Whom the certificate is for. */
     private fun names(link: Link) = (settings.origins + ownOrigin(link)).map { it.substringAfter("://").substringBefore(':') }.distinct()

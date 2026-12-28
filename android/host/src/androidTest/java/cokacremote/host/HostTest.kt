@@ -11,6 +11,7 @@ import android.webkit.SslErrorHandler
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -33,6 +34,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
+import java.security.MessageDigest
 import java.security.cert.X509Certificate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -179,6 +181,14 @@ class HostTest {
         assertTrue("mac.tailnet.ts.net" in second.subjectAlternativeNames.map { it[1] })
         assertNotEquals(first, second)
         assertEquals(first.publicKey, second.publicKey)
+
+        // What the app shows is what the browser got.
+        val print = MessageDigest.getInstance("SHA-256").digest(second.encoded).joinToString(":") { "%02X".format(it) }
+        waitFor("the new fingerprint in the app") {
+            var shown = ""
+            open().onActivity { shown = it.findViewById<TextView>(R.id.fingerprint).text.toString() }
+            print in shown
+        }
     }
 
     // The screen

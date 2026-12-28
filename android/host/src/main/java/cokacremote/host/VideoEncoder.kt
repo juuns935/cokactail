@@ -21,25 +21,28 @@ internal class VideoEncoder(
     private val onError: () -> Unit,
 ) : Closeable {
     private val info = encoderFor(mime(h265))!!
+    private val can = info.getCapabilitiesForType(mime(h265))
+    val size = sizeFor(can.videoCapabilities!!, wanted)
+
+    /** At this size. The viewer asks for what its own screen does, which can be more. */
+    val mostFps = can.videoCapabilities!!.getSupportedFrameRatesFor(size.width, size.height).upper.toInt().coerceAtLeast(1)
+    val name get() = info.name
+
     private val codec = MediaCodec.createByCodecName(info.name)
     private var closed = false
     private var parameterSets = ByteArray(0)
 
-    val name get() = info.name
-    val size = sizeFor(info.getCapabilitiesForType(mime(h265)).videoCapabilities!!, wanted)
-
     private val surface = try {
         codec.setCallback(Output(), handler)
-        codec.configure(format(h265, h264Profile, fps, bitrate), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        codec.configure(format(h265, h264Profile, minOf(fps, mostFps), bitrate), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         codec.createInputSurface().also { codec.start() }
     } catch (e: RuntimeException) {
         codec.release()
         throw e
     }
 
-    private fun format(h265: Boolean, h264Profile: Int, fps: Int, bitrate: Int): MediaFormat {
-        val can = info.getCapabilitiesForType(mime(h265))
-        return MediaFormat.createVideoFormat(mime(h265), size.width, size.height).apply {
+    private fun format(h265: Boolean, h264Profile: Int, fps: Int, bitrate: Int) =
+        MediaFormat.createVideoFormat(mime(h265), size.width, size.height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
@@ -60,7 +63,6 @@ internal class VideoEncoder(
             }
             if (can.profileLevels.any { it.profile == profile }) setInteger(MediaFormat.KEY_PROFILE, profile)
         }
-    }
 
     fun draw(paint: (Canvas) -> Unit) {
         // MediaCodec takes what a GPU has drawn, so not lockCanvas().

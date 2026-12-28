@@ -130,6 +130,11 @@ jobs:
           arch: x86_64
           profile: pixel_tablet
           disable-animations: true
+          # The usual ones. With Android 17 the emulator's own video decoder takes no data, so there
+          # the one of Android has to do it.
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+            ${{ matrix.api-level == '37.0' && '-feature -HardwareDecoder' || '' }}
           working-directory: android
           # A slow start can leave "System UI isn't responding" in front of every test. The C tests
           # come last because one of them measures time, and Android is busy for a while after it starts.

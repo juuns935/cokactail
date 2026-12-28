@@ -342,7 +342,8 @@ internal class Viewing(
         /** Draws no more often than was asked for, but always the last picture. */
         private fun due() {
             if (drawSoon) return
-            val wait = drawnAt + 850 / wish.fps - SystemClock.uptimeMillis()
+            val fps = minOf(wish.fps, encoder?.mostFps ?: return)
+            val wait = drawnAt + 850 / fps - SystemClock.uptimeMillis()
             if (wait <= 0) return draw()
             drawSoon = true
             handler.postDelayed({
