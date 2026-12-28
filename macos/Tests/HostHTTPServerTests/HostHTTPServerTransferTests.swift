@@ -74,6 +74,27 @@ extension HostHTTPServerTests {
         }
     }
 
+    /// The host opens the file and then sends 100 Continue. A reset that meets this send must not keep the file.
+    func testTCPResetAsContinueIsSentCleansFile() async throws {
+        try await withServer { server, port in
+            for round in 0..<50 {
+                let client = try TCPClient(port: port)
+                let name = "reset-at-continue-\(round).bin"
+                let file = uploads.appendingPathComponent(name)
+                try client.write("POST /api/files/upload HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nOrigin: http://127.0.0.1:\(port)\r\n\(LocalKeyStore.headerName): \(server.localKey)\r\nX-Filename: \(name)\r\nContent-Length: 65536\r\nExpect: 100-continue\r\n\r\n")
+                let deadline = Date().addingTimeInterval(5)
+                while access(file.path, F_OK) != 0, Date() < deadline { usleep(20) }
+                XCTAssertEqual(access(file.path, F_OK), 0)
+                client.close(reset: true)
+            }
+            for _ in 0..<200 {
+                if try FileManager.default.contentsOfDirectory(atPath: uploads.path).isEmpty { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: uploads.path), [])
+        }
+    }
+
     private func uploadDescriptors(matching identity: stat) throws -> [Int32] {
         let size = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, nil, 0)
         guard size > 0 else { throw SocketFailure("proc_pidinfo size") }
