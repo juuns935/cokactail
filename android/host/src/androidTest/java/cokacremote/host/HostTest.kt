@@ -98,6 +98,11 @@ class HostTest {
         vpn()
         waitFor("the network again") { "Ready at" in state() }
         assertEquals(200, ask("GET", "/").status)
+
+        // Tailscale does this when its settings change: the interface is another one of the same name.
+        vpn()
+        waitFor("the host on the new interface", ::state) { answers(TestVpn.V4) }
+        assertEquals(200, ask("GET", "/").status)
     }
 
     @Test fun noSocketWithoutTheInterface() {
@@ -144,8 +149,10 @@ class HostTest {
 
     @Test fun aSignInEndsWhenNobodyUsesIt() {
         start()
+        val silent = Socket(TestVpn.V4, PORT).apply { soTimeout = 1000 }
         val session = session()
         SystemClock.sleep(100_000)
+        silent.use { while (it.inputStream.read() >= 0) { } } // It ends: who says nothing is not kept.
         assertEquals("used within two minutes", 200, ask("GET", "/api/status", session).status)
         SystemClock.sleep(122_000)
         assertEquals(401, ask("GET", "/api/status", session).status)
@@ -207,6 +214,8 @@ class HostTest {
         waitFor("the note to go") { page.js("document.getElementById('screenOff').hidden") == "true" }
         assertEquals("one session all the time", 1, log.readLines().dropWhile { "host-started" !in it }.count { "session-start" in it })
 
+        // The page goes on asking for pictures while the session ends.
+        page.js("setInterval(() => document.dispatchEvent(new Event('visibilitychange')), 20)")
         HostSettings(context).password = Native.hashPassword("another password".toByteArray())
         HostService.running!!.passwordChanged()
         waitFor("the end of the session") { log.readLines().last().endsWith("reason=\"sign-in ended\"") }

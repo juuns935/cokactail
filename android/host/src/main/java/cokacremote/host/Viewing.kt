@@ -263,6 +263,7 @@ internal class Viewing(
             handler.removeCallbacks(settle)
             sound?.close()
             encoder?.close()
+            encoder = null // What is still to be drawn finds nothing to draw on.
             screen.hide()
             rtc.close()
             viewer = null
@@ -327,6 +328,7 @@ internal class Viewing(
         }
 
         fun hear() {
+            if (ended) return // fit() does that when there is no encoder for the screen.
             val wanted = connected && mayHear() && rtc.stats.sound
             if (wanted == (sound != null)) return
             sound?.close()

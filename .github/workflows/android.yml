@@ -131,12 +131,13 @@ jobs:
           profile: pixel_tablet
           disable-animations: true
           working-directory: android
-          # A slow start can leave "System UI isn't responding" in front of every test.
+          # A slow start can leave "System UI isn't responding" in front of every test. The C tests
+          # come last because one of them measures time, and Android is busy for a while after it starts.
           script: |
             adb shell settings put global hide_error_dialogs 1
             adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS
-            [ ${{ matrix.app }} != host ] || host/run-c-tests.sh ../build-c
             ./gradlew --no-daemon :${{ matrix.app }}:connectedDebugAndroidTest
+            [ ${{ matrix.app }} != host ] || host/run-c-tests.sh ../build-c
 
       # Some tests skip themselves on some devices, and Gradle tells only that nothing failed.
       - name: List the tests with their results

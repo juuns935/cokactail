@@ -240,7 +240,7 @@ function startViewer() {
     const active = Boolean(document.fullscreenElement);
     syncFullscreenButton();
     refreshBadges();
-    if (active) navigator.keyboard?.lock?.()?.catch?.(() => {});
+    if (active && !host?.viewOnly) navigator.keyboard?.lock?.()?.catch?.(() => {});
     else {
       navigator.keyboard?.unlock?.();
       input?.releaseAll?.();

@@ -19,6 +19,7 @@ import android.net.NetworkRequest
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.system.Os
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -43,7 +44,8 @@ class HostService : Service() {
     // Written on the thread above, read on those of the requests as well.
     @Volatile private var link: Link? = null
     @Volatile private var problem: String? = null
-    private var server: HostServer? = null
+    @Volatile private var server: HostServer? = null
+    private var index = 0
 
     private val network = object : ConnectivityManager.NetworkCallback() {
         private var current: Network? = null
@@ -56,6 +58,15 @@ class HostService : Service() {
         // A VPN that starts anew can be there before its old network is reported as lost.
         override fun onLost(network: Network) {
             if (network == current) use(null)
+        }
+    }
+
+    // Tailscale makes its interface anew when its settings change, mostly under the same name, and
+    // Android does not always say so. Sockets stay tied to the one before.
+    private val look = object : Runnable {
+        override fun run() {
+            if (index != indexOf(link)) use(link)
+            handler.postDelayed(this, 1000)
         }
     }
 
@@ -100,6 +111,7 @@ class HostService : Service() {
                     .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(),
                 network, handler,
             )
+            handler.post(look)
         }
         return START_NOT_STICKY
     }
@@ -121,12 +133,13 @@ class HostService : Service() {
 
     /** Listens on this interface, or nowhere. */
     private fun use(next: Link?) {
-        if (next == link && (server != null || next == null)) return
+        if (next == link && indexOf(next) == index && (server != null || next == null)) return
         // The interface is gone, and with it every socket that is tied to it.
         server?.close()
         server = null
         viewing.leave("network changed")
         link = next
+        index = indexOf(next)
         problem = null
         if (next != null) {
             try {
@@ -140,6 +153,8 @@ class HostService : Service() {
         }
         refresh()
     }
+
+    private fun indexOf(link: Link?) = link?.let { Os.if_nametoindex(it.name) } ?: 0
 
     private fun origins(): Set<String> = settings.origins.toSet() + listOfNotNull(link?.let(::ownOrigin))
 
@@ -161,7 +176,7 @@ class HostService : Service() {
             return when {
                 !viewing.sharing -> getString(R.string.state_not_shared)
                 problem != null -> getString(R.string.state_problem, problem)
-                at == null -> getString(R.string.state_waiting)
+                at == null || server == null -> getString(R.string.state_waiting)
                 watcher != null -> getString(R.string.state_watched, watcher)
                 else -> getString(R.string.state_ready, ownOrigin(at))
             }

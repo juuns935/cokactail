@@ -4,7 +4,10 @@ Shows the screen of an Android tablet or phone in a browser, or in the
 [viewer app](../README.md), over Tailscale. **View only**: this version takes no taps, keys,
 clipboard or files. It needs no root.
 
-It needs Android 13 or later and [Tailscale](https://tailscale.com) signed in on the device.
+It needs Android 13 or later and [Tailscale](https://tailscale.com) signed in on the device. Its kernel
+has to let an app tie its sockets to one network: Linux does since 5.7, and so do late versions of
+Android's 4.19 and 5.4 kernels. On a device with an older one the app says *Operation not permitted*
+and does not listen.
 
 ## Use
 
@@ -21,7 +24,8 @@ compare the SHA-256 fingerprint in the browser with the one in the app. The cert
 renewed about once a year, always for the same key, and when the list of addresses changes. The
 viewer app does not accept such a certificate yet.
 
-While the screen is shared, Android shows a note that says who is watching and has a *Stop* button.
+While the screen is shared, Android shows a note that says who is watching and has a *Stop* button,
+unless you refused notifications. The app itself shows the same.
 *Who connected* in the app shows the last lines of the access log.
 
 **Without the question.** Android asks each time the sharing starts, and newer versions end it when the

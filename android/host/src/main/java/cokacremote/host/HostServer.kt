@@ -4,6 +4,7 @@ import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import android.system.StructPollfd
 import java.io.Closeable
 import java.io.FileDescriptor
 import java.io.FileInputStream
@@ -14,6 +15,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketAddress
 import java.net.SocketImpl
+import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -58,7 +60,6 @@ internal class HostServer(link: Link, private val tls: () -> SSLContext, private
                 val secure = tls().socketFactory.createSocket(socket, socket.inetAddress.hostAddress, socket.port, true) as SSLSocket
                 secure.use {
                     it.useClientMode = false
-                    it.soTimeout = IDLE_MS
                     it.startHandshake()
                     serve(it.inputStream, it.outputStream, socket.inetAddress, answer)
                 }
@@ -89,8 +90,17 @@ private class Accepted(private val descriptor: FileDescriptor, from: InetSocketA
     override fun isConnected() = true
     override fun getInetAddress(): InetAddress = peer
     override fun getPort() = peerPort
-    override fun setSoTimeout(timeout: Int) = Unit // TLS keeps the time itself.
-    override fun getInputStream() = FileInputStream(descriptor)
+
+    // Android's TLS either reads the descriptor itself, for as long as this says, or reads this stream.
+    override fun getSoTimeout() = IDLE_MS
+    override fun getInputStream() = object : FileInputStream(descriptor) {
+        override fun read(bytes: ByteArray, offset: Int, count: Int): Int {
+            val wait = StructPollfd().apply { fd = descriptor; events = OsConstants.POLLIN.toShort() }
+            if (Os.poll(arrayOf(wait), IDLE_MS) == 0) throw SocketTimeoutException()
+            return super.read(bytes, offset, count)
+        }
+    }
+
     override fun getOutputStream() = FileOutputStream(descriptor)
     @Synchronized override fun isClosed() = ended
 

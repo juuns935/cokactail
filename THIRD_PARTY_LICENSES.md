@@ -4,11 +4,12 @@ CokacRemote is licensed under the **GNU Affero General Public License v3.0 (AGPL
 
 CokacRemote is a modified version of TailRemote (https://github.com/LewisOrton/tailremote) by Lewis Orton and the TailRemote contributors, modified starting 19 December 2026. See [NOTICE.md](NOTICE.md). The corresponding source is at https://github.com/kstost/cokactail.
 
-CokacRemote links against the following third-party open-source library:
+CokacRemote links against the following third-party open-source libraries:
 
 | Component | Platform | License | Source |
 |---|---|---|---|
-| **Mbed TLS** | macOS, Windows | Apache-2.0 OR GPL-2.0-or-later | https://github.com/Mbed-TLS/mbedtls |
+| **Mbed TLS** | macOS, Windows, Android | Apache-2.0 OR GPL-2.0-or-later | https://github.com/Mbed-TLS/mbedtls |
+| **Kotlin standard library** | Android | Apache-2.0 | https://github.com/JetBrains/kotlin |
 
 ### Optional Runtime Downloads (Not Bundled)
 
@@ -91,9 +92,9 @@ under CC0 1.0. See [the upstream license](shared/auth/argon2/LICENSE).
 
 ---
 
-### Apache License 2.0 (Mbed TLS)
+### Apache License 2.0 (Mbed TLS, Kotlin standard library)
 
-Mbed TLS is used under the Apache License, Version 2.0:
+Mbed TLS and the Kotlin standard library are used under the Apache License, Version 2.0:
 
 ```text
 

@@ -18,7 +18,7 @@ The viewer contains these libraries, all under the Apache License 2.0: AndroidX 
 AndroidX libraries it depends on, and the Kotlin standard library.
 
 The host contains the web viewer, `tailrtc/`, `shared/auth/` and `shared/TailOpus.c` of this
-repository, Mbed TLS 3.6 (Apache License 2.0), Argon2 (Apache License 2.0 or CC0) and the Kotlin
+repository, Mbed TLS 3.6 (Apache License 2.0), Argon2 (CC0 1.0) and the Kotlin
 standard library (Apache License 2.0). Their notices are in
 [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md). Its icon is that of CokacRemote as well.
 JUnit, the AndroidX test libraries and `org.json` are used by the tests only.

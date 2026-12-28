@@ -811,8 +811,14 @@ def run_view_only_check(
               const drag = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer });
               stage.dispatchEvent(drag);
               const shown = (id) => Boolean($(id)) && getComputedStyle($(id)).display !== 'none';
+              let locked = false;
+              Object.defineProperty(navigator, 'keyboard', { configurable: true, value: { lock: async () => { locked = true; }, unlock() {} } });
+              Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: document.documentElement });
+              document.dispatchEvent(new Event('fullscreenchange'));
+              delete document.fullscreenElement;
+              document.dispatchEvent(new Event('fullscreenchange'));
               return {
-                sent: window.__directInputEvents.length, f5Prevented, dragPrevented: drag.defaultPrevented,
+                locked, sent: window.__directInputEvents.length, f5Prevented, dragPrevented: drag.defaultPrevented,
                 pill: shown('viewOnly'), mouseButton: shown('mouseButton'), mouseDock: shown('mouseDock'),
                 keyDock: shown('dockKeyboard'), cursor: shown('touchCursor'), sound: shown('sound'),
                 mismatchDot: shown('displayMismatchDot'),
@@ -828,7 +834,7 @@ def run_view_only_check(
         open_display("view-only-1", {"platform": "android", "viewOnly": True, "displayModes": False, "virtualDisplays": False, "audio": False})
         state = use()
         expected = {
-            "sent": 0, "f5Prevented": False, "dragPrevented": True, "pill": True, "mouseButton": False,
+            "locked": False, "sent": 0, "f5Prevented": False, "dragPrevented": True, "pill": True, "mouseButton": False,
             "mouseDock": False, "keyDock": False, "cursor": False, "sound": False, "mismatchDot": False,
         }
         if state != expected:
@@ -843,7 +849,7 @@ def run_view_only_check(
 
         open_display("normal-1", {})
         state = use()
-        if not state["sent"] or state["pill"] or not all(state[k] for k in ("f5Prevented", "dragPrevented", "mouseButton", "mouseDock", "keyDock", "sound")):
+        if not state["sent"] or state["pill"] or not all(state[k] for k in ("locked", "f5Prevented", "dragPrevented", "mouseButton", "mouseDock", "keyDock", "sound")):
             raise RuntimeError(f"Normal host check failed: {state!r}")
     finally:
         status_state.clear()
