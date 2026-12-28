@@ -301,14 +301,6 @@ function startViewer() {
   }
   refreshPin();
 
-  function showNoDisplay(status) {
-    const message = status.desktopSessionUnavailable
-      ? t(status.runningAsRoot ? 'conn.desktopRoot' : 'conn.desktopUnavailable')
-      : t('conn.noDisplay');
-    overlay.showConnection(message, true);
-    $('addVirtualButton').hidden = status.virtualDisplays === false;
-  }
-
   async function load() {
     const generation = beginSelection();
     panels?.closePanel();
@@ -345,7 +337,8 @@ function startViewer() {
       if (!host.screenRecording && host.platform === 'macos')
         throw new Error(t('conn.needScreenPerm'));
       if (!next) {
-        showNoDisplay(host);
+        overlay.showConnection(t('conn.noDisplay'), true);
+        $('addVirtualButton').hidden = host.virtualDisplays === false;
         return;
       }
       if (fellBackFromRoute) {
@@ -490,7 +483,8 @@ function startViewer() {
             displaySwitcher?.refresh();
             prefs = null;
             session.setSuppressAutoReconnect(true);
-            showNoDisplay(status);
+            overlay.showConnection(t('conn.noDisplay'), true);
+            $('addVirtualButton').hidden = status.virtualDisplays === false;
           }
         }
       } catch (err) {
