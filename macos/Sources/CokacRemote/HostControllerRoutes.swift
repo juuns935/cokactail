@@ -66,6 +66,7 @@ extension HostController {
             "networkError": networkError as Any, "displayError": displayError as Any,
             "screenRecording": system.screenRecording,
             "accessibility": AXIsProcessTrusted(),
+            "stylus": true,
             "launchAtLogin": system.launchAtLogin,
             "connections": media.sessionCount, "sessions": sessions,
             "displays": displays.list(),

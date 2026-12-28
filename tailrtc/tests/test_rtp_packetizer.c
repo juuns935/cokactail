@@ -472,9 +472,7 @@ static tailrtc_t *alloc_test_rtc(slab_cb_state_t *cb)
     tailrtc_t *rtc = (tailrtc_t *)calloc(1, sizeof(*rtc));
     CHECK(rtc != NULL);
     rtc->sock = TAILRTC_INVALID_SOCK;
-#if defined(_WIN32)
-    rtc->wake_sock = TAILRTC_INVALID_SOCK;
-#else
+#if !defined(_WIN32)
     rtc->wake_pipe[0] = -1;
     rtc->wake_pipe[1] = -1;
 #endif
@@ -652,6 +650,116 @@ static void test_large_delta_is_replaced_by_key_frame(void)
 
     free(buf);
     free_test_rtc(rtc);
+}
+
+/* Sends what the pacer lets go at once and returns how many packets that was. */
+static int drain_paced(tailrtc_t *rtc, int *more)
+{
+    uint8_t sink[2048];
+    uint64_t before = rtc->bytes_sent;
+    if (rtc->pacer_last_us > 0) {
+        rtc->pacer_last_us -= 50000ULL;
+    }
+    int result = tailrtc_drain_tx_slab(rtc);
+    CHECK(result == 0 || result == 3);
+    CHECK(rtc->bytes_sent - before <= 16384u);
+    *more = result == 3;
+    int packets = 0;
+    while (tailrtc_recvfrom(rtc->sock, sink, sizeof(sink), 0, NULL, NULL) > 0) {
+        packets++;
+    }
+    return packets;
+}
+
+/* With sound, frames leave in small bursts. The rule above holds while one is still queued. */
+static void test_large_delta_is_replaced_while_sound_is_sent(void)
+{
+    slab_cb_state_t cb;
+    memset(&cb, 0, sizeof(cb));
+    tailrtc_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.user_data = &cb;
+    cfg.on_request_keyframe = test_on_kf;
+    tailrtc_t *rtc = tailrtc_create(&cfg);
+    CHECK(rtc != NULL);
+
+    tailrtc_srtp_keys_t keys;
+    memset(&keys, 0x33, sizeof(keys));
+    keys.profile = TAILRTC_SRTP_AES128_CM_HMAC_SHA1_80;
+    keys.local_key_len = 30u;
+    keys.remote_key_len = 30u;
+    tailrtc_srtp_t *srtp = tailrtc_srtp_create(&keys);
+    CHECK(srtp != NULL);
+
+    /* It sends to itself. */
+    struct sockaddr_storage raw;
+    memset(&raw, 0, sizeof(raw));
+    struct sockaddr_in *self = (struct sockaddr_in *)&raw;
+    self->sin_family = AF_INET;
+    self->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    self->sin_port = htons(tailrtc_local_port(rtc));
+    CHECK(tailrtc_normalize_peer_addr(rtc, &raw, &rtc->remote_addr, &rtc->remote_addr_len) == 0);
+    rtc->has_remote_addr = 1;
+    rtc->io_rtt_ms = 2.0;
+    rtc->bwe.min_rtt_ms = 2.0;
+    rtc->bwe.target_bps = 4000000u;
+    rtc->bwe.burst_delivery_bps = 150000000.0;
+    atomic_store(&rtc->srtp, srtp);
+    atomic_store(&rtc->connected, 1);
+    atomic_store(&rtc->video_enabled, 1);
+    atomic_store(&rtc->audio_enabled, 1);
+    rtc->last_audio_send_us = tailrtc_now_us();
+    tailrtc_rtp_sender_init(&rtc->rtp_sender, 0x11223344u, 96u, 1180u);
+    tailrtc_set_h265_max_delta_bytes(rtc, 115000u);
+
+    uint8_t *buf = (uint8_t *)calloc(1, 160000u);
+    CHECK(buf != NULL);
+    buf[3] = 1;
+    buf[5] = 1;
+    tailrtc_video_frame_t vf;
+    memset(&vf, 0, sizeof(vf));
+    vf.codec = TAILRTC_CODEC_H265;
+    vf.data = buf;
+
+    buf[4] = 19u << 1; /* IDR_W_RADL */
+    vf.is_keyframe = 1;
+    vf.len = 100000u;
+    int queued = tailrtc_send_video_frame_ex(rtc, &vf);
+    CHECK(queued > 0);
+    int more = 0;
+    int received = drain_paced(rtc, &more);
+    CHECK(received > 0 && more);
+
+    buf[4] = 1u << 1; /* TRAIL_R */
+    vf.is_keyframe = 0;
+    vf.len = 115001u;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) == 0);
+    received += drain_paced(rtc, &more);
+    CHECK(more);
+    CHECK(cb.kf_count == 1);
+
+    buf[4] = 19u << 1;
+    vf.is_keyframe = 1;
+    vf.len = 160000u;
+    int replacement = tailrtc_send_video_frame_ex(rtc, &vf);
+    CHECK(replacement > 0);
+    queued += replacement;
+    while (more) {
+        received += drain_paced(rtc, &more);
+    }
+    CHECK(received == queued);
+    CHECK(atomic_load(&rtc->tx_slab.drops) == 0u);
+    expire_keyframe_debounce(rtc);
+    CHECK(drain_paced(rtc, &more) == 0);
+    CHECK(cb.kf_count == 1);
+
+    buf[4] = 1u << 1;
+    vf.is_keyframe = 0;
+    vf.len = 140000u;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) > 0);
+
+    free(buf);
+    tailrtc_destroy(rtc);
 }
 
 /* An encoder short of bits makes key frames smaller than the frames that follow them. */
@@ -900,6 +1008,7 @@ int main(void)
     test_h264_and_h265_packetization();
     test_exact_packet_count_and_atomic_admission();
     test_large_delta_is_replaced_by_key_frame();
+    test_large_delta_is_replaced_while_sound_is_sent();
     check_sustained_motion_is_not_held_back(0);
     check_sustained_motion_is_not_held_back(1);
     test_oversized_frame_triggers_bitrate_stepdown();

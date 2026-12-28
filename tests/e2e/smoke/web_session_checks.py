@@ -137,6 +137,151 @@ def _max_h264_level(sdp: str) -> int:
     return max(levels, default=0)
 
 
+def _check_rendered_colors(cdp, session, url):
+    script = cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
+      const host = new RTCPeerConnection();
+      const fetchApi = window.fetch;
+      window.fetch = async (path, options) => {
+        if (path !== '/api/offer') return fetchApi(path, options);
+        const bars = document.createElement('canvas');
+        bars.width = 640;
+        bars.height = 360;
+        const ctx = bars.getContext('2d');
+        const paint = () => ['#000', '#fff', '#f00', '#0f0', '#00f'].forEach((color, i) => {
+          ctx.fillStyle = color;
+          ctx.fillRect(i * 128, 0, 128, 360);
+        });
+        paint();
+        const stream = bars.captureStream(15);
+        setInterval(paint, 66);
+        await host.setRemoteDescription({type: 'offer', sdp: JSON.parse(options.body).sdp});
+        host.addTrack(stream.getVideoTracks()[0], stream);
+        const gathered = new Promise(resolve => {
+          host.onicecandidate = e => { if (!e.candidate) resolve(); };
+        });
+        await host.setLocalDescription(await host.createAnswer());
+        await gathered;
+        return Response.json({sessionID: 'color-bars', sdp: host.localDescription.sdp});
+      };
+    """}, session_id=session)
+    cdp.call("Page.navigate", {"url": url + "display/ds-h264"}, session_id=session)
+    cdp.call("Page.removeScriptToEvaluateOnNewDocument", script, session_id=session)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        pixels = cdp.evaluate("""(() => {
+          const video = document.getElementById('screen');
+          if (!video || video.readyState < 2) return null;
+          const canvas = document.createElement('canvas');
+          canvas.width = 640;
+          canvas.height = 360;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(video, 0, 0, 640, 360);
+          return Array.from({length: 5}, (_, i) =>
+            Array.from(ctx.getImageData(64 + i * 128, 180, 1, 1).data.slice(0, 3)));
+        })()""", session)
+        if pixels:
+            black, white, *primaries = pixels
+            if (max(black) > 12 or min(white) < 244 or
+                    any(rgb[i] < 240 or max(rgb[:i] + rgb[i+1:]) > 15 for i, rgb in enumerate(primaries))):
+                raise RuntimeError(f"WebRTC black, white, red, green, blue outside RGB limits: {pixels}")
+            print(f"WebRTC rendered color bars: {pixels}")
+            return
+        time.sleep(0.05)
+    raise RuntimeError("No decoded WebRTC color bars on the viewer video")
+
+
+def _check_hdr_offers(cdp, session, url, status, offers):
+    display = {**status["displays"][0], "id": "hdr-test", "hdr": True}
+    status.update(platform="macos", screenRecording=True, codecs=["H264", "H265"], displays=[display])
+
+    def emulate(high):
+        cdp.call("Emulation.setEmulatedMedia", {"features": [
+            {"name": "dynamic-range", "value": "high" if high else "standard"},
+            {"name": "color-gamut", "value": "p3" if high else "srgb"},
+        ]}, session_id=session)
+
+    emulate(True)
+    if not cdp.evaluate("matchMedia('(dynamic-range: high)').matches", session):
+        cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
+          const queryMedia = window.matchMedia.bind(window);
+          window.matchMedia = q => queryMedia(q === '(dynamic-range: high)' ? '(color-gamut: p3)' : q);
+        """}, session_id=session)
+    cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
+      localStorage.setItem('cokacremote.display.hdr-test', JSON.stringify({hdr: false}));
+      const capabilities = RTCRtpReceiver.getCapabilities.bind(RTCRtpReceiver);
+      const isMain10 = c => c.mimeType === 'video/H265' && c.sdpFmtpLine?.includes('profile-id=2');
+      const bare = location.search === '?bare';
+      if (bare || !capabilities('video').codecs.some(isMain10)) {
+        if (bare) navigator.mediaCapabilities.decodingInfo = async () =>
+          ({supported: true, smooth: true, powerEfficient: true});
+        RTCRtpReceiver.getCapabilities = kind => {
+          const caps = capabilities(kind);
+          if (kind === 'video') {
+            caps.codecs = caps.codecs.filter(c => c.mimeType !== 'video/H265');
+            caps.codecs.push({mimeType:'video/H265', clockRate:90000, sdpFmtpLine: bare ? '' : 'profile-id=2'});
+          }
+          return caps;
+        };
+        RTCRtpTransceiver.prototype.setCodecPreferences = () => {};
+        RTCPeerConnection.prototype.createOffer = async () => ({
+          type: 'offer',
+          sdp: ['v=0', 'm=video 9 UDP/TLS/RTP/SAVPF 35 96',
+                'a=rtpmap:35 H265/90000', ...(bare ? [] : ['a=fmtp:35 profile-id=2']),
+                'a=rtpmap:96 H264/90000', ''].join('\\r\\n'),
+        });
+        RTCPeerConnection.prototype.setLocalDescription = async function(desc) {
+          Object.defineProperty(this, 'localDescription', {value: desc});
+        };
+      }
+    """}, session_id=session)
+
+    count = len(offers)
+
+    def expect_offer(hdr, saver=False):
+        nonlocal count
+        count += 1
+        deadline = time.monotonic() + 5
+        while len(offers) < count and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if len(offers) != count:
+            raise RuntimeError(f"Expected {count} offers, received {len(offers)} for HDR={hdr}, saver={saver}")
+        req = offers[-1]
+        if (req.get("displayID") != display["id"] or req.get("hdr", False) != hdr
+                or (hdr and req.get("preferredCodec") != "H265")
+                or req.get("maxBitrateMbps") != (3 if saver else None)):
+            fields = {k: v for k, v in req.items() if k != "sdp"}
+            raise RuntimeError(f"Unexpected HDR offer: {fields}")
+        # The page still calls itself Android here, and an HDR stream is H.265.
+        if req.get("hevcMaxDeltaBytes") != 115000:
+            raise RuntimeError(f"Offer for HDR={hdr} limits H.265 frames to {req.get('hevcMaxDeltaBytes')}")
+
+    cdp.call("Page.navigate", {"url": url + "display/hdr-test?bare"}, session_id=session)
+    expect_offer(False)
+    if re.search(r"^a=fmtp:35 .*profile-id=2\b", offers[-1]["sdp"], re.M):
+        raise RuntimeError("Bare HEVC offer acquired Main10")
+    cdp.call("Page.navigate", {"url": url + "display/hdr-test"}, session_id=session)
+    expect_offer(True)
+    cdp.evaluate("document.getElementById('qualityButton').click()", session)
+    if cdp.evaluate("!!document.querySelector('#panel [aria-label=HDR]')", session):
+        raise RuntimeError("Manual HDR control present")
+    cdp.evaluate("document.querySelectorAll('#panel .segmented button')[1].click()", session)
+    expect_offer(False, saver=True)
+    for high in (False, True):
+        emulate(high)
+        cdp.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))", session)
+        if len(offers) != count:
+            raise RuntimeError("Data Saver renegotiated on a viewer range change")
+    cdp.evaluate("document.querySelector('#panel .segmented button').click()", session)
+    expect_offer(True)
+    emulate(False)
+    expect_offer(False)
+    emulate(True)
+    expect_offer(True)
+    display["hdr"] = False
+    cdp.evaluate("document.getElementById('displayButton').click()", session)
+    expect_offer(False)
+
+
 def run_data_saver_offer_check(
     ws_url: str,
     url: str,
@@ -188,6 +333,7 @@ def run_data_saver_offer_check(
             raise RuntimeError(f"{label} Data Saver offer mismatch: display={offer.get('displayID')}, fps={offer.get('fps')}, bitrate={offer.get('maxBitrateMbps')}, h264Level=0x{lvl:02x}")
 
     try:
+        _check_rendered_colors(cdp, session, url)
         cdp.call("Page.addScriptToEvaluateOnNewDocument", {
             "source": """
               localStorage.setItem('cokacremote.lastDisplay', 'ds-h264');
@@ -223,6 +369,8 @@ def run_data_saver_offer_check(
             raise RuntimeError(f"Unexpected live stream update on {path}: {body!r}")
         if len(offer_requests) != offers_before_toggle:
             raise RuntimeError("Switching Data Saver -> Auto unexpectedly sent a new /api/offer")
+
+        _check_hdr_offers(cdp, session, url, status_state, offer_requests)
 
         with diag.lock:
             errors = (

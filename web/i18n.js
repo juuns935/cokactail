@@ -1,4 +1,4 @@
-export const I18N_VERSION = 'aedeec429a2c';
+export const I18N_VERSION = 'aa0914e1fe17';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -116,19 +116,9 @@ const EN_DICT = {
   "panel.sendCad": "Send Ctrl+Alt+Del",
   "sas.requiresUnlock": "Enable Remote Unlock in the Windows CokacRemote app to send Ctrl+Alt+Del.",
   "panel.advanced": "Advanced & diagnostics",
-  "panel.hdr": "HDR",
   "panel.swapCtrlCmd": "Swap Ctrl / Cmd",
   "panel.relayFixAction": "Copy AI fix prompt",
   "panel.relayFixCopied": "Copied",
-  "wol.section": "Offline devices on this LAN",
-  "wol.offline": "Offline",
-  "wol.wake": "Wake",
-  "time.justNow": "just now",
-  "time.minAgo": "{n}m ago",
-  "time.hourAgo": "{n}h ago",
-  "time.dayAgo": "{n}d ago",
-  "wol.sentVia": "Wake packet sent via {host}",
-  "wol.failed": "Could not wake device",
   "panel.relayFixPrompt": "Read https://github.com/kstost/cokactail/blob/main/SKILL.md and diagnose why CokacRemote on {host} is relayed via {path}{detail}, then help me switch to a direct P2P connection.",
   "mode.retina": "Retina",
   "mode.retinaAria": "Retina scaling",

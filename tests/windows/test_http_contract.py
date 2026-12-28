@@ -440,7 +440,15 @@ class HTTPContract(unittest.TestCase):
             body = b'{}' if method == 'POST' else b''
             self.assertEqual(self.request(path, method, extra, body, include_local_key=False)[0], 403)
             self.assertEqual(self.request(path, method, dict(extra, **{'X-CokacRemote-Local': wrong}), body, include_local_key=False)[0], 403)
-        self.assertEqual(self.request('/api/status')[0], 200)
+        st_resp = self.request('/api/status')
+        self.assertEqual(st_resp[0], 200)
+        st_json = json.loads(st_resp[2])
+        dev_resp = self.request('/api/device')
+        self.assertEqual(dev_resp[0], 200)
+        dev_json = json.loads(dev_resp[2])
+        # /api/device answers without the password, so nothing in it may tell this PC apart for good.
+        self.assertEqual(set(dev_json), {'service', 'name', 'deviceType', 'viewing', 'lan'})
+        self.assertNotIn('deviceId', st_json)
         self.assertEqual(self.request('/api/direct', 'POST', {}, b'{}')[0], 403)
         self.assertEqual(self.post('/api/direct', b'{}')[0], 200)
 

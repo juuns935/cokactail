@@ -5,13 +5,15 @@ Each release section is the single source of truth for GitHub Release notes (ext
 
 ## CokacRemote 1.4.10 (unreleased)
 
-- **TailRemote v2.5.0**: everything TailRemote changed from v2.3.1 to v2.5.0 is in, except what this fork leaves out on purpose. The next six entries describe it.
+- **TailRemote v2.5.1**: everything TailRemote changed from v2.3.1 to v2.5.1 is in, except what this fork leaves out on purpose. The next eight entries describe it.
 - **Binary control messages**: the web viewer and the host exchange keys, text, zoom, cursor and clipboard notices as binary frames. A viewer page left open from an earlier version must be reloaded.
-- **Viewer**: H.265 is chosen automatically on iPhone and iPad, a picture that stands still is brought back, touch scrolling has momentum, and the picture size follows the window without a new connection.
-- **Mac host**: optional HDR, 120 Hz virtual displays, input handled off the main thread, sound and picture on one clock, and steadier bitrate after quiet periods.
+- **Viewer**: H.265 is chosen automatically on iPhone and iPad, a picture that stands still is brought back, touch scrolling has momentum, and the picture size follows the window without a new connection. The list of sleeping devices is gone from its stream settings; the host's own window and `cokacremote wake` still wake them.
+- **HDR without a switch**: a Mac display in HDR is shown in HDR when the browser can decode it and the screen it is shown on is HDR too, except with Data Saver on. The HDR setting is gone. Such a stream is H.265, also on a device for which H.264 would have been chosen, and the statistics say `H.265 HDR`.
+- **Mac host**: HDR, 120 Hz virtual displays, input handled off the main thread, sound and picture on one clock, and steadier bitrate after quiet periods.
+- **Sound and input on a fast network**: a large picture no longer makes the sound sent with it wait, and a lost input packet holds up the ones after it for less time. The Mac and Windows hosts also accept a pen with pressure, tilt and eraser, which the viewers of this fork do not send yet.
 - **Typed text and input sources**: text from a phone keyboard is entered as key presses, as TailRemote does, only while the Mac's input source types Latin letters. With one such as Korean it is entered as text, so that it is not turned into Hangul.
-- **Left out**: announcing the host on the local network, Direct Network by default, update checks, Remote Unlock, the banner for the TailRemote iOS app, the Linux host, and the DMG compression that only macOS 14 and later can open.
-- **The Windows host is back** for Windows 11 (x64), taken from TailRemote v2.5.0 with this fork's remote password, Tailscale-only access, access log and no updates. GitHub Actions makes an unsigned installer and a ZIP; there is no release yet. See [windows/README.md](windows/README.md).
+- **Left out**: announcing the host on the local network, the fixed device ID that `GET /api/device` gives out without a password, Direct Network by default, update checks, Remote Unlock, the banner for the TailRemote iOS app, the Linux host, and the DMG compression that only macOS 14 and later can open.
+- **The Windows host is back** for Windows 11 (x64), taken from TailRemote v2.5.1 with this fork's remote password, Tailscale-only access, access log and no updates. GitHub Actions makes an unsigned installer and a ZIP; there is no release yet. See [windows/README.md](windows/README.md).
   - The service that runs the host as SYSTEM, for the lock screen and administrator prompts, is installed only if its box in setup is ticked. TailRemote ticks it by default.
   - A test asks for the API routes without the password, and nothing is packaged unless they refuse.
   - The media socket, the access log and the time limit on requests to other hosts are the work of imsang27.

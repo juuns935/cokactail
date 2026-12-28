@@ -474,18 +474,40 @@ final class BinaryInputTests: XCTestCase {
             return posted
         }
 
-        // Lang1 is the Korean/English key.
-        for (code, key, types) in [
-            ("CapsLock", Int64(0x39), [CGEventType.flagsChanged, .flagsChanged]),
-            ("Lang1", Int64(0x68), [.keyDown, .keyUp]),
+        // Lang1 is the Korean/English key, which the web page calls HangulMode.
+        for (code, name, key, types) in [
+            ("CapsLock", "CapsLock", Int64(0x39), [CGEventType.flagsChanged, .flagsChanged]),
+            ("Lang1", "Lang1", Int64(0x68), [.keyDown, .keyUp]),
+            ("HangulMode", "Lang1", Int64(0x68), [.keyDown, .keyUp]),
         ] {
             // Switched: once per press, and no key is posted.
             XCTAssertTrue(post(code, switching: true).isEmpty)
-            XCTAssertEqual(switches, [code, code])
+            XCTAssertEqual(switches, [name, name], code)
             // Not a switching key on this Mac: posted as itself, as before.
             let plain = post(code, switching: false)
             XCTAssertEqual(plain.map(\.type), types + types)
             XCTAssertTrue(plain.allSatisfy { $0.getIntegerValueField(.keyboardEventKeycode) == key })
+        }
+    }
+
+    @MainActor
+    func testTheKoreanEnglishKeySwitchesOnceUnderEitherName() {
+        for (pressedAs, releasedAs) in [("HangulMode", "HangulMode"), ("HangulMode", "Lang1"), ("Lang1", "HangulMode")] {
+            var posted: [CGEvent] = []
+            var finish: [@Sendable (Bool) -> Void] = []
+            let session = PlatformInputSession(bounds: .zero, switchInputSource: { finish.append($1) }) { posted.append($0) }
+            // Held down until it repeats, and let go before the app has switched.
+            session.handle(Self.makeKeyFrame(down: true, code: pressedAs))
+            session.handle(Self.makeKeyFrame(down: true, isRepeat: true, code: pressedAs))
+            session.handle(Self.makeKeyFrame(down: false, code: releasedAs))
+            session.handle(Self.makeKeyFrame(down: true, code: "KeyA"))
+            XCTAssertEqual(finish.count, 1)
+            XCTAssertTrue(posted.isEmpty)
+            finish[0](true)
+            XCTAssertEqual(finish.count, 1, "\(pressedAs), \(releasedAs)")
+            // Neither a key nor a shortcut of macOS is entered for it, which would switch again.
+            XCTAssertEqual(posted.map { $0.getIntegerValueField(.keyboardEventKeycode) }, [0x00])
+            XCTAssertEqual(posted.map(\.type), [.keyDown])
         }
     }
 

@@ -181,6 +181,22 @@ final class ForkPolicyTests: XCTestCase {
         XCTAssertEqual(open, ["GET /api/control-state", "POST /api/control-state", "GET /api/device", "POST /api/wake"])
     }
 
+    /// What answers without the password does not tell this Mac apart for good: TailRemote puts an
+    /// identifier that never changes there, for finding hosts on the local network.
+    func testTheOpenDeviceRouteHasNoIdentifier() async throws {
+        let host = await MainActor.run { HostController() }
+        let (server, port) = try await startServer(host)
+        let device = try call("GET", "/api/device", on: port, headers: remote())
+        XCTAssertEqual(device.status, 200)
+        XCTAssertEqual(Set(device.json.keys), ["service", "name", "deviceType", "viewing", "lan"])
+        let status = try call("GET", "/api/status", on: port, headers: [
+            "Host": "127.0.0.1:\(port)", LocalKeyStore.headerName: server.localKey,
+        ])
+        XCTAssertEqual(status.status, 200)
+        XCTAssertNil(status.json["deviceId"])
+        XCTAssertNil(SettingsStore.readDictionary()["deviceId"])
+    }
+
     /// A request whose sign-in ends while its body is on the way is refused, and leaves nothing.
     func testARequestEndsWithItsSignIn() async throws {
         let host = await MainActor.run { HostController() }

@@ -1,4 +1,4 @@
-import { codecName, createHevcFallbackTracker, createJitterBufferController, hasMain10HEVC, hevcMaxDeltaBytes, setViewerOffer, sortVideoCodecs, supportsEfficientHEVC } from './codec.js';
+import { codecName, createHevcFallbackTracker, createJitterBufferController, hasMain10HEVC, hevcMaxDeltaBytes, shouldPreferHdr, setViewerOffer, sortVideoCodecs, supportsEfficientHEVC } from './codec.js';
 import { api, getClientId, sessionHeaders } from './api.js';
 import { resolveOfferMaxSize } from './display-mode.js';
 import { t } from './i18n.js';
@@ -160,6 +160,7 @@ export function initSession({
     clearFirstFrameWatchdog(session, false);
     session.sendInput?.cancelPending?.();
     if (session === current) {
+      ov()?.resetHud();
       clearTimeout(pauseResumeTimer);
       pauseResumeTimer = null;
       pauseResumeAttempts = 0;
@@ -211,6 +212,38 @@ export function initSession({
     };
   }
 
+  const viewerHdr = window.matchMedia?.('(dynamic-range: high)');
+  const localCodecs = typeof RTCRtpReceiver !== 'undefined'
+    ? RTCRtpReceiver.getCapabilities?.('video')?.codecs || [] : [];
+  let main10 = hasMain10HEVC(localCodecs);
+  function videoPreferences() {
+    const prefs = getPrefs();
+    const display = getDisplay();
+    const host = getHost();
+    if (!prefs || !display || !host) return null;
+    const effectiveCodec = hevcAutoFallback && prefs.codec === 'auto' ? 'H264' : prefs.codec;
+    const preferHdr = shouldPreferHdr(prefs.dataSaver, display, host.codecs,
+      effectiveCodec, viewerHdr?.matches, main10);
+    return { effectiveCodec, preferHdr };
+  }
+
+  function hdrChanged() {
+    if (!current) return false;
+    const next = videoPreferences();
+    return next !== null && current.preferHdr !== next.preferHdr;
+  }
+
+  function onHdrChange() {
+    if (ov()?.hostUpdating || suppressAutoReconnect || !hdrChanged()) return;
+    if (document.visibilityState !== 'visible') {
+      pendingReconnect = true;
+      return;
+    }
+    connect();
+  }
+  if (viewerHdr?.addEventListener) viewerHdr.addEventListener('change', onHdrChange);
+  else viewerHdr?.addListener?.(onHdrChange);
+
   async function connect(switchDirection = false) {
     suppressAutoReconnect = false;
     clearAutoReconnect(false);
@@ -226,7 +259,7 @@ export function initSession({
     const host = getHost();
     const display = getDisplay();
     const prefs = getPrefs();
-    if (!display || !prefs) return;
+    if (!host || !display || !prefs) return;
     if (typeof window.RTCPeerConnection !== 'function') {
       suppressAutoReconnect = true;
       clearAutoReconnect(true);
@@ -249,6 +282,9 @@ export function initSession({
       ov()?.showConnection(t('conn.connectingTo', { name: host.name }));
     }
     try {
+      const preferences = videoPreferences();
+      if (!preferences) return;
+      const { effectiveCodec, preferHdr } = preferences;
       const pc = new RTCPeerConnection({ iceServers: [] });
       const channel = pc.createDataChannel('input');
       channel.binaryType = 'arraybuffer';
@@ -264,6 +300,7 @@ export function initSession({
           return true;
         },
         audio: prefs.audio,
+        preferHdr,
         id: null,
         offerMaxSize: null,
       };
@@ -507,6 +544,7 @@ export function initSession({
         if (current !== session) return;
         lastConnState = pc.connectionState || 'none';
         lastIceState = pc.iceConnectionState || lastIceState;
+        if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') ov()?.resetHud();
         if (pc.connectionState === 'connected') {
           clearAutoReconnect(true);
           if (!video.srcObject && stream.getVideoTracks().length > 0) video.srcObject = stream;
@@ -541,17 +579,13 @@ export function initSession({
         }
       };
       const transceiver = pc.addTransceiver('video', { direction: 'recvonly' });
-      const localCodecs = RTCRtpReceiver.getCapabilities?.('video')?.codecs || [];
       const streamGeometry = {
         pixelWidth: Math.max(2, Math.floor(Math.round(display.pixelWidth) / 2) * 2),
         pixelHeight: Math.max(2, Math.floor(Math.round(display.pixelHeight) / 2) * 2),
       };
-      const effectiveCodec = hevcAutoFallback && prefs.codec === 'auto' ? 'H264' : prefs.codec;
-      const wantHdr = Boolean(prefs.hdr && display.hdr && (host.codecs || []).includes('H265') && effectiveCodec !== 'H264');
-      const preferHdr = wantHdr && hasMain10HEVC(localCodecs);
       const requestFps = prefs.fps;
       const offerFps = getOfferFps();
-      const autoHEVC = !preferHdr && effectiveCodec === 'auto' &&
+      let autoHEVC = !preferHdr && effectiveCodec === 'auto' &&
         await supportsEfficientHEVC(host.codecs, localCodecs, streamGeometry, requestFps);
       const preferred = codecName(preferHdr ? 'H265' : (effectiveCodec === 'auto' ? (autoHEVC ? 'H265' : 'H264') : effectiveCodec));
       if (localCodecs.length && transceiver.setCodecPreferences) {
@@ -561,6 +595,13 @@ export function initSession({
       const offerMeta = await setViewerOffer(pc, streamGeometry, offerFps, effectiveCodec, preferHdr, requestFps);
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
+      session.preferHdr = Boolean(offerMeta.hdr);
+      if (preferHdr && !session.preferHdr) {
+        main10 = false;
+        autoHEVC = effectiveCodec === 'auto' &&
+          await supportsEfficientHEVC(host.codecs, localCodecs, streamGeometry, requestFps);
+        if (generation !== version) return;
+      }
       const request = {
         sdp: pc.localDescription.sdp,
         displayID: display.id,
@@ -571,7 +612,7 @@ export function initSession({
       };
       if (prefs.dataSaver) request.maxBitrateMbps = 3;
       if (prefs.codec !== 'auto') request.codec = prefs.codec;
-      if (preferHdr) {
+      if (offerMeta.hdr && !prefs.dataSaver) {
         request.hdr = true;
         if (prefs.codec === 'auto') request.preferredCodec = 'H265';
       } else if (autoHEVC) request.preferredCodec = 'H265';
@@ -748,6 +789,8 @@ export function initSession({
     resetStartupRecovery,
     resetHevcAutoFallback,
     claimTab,
+    hdrChanged,
+    onHdrChange,
     stopSession,
     connect,
     retireOnPageHide,
