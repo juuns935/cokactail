@@ -41,7 +41,8 @@ internal class HostServer(link: Link, private val tls: () -> SSLContext, private
                 try {
                     val from = InetSocketAddress(0)
                     take(Accepted(Os.accept(listener.fileDescriptor, from), from))
-                } catch (_: ErrnoException) {
+                } catch (_: Exception) {
+                    // An ErrnoException, or a SocketException when it was closed meanwhile.
                     if (!closed) Thread.sleep(100) // Out of descriptors, for one: do not spin.
                 }
             }
