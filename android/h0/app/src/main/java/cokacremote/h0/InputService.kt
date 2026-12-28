@@ -123,12 +123,17 @@ class InputService : AccessibilityService() {
             windows.mapNotNull { it.root }.filter { it.packageName == "com.android.systemui" }.forEach(::walk)
         }
         fun byId(id: String) = nodes.firstOrNull { it.viewIdResourceName?.endsWith("/$id") == true }
-        fun delete() = byId("delete_button")
-            ?: nodes.firstOrNull { it.isClickable && it.contentDescription?.contains(Regex("delete|backspace|삭제|지우", RegexOption.IGNORE_CASE)) == true }
+        fun bounds(node: AccessibilityNodeInfo) = Rect().also(node::getBoundsInScreen)
+        // Only among the digits: "clear all" of the notifications is on the same screen.
+        fun pad() = (0..9).mapNotNull { byId("key$it") }.map(::bounds).reduceOrNull { a, b -> a.apply { union(b) } } ?: Rect()
+        fun others() = nodes.filter { it.isVisibleToUser && pad().contains(bounds(it)) && it.viewIdResourceName?.contains(Regex("/key[0-9]")) != true }
+        fun delete() = others().firstOrNull {
+            it.viewIdResourceName?.contains("delete") == true || it.contentDescription?.contains(Regex("delete|backspace|삭제|지우", RegexOption.IGNORE_CASE)) == true
+        }
         fun entry() = byId("pinEntry") ?: nodes.firstOrNull { it.isPassword }
         fun length() = entry()?.let { it.refresh(); it.text?.length ?: 0 } ?: -1
         fun press(node: AccessibilityNodeInfo, then: (Boolean) -> Unit) {
-            val r = Rect().also(node::getBoundsInScreen)
+            val r = bounds(node)
             send(StrokeDescription(Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }, 0, 60)) { ok -> main.postDelayed({ then(ok) }, 700) }
         }
         look()
@@ -141,7 +146,7 @@ class InputService : AccessibilityService() {
             look()
             val after = length()
             val key = delete()
-            say("pin: touch on digit $pressed, length $before -> $after, delete key ${key != null}")
+            say("pin: touch on digit $pressed, length $before -> $after, delete key ${key != null}, other parts of the pad ${others().map { it.viewIdResourceName?.substringAfter('/') ?: "unnamed" }.distinct()}")
             if (key == null) {
                 say("pin: screen turned off to empty the entry: ${performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)}")
             } else {
