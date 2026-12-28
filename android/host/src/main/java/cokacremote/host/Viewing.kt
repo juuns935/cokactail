@@ -332,8 +332,8 @@ internal class Viewing(
             sound?.close()
             sound = if (!wanted) null else try {
                 AudioCapture(screen.projection, rtc::audio)
-            } catch (_: UnsupportedOperationException) {
-                null // The device has no such recording. The picture goes on without it.
+            } catch (_: RuntimeException) {
+                null // The device refuses such a recording. The picture goes on without it.
             }
         }
 

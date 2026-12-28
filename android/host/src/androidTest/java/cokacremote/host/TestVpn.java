@@ -26,6 +26,7 @@ public class TestVpn extends VpnService {
             // Without it the addresses are such as a phone company gives out.
             if (!intent.hasExtra("carrier")) builder.addAddress(V6, 128).addRoute("fd7a:115c:a1e0::", 48);
             network = builder.establish();
+            if (network == null) throw new IllegalStateException("Android does not let the tests make a VPN");
         }
         return START_NOT_STICKY;
     }

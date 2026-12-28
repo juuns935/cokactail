@@ -116,6 +116,8 @@ class HostRoutesTest {
     @Test fun `what other hosts may call without a password is not here`() {
         for ((method, path) in listOf("GET" to "/api/device", "POST" to "/api/wake", "GET" to "/api/control-state", "POST" to "/api/control-state"))
             assertEquals(path, 404, ask(method, path, session = null).status)
+        auth.next = AuthReply(0, 0, 0, "")
+        assertEquals("let through without a sign-in", 404, ask().status)
     }
 
     @Test fun `there is no input, clipboard or file route`() {
