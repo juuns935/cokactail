@@ -1,5 +1,7 @@
 {
   "stage.aria": "远程桌面",
+  "host.viewOnly": "仅查看",
+  "host.screenOff": "此设备的屏幕已关闭。",
   "hud.connecting": "正在连接…",
   "hud.waiting": "等待中…",
   "hud.loss": "{pct}% 丢包",

@@ -171,6 +171,8 @@ export function resetRemoteCursor() {
     stage.style.cursor = '';
   }
   setTouchCursorShape('default');
+  const screenOff = $('screenOff');
+  if (screenOff) screenOff.hidden = true;
 }
 
 export function initOverlay({

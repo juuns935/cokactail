@@ -1,5 +1,7 @@
 {
   "stage.aria": "Bureau à distance",
+  "host.viewOnly": "Affichage seul",
+  "host.screenOff": "L’écran de cet appareil est éteint.",
   "hud.connecting": "Connexion…",
   "hud.waiting": "En attente…",
   "hud.loss": "Perte {pct}\u00a0%",

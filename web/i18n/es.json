@@ -1,5 +1,7 @@
 {
   "stage.aria": "Escritorio remoto",
+  "host.viewOnly": "Solo lectura",
+  "host.screenOff": "La pantalla de este dispositivo está apagada.",
   "hud.connecting": "Conectando…",
   "hud.waiting": "Esperando…",
   "hud.loss": "{pct}% pérdida",

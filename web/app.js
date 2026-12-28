@@ -142,12 +142,13 @@ function startViewer() {
   };
 
   function refreshBadges() {
+    $('viewOnly').hidden = !host?.viewOnly;
     if (!display || !prefs) return;
     const isWin = host?.platform === 'windows';
     const target = viewerMatchTarget(host?.platform, { virtual: isWin && Boolean(display.isVirtual) });
     const curW = isWin ? (display.pixelWidth || display.width) : display.width;
     const curH = isWin ? (display.pixelHeight || display.height) : display.height;
-    const mismatch = !phoneViewer && (curW !== target.width || curH !== target.height);
+    const mismatch = !phoneViewer && !host?.viewOnly && (curW !== target.width || curH !== target.height);
     $('displayMismatchDot').hidden = !mismatch;
     setLabel('qualityButton', prefs.dataSaver ? t('panel.dataSaver') : t('panel.auto'));
     $('qualityButton').title = t('toolbar.streamTitle');
@@ -168,6 +169,7 @@ function startViewer() {
 
   function refreshSound() {
     if (!prefs) return;
+    $('sound').hidden = host?.audio === false;
     const active = prefs.audio && !video.muted;
     setLabel('sound', t('toolbar.sound'));
     $('sound').setAttribute('aria-pressed', String(active));
@@ -588,10 +590,17 @@ function startViewer() {
   transfer = installTransfer({
     stage,
     zoom,
-    getCurrent,
+    // A view-only host takes no clipboard or files.
+    getCurrent: () => (host?.viewOnly ? null : getCurrent()),
     getDisplay,
     getHostName: () => host?.name || 'host',
     restoreStageFocus,
+  });
+  // Without this, a file dropped on the page would replace the viewer.
+  window.addEventListener('dragover', (event) => {
+    if (!host?.viewOnly || !event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'none';
   });
   input = installInput({
     zoom,
@@ -599,10 +608,10 @@ function startViewer() {
     stage,
     touchCursor: $('touchCursor'),
     softKeyboard: $('softKeyboard'),
-    mode: () => (prefs?.touch === 'direct' ? 'direct' : 'mouse'),
+    mode: () => (host?.viewOnly || prefs?.touch === 'direct' ? 'direct' : 'mouse'),
     getHost,
     getSwapCtrlCmd,
-    send: (data) => getCurrent()?.sendInput(data) ?? false,
+    send: (data) => (host?.viewOnly ? false : getCurrent()?.sendInput(data) ?? false),
     cancelPending: () => getCurrent()?.sendInput.cancelPending?.(),
     onBeforePaste: transfer.syncClipboardBeforePaste,
     onRemoteClipboardAction: transfer.noteRemoteClipboardAction,

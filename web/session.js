@@ -352,6 +352,10 @@ export function initSession({
           await onDisplayConfigChanged();
           return;
         }
+        if (data === 'screen-off' || data === 'screen-on') {
+          $('screenOff').hidden = data === 'screen-on';
+          return;
+        }
         if (data === 'session-locked') { stopSession(); ov()?.showLocked(); return; }
         if (data === 'direction-switched' || data === 'session-replaced') directionSwitched(data === 'session-replaced' ? t('conn.lost') : t('conn.directionSwitched'));
       };

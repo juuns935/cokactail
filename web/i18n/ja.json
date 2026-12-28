@@ -1,5 +1,7 @@
 {
   "stage.aria": "リモートデスクトップ",
+  "host.viewOnly": "表示のみ",
+  "host.screenOff": "このデバイスの画面はオフです。",
   "hud.connecting": "接続中…",
   "hud.waiting": "待機中…",
   "hud.loss": "ロス {pct}%",
