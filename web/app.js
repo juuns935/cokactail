@@ -46,7 +46,6 @@ const DEFAULTS = {
   touch: 'mouse',
   view: 'fit',
   hud: false,
-  hdr: false,
 };
 
 startViewer();
@@ -302,6 +301,14 @@ function startViewer() {
   }
   refreshPin();
 
+  function showNoDisplay(status) {
+    const message = status.desktopSessionUnavailable
+      ? t(status.runningAsRoot ? 'conn.desktopRoot' : 'conn.desktopUnavailable')
+      : t('conn.noDisplay');
+    overlay.showConnection(message, true);
+    $('addVirtualButton').hidden = status.virtualDisplays === false;
+  }
+
   async function load() {
     const generation = beginSelection();
     panels?.closePanel();
@@ -338,8 +345,7 @@ function startViewer() {
       if (!host.screenRecording && host.platform === 'macos')
         throw new Error(t('conn.needScreenPerm'));
       if (!next) {
-        overlay.showConnection(t('conn.noDisplay'), true);
-        $('addVirtualButton').hidden = host.virtualDisplays === false;
+        showNoDisplay(host);
         return;
       }
       if (fellBackFromRoute) {
@@ -377,7 +383,6 @@ function startViewer() {
     if (!isSelectionCurrent(generation)) return;
     const prevSession = getCurrent();
     const prevCodec = prefs?.codec;
-    const prevHdrActive = Boolean(prefs?.hdr && display?.hdr);
     display = next;
     syncCursorBaked();
     let saved = {};
@@ -393,7 +398,6 @@ function startViewer() {
       prefs.dataSaver = Boolean(prefs.dataSaver);
     }
     prefs.codec = debugCodec;
-    prefs.hdr = Boolean(prefs.hdr);
     prefs.fps = streamMode(prefs).fps;
     const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
     if (prefs.codec !== 'auto' && !hostCodecs.includes(prefs.codec)) prefs.codec = 'auto';
@@ -421,7 +425,7 @@ function startViewer() {
       prevSession.pc?.connectionState === 'connected' &&
       !overlay.hostUpdating &&
       prevCodec === prefs.codec &&
-      prevHdrActive === Boolean(prefs.hdr && display.hdr) &&
+      !session.hdrChanged() &&
       !(prefs.audio && !prevSession.audio) &&
       sameOfferMaxSize(prevSession.offerMaxSize, resolveOfferMaxSize(touchViewer, display, Boolean(prefs.dataSaver)))
     ) {
@@ -446,6 +450,7 @@ function startViewer() {
           if (prevSession.switching) prevSession.switching = null;
         }
         if (!isSelectionCurrent(generation) || getCurrent() !== prevSession) return;
+        overlay.refreshHud();
         session.claimTab(display.id);
         prevSession.applyAudio?.();
         prevSession.sendRaw?.('request-keyframe');
@@ -485,8 +490,7 @@ function startViewer() {
             displaySwitcher?.refresh();
             prefs = null;
             session.setSuppressAutoReconnect(true);
-            overlay.showConnection(t('conn.noDisplay'), true);
-            $('addVirtualButton').hidden = status.virtualDisplays === false;
+            showNoDisplay(status);
           }
         }
       } catch (err) {
@@ -633,6 +637,8 @@ function startViewer() {
     getSelectionGeneration,
     isSelectionCurrent,
     connect: session.connect,
+    hdrChanged: session.hdrChanged,
+    onHdrChange: session.onHdrChange,
     load,
     refreshBadges,
     refreshHud: overlay.refreshHud,

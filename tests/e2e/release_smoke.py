@@ -4,7 +4,7 @@
 Verifies release-blocking invariants against a running CokacRemote host
 using Headless Chrome over CDP (zero third-party Python dependencies):
 
-  1. Page & Assets  - 0 JS console.error / pageerror and 0 HTTP >= 400 responses
+  1. Page & Assets  - no console, page or HTTP errors with browser storage blocked
   2. Video WebRTC   - inbound-rtp video framesDecoded >= 15,
                       frameWidth >= min(1920, expected_pixel_width), and
                       /api/status displays has >= 1 display with positive dimensions
@@ -174,6 +174,11 @@ def resolve_viewer_target(url: str) -> tuple[str, Callable[[], None]]:
 
 PRELOAD_SCRIPT = r"""
 (() => {
+  for (const key of ['localStorage', 'sessionStorage']) {
+    Object.defineProperty(window, key, {
+      get() { throw new DOMException("blocked", "SecurityError"); }
+    });
+  }
   window.__smoke = {
     pointerSeq: 0,
     peer: null,
@@ -360,18 +365,6 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
             time.sleep(0.25)
 
         time.sleep(0.3)
-
-        # ---- Check 1: Page & Assets ----
-        with diag.lock:
-            n_console = len(diag.console_errors)
-            n_page = len(diag.page_errors)
-            n_http = len(diag.http_errors)
-            sample_errs = (diag.http_errors + diag.page_errors + diag.console_errors)[:3]
-        c1_ok = (n_console == 0 and n_page == 0 and n_http == 0)
-        c1_detail = f"console.error={n_console}, pageerror={n_page}, http>=400={n_http}"
-        if sample_errs:
-            c1_detail += f" ({'; '.join(sample_errs)})"
-        results.append(CheckResult("1. Page & Assets", c1_ok, c1_detail))
 
         # ---- Check 2: Video WebRTC ----
         expected_pixel_width = 1280
@@ -562,6 +555,18 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
 
         # ---- Check 4b: Video Cadence (rVFC) ----
         results.append(run_video_cadence_smoke(cdp, session_id))
+
+        # ---- Check 1: Page & Assets ----
+        with diag.lock:
+            n_console = len(diag.console_errors)
+            n_page = len(diag.page_errors)
+            n_http = len(diag.http_errors)
+            sample_errs = (diag.http_errors + diag.page_errors + diag.console_errors)[:3]
+        c1_ok = (n_console == 0 and n_page == 0 and n_http == 0)
+        c1_detail = f"storage blocked, console.error={n_console}, pageerror={n_page}, http>=400={n_http}"
+        if sample_errs:
+            c1_detail += f" ({'; '.join(sample_errs)})"
+        results.insert(0, CheckResult("1. Page & Assets", c1_ok, c1_detail))
 
         # ---- Check 5: CLI 0-JSON ----
         results.append(run_cli_smoke(args))

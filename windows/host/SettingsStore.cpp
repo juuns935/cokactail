@@ -349,7 +349,8 @@ std::wstring resolveSettingsPath() {
 
 std::string readFileBytes(const std::wstring& path) {
     if (path.empty()) return {};
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (f == INVALID_HANDLE_VALUE) return {};
     struct HandleGuard { HANDLE h; ~HandleGuard() { CloseHandle(h); } } guard{f};

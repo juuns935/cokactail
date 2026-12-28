@@ -472,9 +472,7 @@ static tailrtc_t *alloc_test_rtc(slab_cb_state_t *cb)
     tailrtc_t *rtc = (tailrtc_t *)calloc(1, sizeof(*rtc));
     CHECK(rtc != NULL);
     rtc->sock = TAILRTC_INVALID_SOCK;
-#if defined(_WIN32)
-    rtc->wake_sock = TAILRTC_INVALID_SOCK;
-#else
+#if !defined(_WIN32)
     rtc->wake_pipe[0] = -1;
     rtc->wake_pipe[1] = -1;
 #endif
@@ -565,11 +563,14 @@ static void expire_keyframe_debounce(tailrtc_t *rtc)
     atomic_store(&rtc->last_kf_req_ms, now > 350ULL ? now - 350ULL : 0ULL);
 }
 
-static void test_large_delta_is_replaced_by_key_frame(void)
+static void check_large_delta_is_replaced_by_key_frame(int audio)
 {
     slab_cb_state_t cb;
     memset(&cb, 0, sizeof(cb));
     tailrtc_t *rtc = alloc_test_rtc(&cb);
+    /* Video is paced differently while sound is sent. */
+    atomic_store(&rtc->audio_enabled, audio);
+    rtc->last_audio_send_us = audio ? tailrtc_now_us() : 0;
 
     uint8_t *buf = (uint8_t *)calloc(1, 9001u);
     CHECK(buf != NULL);
@@ -899,7 +900,8 @@ int main(void)
     test_media_clock_contract();
     test_h264_and_h265_packetization();
     test_exact_packet_count_and_atomic_admission();
-    test_large_delta_is_replaced_by_key_frame();
+    check_large_delta_is_replaced_by_key_frame(0);
+    check_large_delta_is_replaced_by_key_frame(1);
     check_sustained_motion_is_not_held_back(0);
     check_sustained_motion_is_not_held_back(1);
     test_oversized_frame_triggers_bitrate_stepdown();

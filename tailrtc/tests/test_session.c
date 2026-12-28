@@ -546,6 +546,12 @@ static void run_tailscale_interface_binding_scenario(void)
         char got[16];
         CHECK(recv(rtc->sock, got, sizeof(got), 0) == 7);
         CHECK(recv(rtc->sock, got, sizeof(got), 0) < 0);
+
+        /* The I/O thread is woken for the new socket: it takes the packet, so none is left. */
+        CHECK(tailrtc_transport_start_io(rtc) == 0);
+        CHECK(sendto(sender, "tailnet", 7, 0, (struct sockaddr *)&local, sizeof(local)) == 7);
+        Sleep(200);
+        CHECK(recv(rtc->sock, got, sizeof(got), 0) < 0);
         closesocket(sender);
         printf("test_session: bound to %s\n", present);
     }

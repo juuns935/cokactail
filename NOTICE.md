@@ -18,7 +18,7 @@ TailRTC, TailHTTP and TailOpus are the names of upstream components that this fo
 still contains.
 
 This branch also contains TailRemote v2.5.0 (upstream commit `5363b86`), merged on
-26 December 2026.
+26 December 2026, and v2.5.1 (upstream commit `28e6ea6`), merged on 28 December 2026.
 
 ## Modifications
 
@@ -41,7 +41,7 @@ The modified program has a macOS host and a Windows host. The Linux host of the
 original program was removed in version 1.3.0.
 
 The Windows host (`windows/`, `tests/windows/`, `tests/gui/`) is that of TailRemote
-v2.5.0, modified on 26 December 2026. Its remote password and the other changes
+v2.5.1, modified on 26 and 28 December 2026. Its remote password and the other changes
 listed above come from version 1.1.0 of this program, written by its author. The media
 socket's tie to the Tailscale address, the access log and the time limit on requests to
 other hosts were written by imsang27 for kstost/cokactail

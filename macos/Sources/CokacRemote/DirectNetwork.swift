@@ -402,6 +402,63 @@ private func writeAtomicPrivateFile(_ data: Data, to url: URL) throws {
     }
 }
 
+@_silgen_name("flock")
+private func posixFlock(_ fd: Int32, _ op: Int32) -> Int32
+
+private func acquirePrivateFileLock(for url: URL, createDir: Bool) throws -> Int32 {
+    let dir = url.deletingLastPathComponent()
+    if createDir {
+        try FileManager.default.createDirectory(
+            at: dir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+    }
+    let uid = geteuid()
+    var dst = stat()
+    guard Darwin.lstat(dir.path, &dst) == 0,
+          (dst.st_mode & S_IFMT) == S_IFDIR else {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTDIR))
+    }
+    if dst.st_uid == uid {
+        if createDir,
+           dir.standardizedFileURL != FileManager.default.temporaryDirectory.standardizedFileURL,
+           (dst.st_mode & 0o777) != 0o700 {
+            guard Darwin.chmod(dir.path, 0o700) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+        }
+    } else if !(dst.st_uid == 0 && (dst.st_mode & S_ISVTX) != 0) {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))
+    }
+
+    let lockPath = url.path + ".lock"
+    let fd = Darwin.open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    guard fd >= 0 else {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+    var lst = stat()
+    guard Darwin.fstat(fd, &lst) == 0,
+          (lst.st_mode & S_IFMT) == S_IFREG,
+          lst.st_uid == uid else {
+        _ = Darwin.close(fd)
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))
+    }
+    _ = Darwin.fchmod(fd, 0o600)
+    while posixFlock(fd, LOCK_EX) != 0 {
+        if errno == EINTR { continue }
+        let err = errno
+        _ = Darwin.close(fd)
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+    }
+    return fd
+}
+
+private func releasePrivateFileLock(_ fd: Int32) {
+    _ = posixFlock(fd, LOCK_UN)
+    _ = Darwin.close(fd)
+}
+
 enum SettingsStore {
     private static let lock = NSLock()
 
@@ -447,6 +504,8 @@ enum SettingsStore {
     static func update(at url: URL = defaultURL, _ mutate: (inout [String: Any]) -> Void) throws {
         lock.lock()
         defer { lock.unlock() }
+        let lockFD = try acquirePrivateFileLock(for: url, createDir: true)
+        defer { releasePrivateFileLock(lockFD) }
         var root = readDictionaryUnlocked(from: url)
         mutate(&root)
         try writeDictionaryUnlocked(root, to: url)
@@ -461,6 +520,8 @@ enum SettingsStore {
     static func writeDictionary(_ dict: [String: Any], to url: URL = defaultURL) throws {
         lock.lock()
         defer { lock.unlock() }
+        let lockFD = try acquirePrivateFileLock(for: url, createDir: true)
+        defer { releasePrivateFileLock(lockFD) }
         try writeDictionaryUnlocked(dict, to: url)
     }
 
@@ -507,9 +568,6 @@ enum SettingsStore {
     }
 }
 
-@_silgen_name("flock")
-private func posixFlock(_ fd: Int32, _ op: Int32) -> Int32
-
 enum LocalKeyStore {
     static let headerName = "X-CokacRemote-Local"
     static let keyByteCount = 32
@@ -547,57 +605,11 @@ enum LocalKeyStore {
     }
 
     private static func acquireLock(for url: URL, createDir: Bool) throws -> Int32 {
-        let dir = url.deletingLastPathComponent()
-        if createDir {
-            try FileManager.default.createDirectory(
-                at: dir,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
-        }
-        let uid = geteuid()
-        var dst = stat()
-        guard Darwin.lstat(dir.path, &dst) == 0,
-              (dst.st_mode & S_IFMT) == S_IFDIR else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTDIR))
-        }
-        if dst.st_uid == uid {
-            if createDir,
-               dir.standardizedFileURL != FileManager.default.temporaryDirectory.standardizedFileURL,
-               (dst.st_mode & 0o777) != 0o700 {
-                guard Darwin.chmod(dir.path, 0o700) == 0 else {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-                }
-            }
-        } else if !(dst.st_uid == 0 && (dst.st_mode & S_ISVTX) != 0) {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))
-        }
-
-        let lockPath = url.path + ".lock"
-        let fd = Darwin.open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-        }
-        var lst = stat()
-        guard Darwin.fstat(fd, &lst) == 0,
-              (lst.st_mode & S_IFMT) == S_IFREG,
-              lst.st_uid == uid else {
-            _ = Darwin.close(fd)
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))
-        }
-        _ = Darwin.fchmod(fd, 0o600)
-        while posixFlock(fd, LOCK_EX) != 0 {
-            if errno == EINTR { continue }
-            let err = errno
-            _ = Darwin.close(fd)
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
-        }
-        return fd
+        try acquirePrivateFileLock(for: url, createDir: createDir)
     }
 
     private static func releaseLock(_ fd: Int32) {
-        _ = posixFlock(fd, LOCK_UN)
-        _ = Darwin.close(fd)
+        releasePrivateFileLock(fd)
     }
 
     static func write(_ key: String, to url: URL = defaultURL) throws {
