@@ -343,7 +343,7 @@ internal class Viewing(
         private fun due() {
             if (drawSoon) return
             val fps = minOf(wish.fps, encoder?.mostFps ?: return)
-            val wait = drawnAt + 850 / fps - SystemClock.uptimeMillis()
+            val wait = drawnAt + 1000 / fps - SystemClock.uptimeMillis()
             if (wait <= 0) return draw()
             drawSoon = true
             handler.postDelayed({
