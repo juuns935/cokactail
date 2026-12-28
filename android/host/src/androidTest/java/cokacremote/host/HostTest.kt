@@ -214,7 +214,6 @@ class HostTest {
             val wide = !page.isWide()
             assertTrue(InstrumentationRegistry.getInstrumentation().uiAutomation.setRotation(turned))
             waitFor("the device to turn") { context.resources.displayMetrics.run { widthPixels > heightPixels } == wide }
-            open().onActivity { page.showIn(it) } // Android has made another one, without the page.
             waitFor("the picture to turn", { page.received() }) { page.isWide() == wide }
         }
 
@@ -344,17 +343,12 @@ class HostTest {
                     @android.annotation.SuppressLint("WebViewClientOnReceivedSslError") // As the user does who knows the fingerprint.
                     override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler, error: SslError?) = handler.proceed()
                 }
-                showIn(activity)
+                activity.addContentView(this, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 loadUrl("https://${TestVpn.V4}:$PORT/")
             }
         }
         waitFor("the page") { view.js("document.readyState") == "\"complete\"" }
         return view
-    }
-
-    private fun WebView.showIn(activity: HostActivity) {
-        (parent as? ViewGroup)?.removeView(this)
-        activity.addContentView(this, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
     private fun WebView.isWide() = js("video.videoWidth > video.videoHeight", "const video = document.querySelector('video');") == "true"

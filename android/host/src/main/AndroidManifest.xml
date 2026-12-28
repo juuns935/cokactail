@@ -20,6 +20,7 @@
         android:theme="@style/Host">
         <activity
             android:name=".HostActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">

@@ -83,8 +83,8 @@ internal class VideoEncoder(
 
     override fun close() {
         closed = true
+        surface.release() // First: this waits until the last picture is drawn, which needs the encoder.
         codec.release()
-        surface.release()
     }
 
     private inner class Output : MediaCodec.Callback() {
