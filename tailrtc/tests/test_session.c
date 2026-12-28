@@ -515,7 +515,7 @@ static void run_tailscale_interface_binding_scenario(void)
     CHECK(tailrtc_bind_to_tailscale_interface(rtc, garbage, 1) == -3);
     CHECK(tailrtc_bind_to_tailscale_interface(rtc, mixed, 2) == -3);
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
     CHECK(tailrtc_bind_to_tailscale_interface(rtc, absent, 2) == -3);
 #elif defined(_WIN32)
     CHECK(tailrtc_bind_to_tailscale_interface(rtc, absent, 2) == -4);

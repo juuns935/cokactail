@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(h0 C)
+add_subdirectory(../../../tailrtc tailrtc)
+foreach(t h0_net h0_peer)
+    add_executable(${t} ${t}.c)
+    target_compile_options(${t} PRIVATE -Wall -Wextra -Werror)
+endforeach()
+target_link_libraries(h0_peer PRIVATE tailrtc)
