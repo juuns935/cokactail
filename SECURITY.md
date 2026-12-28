@@ -39,6 +39,18 @@ The host keeps a record of who reached it and when, so that sign-in attempts you
 
 Everything above describes the macOS host. The Linux host of upstream TailRemote is not part of this project.
 
+### Android
+
+The [Android host](android/host/README.md) shows the screen and takes no input, clipboard or files. The remote password, the limits on wrong passwords and the session tokens are the same code as on macOS. What differs:
+
+- **It serves HTTPS itself**, on TCP 7443, as the Tailscale app for Android cannot do it for another app. The web service and the media socket are both tied to the network interface of Tailscale (`SO_BINDTODEVICE`), so Android's kernel gives them nothing that arrives on Wi-Fi, mobile data or another VPN. If that fails, or while Tailscale is off, nothing listens. An interface counts as Tailscale's only if it also has an address of Tailscale's own IPv6 range. Requests whose source is not a Tailscale address are refused as well.
+- **Which address it is opened under is checked**: a request has to name the device's own Tailscale IP address or one that you entered in the app, and an action has to come from a page of that same address. A proxy cannot name the other device's address: `X-Forwarded-For` is ignored.
+- **Its certificate is its own.** The key is made in the Android Keystore and cannot be read out, not even by the app. No authority vouches for it, so a browser warns; compare the fingerprint with the one in the app before you enter the password.
+- **Nothing without a password but the page itself**: the routes for peer discovery, reverse control and relayed wake do not exist there.
+- **What runs**: nothing until you start it on the device, and Android asks then. While it runs there is a note that names the address of the viewer and has a button to stop. With `appops set … PROJECT_MEDIA allow` Android no longer asks, and the screen stays shared while the device is locked: whoever has the remote password can then see the lock screen and what appears on it.
+- **Input is not read**: what a viewer sends on the input channel is dropped in the native code, unless it asks for a new picture.
+- **Access log**: in the app's private storage, shown under *Who connected*. It has the same entries, without the names of devices. At about 1 MB it is set aside, and the one set aside before is deleted. Removing the app removes both.
+
 ### Windows
 
 The Windows host has the same remote password, limits on wrong passwords, session tokens, Tailscale-only access and access log. `windows/tests/test_password_gate.cpp` asks for the API routes the way another device would, without the password, and no package is made unless every one refuses, apart from the three named above that need none. What differs:

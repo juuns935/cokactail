@@ -2,7 +2,8 @@
 
 Controls a computer that runs a CokacRemote host from an Android tablet. The app shows the web
 viewer that the host itself serves, so it follows the host's version, and adds what a browser
-tab cannot do on a tablet.
+tab cannot do on a tablet. The other way round, to see the screen of a tablet from elsewhere, there is the
+[host app](host/README.md).
 
 | | Browser on the tablet | This app |
 |---|---|---|
@@ -70,7 +71,7 @@ shortcuts go to the host.
 
 ## Build
 
-The app has no native code, so it needs no NDK. With JDK 17 or 21 and the Android SDK:
+The viewer has no native code; the [host app](host/README.md) beside it does. With JDK 17 or 21 and the Android SDK:
 
 ```sh
 cd android
@@ -80,8 +81,8 @@ cd android
 node --test viewer/src/test/js/*.test.mjs           # the script put into the page
 ```
 
-The *Android Viewer* workflow does the same for each pull request, on tablet emulators with Android
-16, 16 QPR2 and 17, and keeps the debug APK with its run.
+The *Android Apps* workflow does the same for each pull request, on tablet emulators with Android
+16, 16 QPR2 and 17, and keeps the debug APKs with its run.
 
 The app targets Android 17 without asking for its local network permission, because a host is reached
 over Tailscale only.
