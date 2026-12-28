@@ -3,6 +3,8 @@ package cokacremote.viewer
 import android.content.res.AssetManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import cokacremote.host.issue
+import cokacremote.host.makeAuthority
 import java.io.Closeable
 import java.io.IOException
 import java.net.InetAddress
@@ -10,9 +12,11 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
 import javax.security.auth.x500.X500Principal
 import kotlin.concurrent.thread
 
@@ -21,10 +25,11 @@ import kotlin.concurrent.thread
  * in only over https; for that the hosts share a certificate, which nobody trusts.
  */
 class TestHost(private val assets: AssetManager, https: Boolean = false) : Closeable {
-    private val server = InetAddress.getByName("127.0.0.1").let {
-        if (https) certified.serverSocketFactory.createServerSocket(0, 50, it) else ServerSocket(0, 50, it)
-    }
+    private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val url = "${if (https) "https" else "http"}://localhost:${server.localPort}/"
+
+    /** Whose certificate it shows, if any. */
+    @Volatile var tls: SSLContext? = if (https) certified else null
 
     /** The answer to /api/status: a host that waits for its password, or a signed-in one. */
     @Volatile var platform: String? = null
@@ -43,12 +48,17 @@ class TestHost(private val assets: AssetManager, https: Boolean = false) : Close
         thread(isDaemon = true) {
             while (!server.isClosed) {
                 val socket = try { server.accept() } catch (_: IOException) { return@thread }
-                thread(isDaemon = true) { try { socket.use(::answer) } catch (_: IOException) { } }
+                thread(isDaemon = true) { try { secured(socket).use(::answer) } catch (_: IOException) { } }
             }
         }
     }
 
     override fun close() = server.close()
+
+    private fun secured(socket: Socket): Socket {
+        val sockets = tls?.socketFactory ?: return socket
+        return (sockets.createSocket(socket, "localhost", socket.port, true) as SSLSocket).apply { useClientMode = false }
+    }
 
     private fun answer(socket: Socket) {
         // One character for each byte: a body is as long as its header says, in bytes.
@@ -99,7 +109,7 @@ class TestHost(private val assets: AssetManager, https: Boolean = false) : Close
         private val SESSION = "ab".repeat(32)
 
         /** Made once: a new key takes the place of the one that a host still uses. */
-        private val certified: SSLContext by lazy {
+        val certified: SSLContext by lazy {
             KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
                 initialize(
                     KeyGenParameterSpec.Builder("test host", KeyProperties.PURPOSE_SIGN)
@@ -119,4 +129,26 @@ class TestHost(private val assets: AssetManager, https: Boolean = false) : Close
             "svg" to "image/svg+xml", "json" to "application/json", "webmanifest" to "application/manifest+json",
         )
     }
+}
+
+/** An authority as CokacRemote Host makes it for itself. */
+class TestAuthority {
+    private val signer = newPair()
+    private val server = newPair()
+
+    /** The root, which has the fingerprint, comes last. */
+    val chain = makeAuthority(listOf("localhost", "127.0.0.1"), newPair(), signer.public, Instant.now())
+
+    /** A certificate from it, another one each time, as after a renewal. */
+    fun tls(name: String = "localhost"): SSLContext {
+        val certificate = issue(listOf(name), server.public, chain[0], signer.private, Instant.now())
+        val keys = KeyStore.getInstance("PKCS12").apply {
+            load(null)
+            setKeyEntry("server", server.private, CharArray(0), (listOf(certificate) + chain).toTypedArray())
+        }
+        val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keys, CharArray(0)) }
+        return SSLContext.getInstance("TLS").apply { init(managers.keyManagers, null, null) }
+    }
+
+    private fun newPair() = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
 }

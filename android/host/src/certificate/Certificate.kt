@@ -47,8 +47,8 @@ internal fun makeAuthority(names: List<String>, root: KeyPair, issuer: PublicKey
     val (hosts, addresses) = names.partition { !IPV4.matches(it) }
     // The user finds it by this name among the others on a device, also next to an older one.
     val name = "CokacRemote ${(hosts + addresses)[0].let { if (it in hosts) it.substringBefore('.') else it }.take(30)} ${DAY.format(now)}"
-    // Where one kind of name is not mentioned, all of that kind are allowed. Nobody has a name in "invalid".
-    val allowed = der(0xA0, *(hosts.ifEmpty { listOf("invalid") } + addresses).map(::subtree).toTypedArray())
+    // Where one kind of name is not mentioned, all of that kind are allowed. Nobody has either of these.
+    val allowed = der(0xA0, *(hosts.ifEmpty { listOf("invalid") } + addresses.ifEmpty { listOf("0.0.0.0") }).map(::subtree).toTypedArray())
     val from = now.minus(EARLIER)
     fun authority(subject: String, public: PublicKey, below: Int) = sign(
         root.private, root.public, commonName(name), commonName(subject), public, from, from.plus(AUTHORITY_LIFE),

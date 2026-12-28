@@ -9,6 +9,8 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLDecoder
+import java.security.cert.X509Certificate
+import javax.net.ssl.HttpsURLConnection
 import kotlin.concurrent.thread
 
 /** The name the host gives the file. It is only a name: a path in it is dropped. */
@@ -26,7 +28,7 @@ internal fun downloadName(contentDisposition: String?): String {
  * the system's DownloadManager.
  */
 // ponytail: runs only while the app does; a foreground service if large files get cut off.
-internal fun saveDownload(context: Context, url: String, contentDisposition: String?) {
+internal fun saveDownload(context: Context, url: String, contentDisposition: String?, authority: List<X509Certificate>?) {
     val app = context.applicationContext
     val name = downloadName(contentDisposition)
     val cookie = CookieManager.getInstance().getCookie(url)
@@ -36,7 +38,7 @@ internal fun saveDownload(context: Context, url: String, contentDisposition: Str
     say(R.string.download_started)
     thread {
         try {
-            download(app, url, cookie, name)
+            download(app, url, cookie, name, authority)
             say(R.string.download_done)
         } catch (_: Exception) {
             // Not only IOException: the media store throws others, for one when it runs out
@@ -46,8 +48,9 @@ internal fun saveDownload(context: Context, url: String, contentDisposition: Str
     }
 }
 
-private fun download(context: Context, url: String, cookie: String?, name: String) {
+private fun download(context: Context, url: String, cookie: String?, name: String, authority: List<X509Certificate>?) {
     val connection = URI(url).toURL().openConnection() as HttpURLConnection
+    if (authority != null) (connection as HttpsURLConnection).sslSocketFactory = socketsFor(authority)
     connection.instanceFollowRedirects = false
     connection.connectTimeout = 15_000
     connection.readTimeout = 30_000

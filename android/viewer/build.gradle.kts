@@ -24,6 +24,9 @@ android {
     // The tests open the repository's own web viewer, so a change there that breaks this
     // app fails here.
     sourceSets["androidTest"].assets.directories += "../../web"
+
+    // They also connect to hosts with the certificates that the host app makes.
+    for (tests in listOf("test", "androidTest")) sourceSets[tests].kotlin.directories += "../host/src/certificate"
 }
 
 dependencies {

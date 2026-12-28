@@ -64,12 +64,14 @@ class CertificateTest {
             for (all in listOf(listOf(other), names + other)) assertTrue("$all", "INVALID_NAME" in refusal(issue(all)).orEmpty())
     }
 
-    @Test fun `without a name of its own it vouches for no name at all`() {
-        val alone = makeAuthority(names.take(1), pair(), signer.public, now)
-        fun refusal(vararg names: String) = refusal(issue(names.toList(), server.public, alone[0], signer.private, now), chain = alone)
-        assertNull(refusal("100.101.102.103"))
-        assertTrue("INVALID_NAME" in refusal("tablet.tailnet.ts.net").orEmpty())
-        assertTrue("INVALID_NAME" in refusal("100.101.102.103", "example.com").orEmpty())
+    @Test fun `without a name it vouches for no name at all and without an address for no address`() {
+        for ((own, other) in listOf(names, names.reversed())) {
+            val alone = makeAuthority(listOf(own), pair(), signer.public, now)
+            fun refusal(vararg names: String) = refusal(issue(names.toList(), server.public, alone[0], signer.private, now), chain = alone)
+            assertNull(refusal(own))
+            assertTrue("INVALID_NAME" in refusal(other).orEmpty())
+            assertTrue("INVALID_NAME" in refusal(own, other).orEmpty())
+        }
     }
 
     @Test fun `both authorities say what they are for`() {

@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
+import android.net.http.SslCertificate
 import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
@@ -25,6 +26,8 @@ import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
+import java.net.URI
+import java.time.Instant
 import java.util.Locale
 
 internal data class Key(val code: Int, val scanCode: Int)
@@ -73,6 +76,9 @@ internal class HostPage(
         /** The remote screen came to the front, or left it for the sign-in or an error. */
         fun onRemoteShown(shown: Boolean)
         fun onFailed(reason: String)
+
+        /** Neither Android nor what the user accepted vouches for the host. It got nothing. */
+        fun onUnknownHost()
         fun onCrashed()
 
         /** The page wants the password: [answer] with the saved one, or with null to have it typed. */
@@ -84,6 +90,8 @@ internal class HostPage(
     }
 
     private val origin = originOf(url)
+    private val hosts = KnownHosts(context)
+    private val authority = hosts.authority(origin)
     private val keepsPassword = savePassword && origin.startsWith("https://")
     private val clipboard = context.getSystemService(ClipboardManager::class.java)
     private var remote = false
@@ -114,14 +122,32 @@ internal class HostPage(
         if (desktop) settings.userAgentString = desktopUserAgent(settings.userAgentString)
         webViewClient = Client()
         setDownloadListener { link, _, contentDisposition, _, _ ->
-            if (originOf(link) == origin) saveDownload(context, link, contentDisposition)
+            if (originOf(link) == origin) saveDownload(context, link, contentDisposition, authority)
         }
         WebViewCompat.addWebMessageListener(this, "cokacAndroid", setOf(origin)) { _, message, _, isMainFrame, reply ->
-            if (isMainFrame) onMessage(JSONObject(message.data.orEmpty()), reply)
+            if (isMainFrame && isFromTheHost()) onMessage(JSONObject(message.data.orEmpty()), reply)
         }
         val script = context.assets.open("bridge.js").bufferedReader().use { it.readText() }
         WebViewCompat.addDocumentStartJavaScript(this, "($script)($desktop, $keepsPassword)", setOf(origin))
+        clearSslPreferences() // WebView would let pass by itself what passed before.
         loadUrl(url)
+    }
+
+    private fun isAccepted(shown: SslCertificate?): Boolean {
+        val certificate = shown?.x509Certificate ?: return false
+        return authority != null && vouches(authority, certificate, URI(url).host, Instant.now())
+    }
+
+    /**
+     * WebView opens a page without a word if Android verifies its certificate. That is as it should
+     * be, except for a host that the user knows by authorities of its own.
+     */
+    private fun isFromTheHost(): Boolean {
+        if (authority == null) {
+            if (origin.startsWith("https://")) hosts.rememberVerified(origin)
+            return true
+        }
+        return isAccepted(certificate).also { if (!it) listener?.onUnknownHost() }
     }
 
     private fun onMessage(message: JSONObject, reply: JavaScriptReplyProxy) {
@@ -222,8 +248,10 @@ internal class HostPage(
         }
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            val ofHost = originOf(error.url) == origin
+            if (ofHost && isAccepted(error.certificate)) return handler.proceed()
             handler.cancel()
-            if (originOf(error.url) == origin) listener?.onFailed(context.getString(R.string.error_certificate))
+            if (ofHost) listener?.onUnknownHost()
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {

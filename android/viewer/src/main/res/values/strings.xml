@@ -24,6 +24,11 @@
     <string name="error_webview">Android System WebView on this tablet is too old. Update it and try again.</string>
     <string name="error_unreachable">Could not open the host. Check that Tailscale is on here and that the host is running.\n(%1$s)</string>
     <string name="error_certificate">The certificate of the host could not be verified</string>
+    <string name="error_certificate_changed">Blocked: this host shows another certificate than the one you accepted, or one that is not valid now. Somebody else may be answering at its address. Only if you made a new certificate on the host yourself, forget the accepted certificates below, connect again and compare the fingerprint.</string>
+    <string name="certificate_question">%1$s vouches for itself, with a certificate of its own. Android cannot tell whether it is your device. Open CokacRemote Host there and compare the whole fingerprint:\n\n%2$s\n\nIf it is not the same, somebody else is answering. Then do not connect.</string>
+    <string name="certificate_same">The same, connect</string>
+    <string name="certificate_differs">Do not connect</string>
+    <string name="forget_certificates">Forget the accepted certificates</string>
     <string name="error_crashed">The page stopped twice in a row. Connect again to retry.</string>
     <string name="page_reopened">Android closed the page, most often because memory ran short. It was opened again.</string>
 

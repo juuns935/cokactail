@@ -26,13 +26,18 @@ import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import java.net.URI
+import java.security.cert.X509Certificate
+import java.time.Instant
 import javax.crypto.Cipher
+import kotlin.concurrent.thread
 
 /** Asks for the host's address, then shows the host's page full screen. */
 class MainActivity : Activity(), HostPage.Listener {
     internal var page: HostPage? = null
         private set
     internal var leaveDialog: AlertDialog? = null
+        private set
+    internal var certificateDialog: AlertDialog? = null
         private set
 
     private var pageUrl = ""
@@ -51,7 +56,9 @@ class MainActivity : Activity(), HostPage.Listener {
     private val layoutChoice by lazy { findViewById<RadioGroup>(R.id.layout_choice) }
     private val captureKeys by lazy { findViewById<CheckBox>(R.id.capture_keys) }
     private val savePassword by lazy { findViewById<CheckBox>(R.id.save_password) }
+    private val forgetCertificates by lazy { findViewById<Button>(R.id.forget_certificates) }
     private val passwords by lazy { SavedPasswords(this) }
+    private val knownHosts by lazy { KnownHosts(this) }
 
     /** A stray back gesture must not end the session. */
     private val askToLeave = OnBackInvokedCallback {
@@ -71,6 +78,12 @@ class MainActivity : Activity(), HostPage.Listener {
         address.setOnEditorActionListener { _, _, _ -> submit(); true }
         findViewById<Button>(R.id.connect).setOnClickListener { submit() }
         showHosts()
+        offerToForget(knownHosts.hasAccepted())
+        forgetCertificates.setOnClickListener {
+            knownHosts.clear()
+            offerToForget(false)
+            say("")
+        }
 
         layoutChoice.check(LAYOUTS[preferences.getInt("layout", 0).coerceIn(LAYOUTS.indices)])
         captureKeys.isChecked = preferences.getBoolean("captureKeys", true)
@@ -126,6 +139,7 @@ class MainActivity : Activity(), HostPage.Listener {
 
     override fun onDestroy() {
         page?.close()
+        certificateDialog?.dismiss()
         super.onDestroy()
     }
 
@@ -143,6 +157,7 @@ class MainActivity : Activity(), HostPage.Listener {
             .putBoolean("captureKeys", captureKeys.isChecked)
             .apply()
         passwords.keepOnly(hosts().map(::originOf))
+        knownHosts.keepOnly(hosts().map(::originOf))
         showHosts()
         connect(url, wantsDesktop())
     }
@@ -211,6 +226,41 @@ class MainActivity : Activity(), HostPage.Listener {
     }
 
     override fun onFailed(reason: String) = disconnect(getString(R.string.error_unreachable, reason))
+
+    override fun onUnknownHost() {
+        val url = pageUrl
+        val origin = originOf(url)
+        if (knownHosts.authority(origin) != null) {
+            disconnect(getString(R.string.error_certificate_changed))
+            return offerToForget(true)
+        }
+        disconnect(getString(R.string.error_unreachable, getString(R.string.error_certificate)))
+        if (knownHosts.wasVerified(origin)) return offerToForget(true)
+        thread(name = "certificates") {
+            val uri = URI(url)
+            val shown = runCatching { certificatesOf(uri.host, if (uri.port < 0) 443 else uri.port) }.getOrDefault(emptyList())
+            val authority = authorityOf(shown, uri.host, Instant.now()) ?: return@thread
+            runOnUiThread { if (!isDestroyed && page == null && pageUrl == url) askAbout(url, authority) }
+        }
+    }
+
+    /** Only the user can tell whether the host that vouches for itself is theirs. */
+    private fun askAbout(url: String, authority: List<X509Certificate>) {
+        certificateDialog?.dismiss()
+        certificateDialog = AlertDialog.Builder(this)
+            .setMessage(getString(R.string.certificate_question, URI(url).host, fingerprint(authority.last())))
+            .setPositiveButton(R.string.certificate_same) { _, _ ->
+                knownHosts.accept(originOf(url), authority)
+                offerToForget(true)
+                connect(url, pageDesktop)
+            }
+            .setNegativeButton(R.string.certificate_differs, null)
+            .show()
+    }
+
+    private fun offerToForget(offered: Boolean) {
+        forgetCertificates.visibility = if (offered) View.VISIBLE else View.GONE
+    }
 
     override fun onCrashed() {
         val now = SystemClock.elapsedRealtime()

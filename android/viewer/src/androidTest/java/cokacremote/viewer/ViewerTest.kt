@@ -72,6 +72,7 @@ class ViewerTest {
         scenario.close()
         host.close()
         secureHosts.forEach(TestHost::close)
+        KnownHosts(app).clear()
     }
 
     private fun <T> onActivity(run: (MainActivity) -> T): T {
@@ -755,8 +756,12 @@ class ViewerTest {
     }
 
     @Test fun aFileOfTheHostIsSavedWithItsName() {
-        deleteTestFiles()
         openKeyPage("macos")
+        downloadTestFile()
+    }
+
+    private fun downloadTestFile() {
+        deleteTestFiles()
         js("document.getElementById('download').click()")
         var saved: Pair<String, String>? = null
         waitUntil("the file is in Downloads") {
@@ -798,6 +803,152 @@ class ViewerTest {
     private val downloads = MediaStore.Downloads.EXTERNAL_CONTENT_URI
 
     private fun deleteTestFiles() = app.contentResolver.delete(downloads, TEST_FILES, null)
+
+    // Hosts that vouch for themselves, as CokacRemote Host does
+
+    private val authority by lazy { TestAuthority() }
+    private val ownHost by lazy { newOwnHost() }
+
+    private fun newOwnHost() = TestHost(instrumentation.context.assets, https = true).also { it.tls = authority.tls(); secureHosts += it }
+
+    private fun connectTo(host: TestHost, path: String = "") = onActivity { it.connect(host.url + path, desktop = true) }
+
+    private fun waitForSignIn() = waitForPage("document.getElementById('passwordForm')?.hidden === false")
+
+    private fun question(): String? = onActivity { activity ->
+        activity.certificateDialog?.takeIf { it.isShowing }?.findViewById<TextView>(android.R.id.message)?.text?.toString()
+    }
+
+    private fun waitForQuestion(authority: TestAuthority) {
+        waitUntil("the app asks about the host") { question() != null }
+        assertTrue(question()!!, cokacremote.host.fingerprint(authority.chain.last()) in question()!!)
+        assertNull("nothing is open before the answer", onActivity { it.page })
+    }
+
+    private fun answer(button: Int) = onActivity { it.certificateDialog!!.getButton(button).performClick() }
+
+    private fun acceptOwnHost() {
+        connectTo(ownHost)
+        waitForQuestion(authority)
+        answer(DialogInterface.BUTTON_POSITIVE)
+        waitForSignIn()
+    }
+
+    /** Connects in vain, and without a question. */
+    private fun assertRefused(host: TestHost, reason: String) {
+        connectTo(host)
+        waitUntil("the host is refused") { onActivity { it.page } == null }
+        val end = SystemClock.uptimeMillis() + 2_000
+        while (SystemClock.uptimeMillis() < end) assertNull(question())
+        onActivity {
+            assertEquals(reason, it.findViewById<TextView>(R.id.message).text.toString())
+            assertEquals(View.VISIBLE, it.findViewById<View>(R.id.form).visibility)
+        }
+    }
+
+    private fun forgetCertificates() = onActivity {
+        val button = it.findViewById<View>(R.id.forget_certificates)
+        assertEquals(View.VISIBLE, button.visibility)
+        button.performClick()
+        assertEquals(View.GONE, button.visibility)
+    }
+
+    private val changed get() = app.getString(R.string.error_certificate_changed)
+    private val unverified get() = app.getString(R.string.error_unreachable, app.getString(R.string.error_certificate))
+
+    @Test fun aHostOfTheUsersOwnIsOpenedOnceTheyHaveComparedItsFingerprint() {
+        acceptOwnHost()
+        js("document.getElementById('passwordInput').value = '${ownHost.password}'")
+        js("document.getElementById('passwordForm').requestSubmit()")
+        waitUntil("the password arrived") { ownHost.signIns.toList() == listOf(ownHost.password) }
+
+        connectTo(ownHost)
+        waitForSignIn()
+        ownHost.tls = authority.tls()
+        connectTo(ownHost)
+        waitForSignIn()
+        assertNull("not even after the certificate was renewed", question())
+
+        connectTo(newOwnHost())
+        waitForQuestion(authority) // It was accepted for one address alone.
+    }
+
+    @Test fun aHostTheUserDoesNotRecogniseStaysClosed() {
+        connectTo(ownHost)
+        waitForQuestion(authority)
+        answer(DialogInterface.BUTTON_NEGATIVE)
+        onActivity {
+            assertNull(it.page)
+            assertEquals(unverified, it.findViewById<TextView>(R.id.message).text.toString())
+            assertFalse(KnownHosts(it).hasAccepted())
+        }
+        connectTo(ownHost)
+        waitForQuestion(authority)
+    }
+
+    @Test fun anAcceptedHostCannotShowAnotherCertificate() {
+        acceptOwnHost()
+        val other = TestAuthority()
+        for (tls in listOf(other.tls(), authority.tls("127.0.0.1"), TestHost.certified)) {
+            ownHost.tls = tls
+            assertRefused(ownHost, changed)
+        }
+        ownHost.tls = authority.tls()
+        connectTo(ownHost)
+        waitForSignIn()
+
+        ownHost.tls = other.tls()
+        assertRefused(ownHost, changed)
+        forgetCertificates()
+        connectTo(ownHost)
+        waitForQuestion(other)
+    }
+
+    // WebView does not tell the app when it lets a page pass, as with a certificate that Android verifies.
+    @Test fun anAcceptedHostCannotShowACertificateThatPassesWithoutTheApp() {
+        onActivity { KnownHosts(it).accept(originOf(secureHost.url), authority.chain) }
+        openSecure(secureHost.url)
+        waitUntil("the page is closed") { onActivity { it.page } == null }
+        onActivity { assertEquals(changed, it.findViewById<TextView>(R.id.message).text.toString()) }
+    }
+
+    @Test fun aHostWhoseCertificatePassedIsNeverAskedAbout() {
+        openSignIn(ownHost)
+        waitUntil("the app remembers it") { KnownHosts(app).wasVerified(originOf(ownHost.url)) }
+        assertRefused(ownHost, unverified)
+        forgetCertificates()
+        connectTo(ownHost)
+        waitForQuestion(authority)
+    }
+
+    @Test fun aCertificateThatVouchesForItselfAloneIsRefusedWithoutAQuestion() = assertRefused(secureHost, unverified)
+
+    @Test fun aSavedPasswordIsNotForAnotherCertificate() = withScreenLock {
+        savingIsOn(true)
+        acceptOwnHost()
+        js("document.getElementById('passwordInput').value = '${ownHost.password}'")
+        js("document.getElementById('passwordForm').requestSubmit()")
+        confirmWithPin()
+        waitUntil("the password is saved") { hasPassword(ownHost) }
+
+        ownHost.tls = TestAuthority().tls()
+        assertRefused(ownHost, changed)
+        assertNotAskedToConfirm("the host is not the one the password is for")
+        assertEquals(1, ownHost.signIns.size)
+
+        ownHost.tls = authority.tls()
+        connectTo(ownHost)
+        confirmWithPin()
+        waitUntil("the saved password arrived") { ownHost.signIns.toList() == List(2) { ownHost.password } }
+    }
+
+    @Test fun aFileOfAnAcceptedHostIsSaved() {
+        onActivity { KnownHosts(it).accept(originOf(ownHost.url), authority.chain) }
+        ownHost.platform = "android"
+        connectTo(ownHost, "keys.html")
+        waitForPage("window.ready === true")
+        downloadTestFile()
+    }
 
     // The app around the page
 
