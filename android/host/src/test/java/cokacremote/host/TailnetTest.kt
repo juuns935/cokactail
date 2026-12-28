@@ -37,7 +37,14 @@ class TailnetTest {
         assertEquals("https://mac.tailnet.ts.net:8443", webOrigin("https://mac.tailnet.ts.net:8443/display/1"))
         assertEquals("https://mac.tailnet.ts.net", webOrigin("mac.tailnet.ts.net:443"))
         assertEquals("https://100.101.102.103:7443", webOrigin("100.101.102.103"))
-        for (wrong in listOf("", "http://mac.tailnet.ts.net", "a b", "https://", "https://user@mac.tailnet.ts.net", "*"))
+        for (wrong in listOf("", "http://mac.tailnet.ts.net", "a b", "https://", "https://user@mac.tailnet.ts.net", "*", "[fd7a:115c:a1e0::1]"))
             assertNull(wrong, webOrigin(wrong))
+    }
+
+    @Test fun `a certificate names the host alone`() {
+        assertEquals("tablet.tailnet.ts.net", hostOf("https://tablet.tailnet.ts.net:7443"))
+        assertEquals("tablet.tailnet.ts.net", hostOf("https://tablet.tailnet.ts.net"))
+        assertEquals("tablet.tailnet.ts.net", hostOf(webOrigin("tablet.tailnet.ts.net.")!!))
+        assertEquals("100.101.102.103", hostOf("https://100.101.102.103:7443"))
     }
 }

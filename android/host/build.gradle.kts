@@ -40,6 +40,9 @@ android {
 
     // The page is the repository's own web viewer.
     sourceSets["main"].assets.directories += "../../web"
+
+    // On its own because the tests of the viewer app make certificates with it too.
+    sourceSets["main"].kotlin.directories += "src/certificate"
 }
 
 dependencies {

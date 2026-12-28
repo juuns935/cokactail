@@ -1,11 +1,17 @@
 package cokacremote.host
 
+import android.app.Instrumentation
 import android.app.NotificationManager
 import android.app.UiAutomation
 import android.content.Intent
+import android.net.Uri
 import android.net.http.SslError
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.provider.OpenableColumns
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.SslErrorHandler
@@ -35,12 +41,20 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
-import java.security.MessageDigest
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.time.Duration
+import java.time.Instant
+import java.util.Date
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLSocket
+import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
 /**
@@ -59,6 +73,7 @@ class HostTest {
             password = hash
             origins = listOf("https://$NAME:$PORT")
         }
+        Identity.forget()
         vpn()
     }
 
@@ -172,24 +187,119 @@ class HostTest {
         assertEquals("the address and the origin agree", 400, ask("POST", "/api/offer", session, body = "{}").status)
     }
 
-    @Test fun theCertificateIsForTheAddressesAndKeepsItsKey() {
-        start()
-        val first = certificate()
-        assertEquals(setOf(TestVpn.V4, NAME), first.subjectAlternativeNames.map { it[1] }.toSet())
-        assertEquals(first, certificate())
-        HostSettings(context).origins = listOf("https://$NAME:$PORT", "https://mac.tailnet.ts.net:8443")
-        val second = certificate()
-        assertTrue("mac.tailnet.ts.net" in second.subjectAlternativeNames.map { it[1] })
-        assertNotEquals(first, second)
-        assertEquals(first.publicKey, second.publicKey)
+    // The certificate
 
-        // What the app shows is what the browser got.
-        val print = MessageDigest.getInstance("SHA-256").digest(second.encoded).joinToString(":") { "%02X".format(it) }
-        waitFor("the new fingerprint in the app") {
-            var shown = ""
-            open().onActivity { shown = it.findViewById<TextView>(R.id.fingerprint).text.toString() }
-            print in shown
+    @Test fun whoeverInstalledTheCertificateTrustsTheHostEveryYearAgain() {
+        start()
+        val root = installed()
+        val first = trusted(root, TestVpn.V4, NAME)
+        assertEquals("one certificate for all who connect", first, trusted(root))
+        assertEquals(listOf(first, Identity.root), shown().run { listOf(first(), last()) })
+
+        val nextYear = Instant.now().plus(Duration.ofDays(370))
+        Identity.tls(listOf(TestVpn.V4, NAME), nextYear)
+        val renewed = keys.getCertificate("host") as X509Certificate
+        assertNotEquals(first, renewed)
+        renewed.checkValidity(Date.from(nextYear))
+        renewed.verify(shown()[1].publicKey)
+        assertEquals(first.publicKey, renewed.publicKey)
+        assertEquals("nothing to install again", root, installed())
+        trusted(root, TestVpn.V4, NAME)
+    }
+
+    @Test fun noKeyCanBeTakenOutAndNoneIsLeftToVouchForOthers() {
+        start()
+        assertEquals(setOf("host", "authority"), keys.aliases().toList().toSet())
+        for (alias in keys.aliases()) assertNull(alias, keys.getKey(alias, null).encoded)
+        val issuer = shown()[1]
+        assertTrue("2.5.29.30" in issuer.criticalExtensionOIDs)
+        assertEquals("signs no other authority", 0, issuer.basicConstraints)
+    }
+
+    @Test fun theUserIsToldBeforeAnAddressEndsTheCertificate() {
+        start()
+        val root = installed()
+        fun save(typed: String): String {
+            open().onActivity {
+                it.findViewById<TextView>(R.id.addresses).text = typed
+                it.findViewById<Button>(R.id.save).performClick()
+            }
+            waitFor("the question") { text("android:id/message") != null }
+            return text("android:id/message")!!
         }
+        assertEquals(context.getString(R.string.certificate_goes, OTHER), save("$NAME\n$OTHER"))
+        assertTrue(press("android:id/button2")) // Cancel
+        waitFor("the form") { text("android:id/message") == null }
+        assertEquals(listOf("https://$NAME:$PORT"), HostSettings(context).origins)
+        assertEquals(root, installed())
+
+        assertEquals(context.getString(R.string.certificate_stays), save(""))
+        assertTrue(press("android:id/button1"))
+        waitFor("the change") { HostSettings(context).origins.isEmpty() }
+        assertEquals(root, installed())
+        assertEquals(listOf(TestVpn.V4), names(trusted(root, TestVpn.V4)))
+
+        assertEquals(context.getString(R.string.certificate_goes, OTHER), save("$NAME\n$OTHER"))
+        assertTrue(press("android:id/button1"))
+        waitFor("another certificate") { Identity.root != null && Identity.root != root }
+        assertNotEquals(root, installed())
+        trusted(installed(), TestVpn.V4, NAME, OTHER)
+        assertTrue("the old one is worth nothing now", runCatching { trusted(root) }.exceptionOrNull() is SSLHandshakeException)
+    }
+
+    @Test fun anAddressTheCertificateIsNotForLeavesTheOthersAlone() {
+        start()
+        val root = installed()
+        HostSettings(context).origins += "https://$OTHER:$PORT"
+        assertEquals(setOf(TestVpn.V4, NAME), names(trusted(root, TestVpn.V4, NAME)).toSet())
+        assertEquals("only the user can give it up", root, installed())
+        activity?.close()
+        activity = null
+        open().onActivity {
+            val note = it.findViewById<TextView>(R.id.not_covered)
+            assertEquals(View.VISIBLE, note.visibility)
+            assertEquals(context.getString(R.string.not_covered, OTHER), note.text)
+            assertTrue(fingerprint(root) in it.findViewById<TextView>(R.id.fingerprint).text)
+            it.findViewById<Button>(R.id.new_certificate).performClick()
+        }
+        waitFor("the question") { press("android:id/button1") }
+        waitFor("another certificate") { Identity.root != null && Identity.root != root }
+        trusted(installed(), TestVpn.V4, NAME, OTHER)
+    }
+
+    /** What the app of before left behind: its key, the certificate that vouched for itself, and the settings. */
+    @Test fun anUpdateKeepsTheSettingsAndTheKeyOfTheServer() {
+        KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
+            initialize(
+                KeyGenParameterSpec.Builder("host", KeyProperties.PURPOSE_SIGN)
+                    .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256).build(),
+            )
+            generateKeyPair()
+        }
+        val key = keys.getCertificate("host").publicKey
+        val old = File(context.filesDir, "certificate.der").apply { writeBytes(keys.getCertificate("host").encoded) }
+        val settings = HostSettings(context).run { password to origins }
+
+        start()
+        assertEquals(key, trusted(installed(), TestVpn.V4, NAME).publicKey)
+        assertEquals(settings, HostSettings(context).run { password to origins })
+        assertEquals(200, signIn(PASSWORD).status)
+        assertFalse(old.exists())
+    }
+
+    @Test fun onlyWhoIsSentTheCertificateCanReadIt() {
+        open().onActivity { assertEquals("there is none yet", View.GONE, it.findViewById<View>(R.id.certificate).visibility) }
+        start()
+        installed()
+        val provider = context.packageManager.resolveContentProvider("${context.packageName}.certificate", 0)!!
+        assertFalse(provider.exported)
+        // The shell stands for an app that was not picked.
+        val (out, _, error) = InstrumentationRegistry.getInstrumentation().uiAutomation
+            .executeShellCommandRwe("content read --uri content://${context.packageName}.certificate/CokacRemote.crt")
+            .map { ParcelFileDescriptor.AutoCloseInputStream(it) }
+        val refusal = error.use { String(it.readBytes()) }
+        assertTrue(refusal, "Permission Denial" in refusal)
+        assertEquals(0, out.use { it.readBytes() }.size)
     }
 
     // The screen
@@ -275,10 +385,12 @@ class HostTest {
 
     private fun state() = HostService.running?.state ?: "off"
 
-    private fun press(id: String): Boolean {
-        val root: AccessibilityNodeInfo = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow ?: return false
-        return root.findAccessibilityNodeInfosByViewId(id).firstOrNull { it.isEnabled }?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
-    }
+    private fun find(id: String): AccessibilityNodeInfo? =
+        InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull { it.isEnabled }
+
+    private fun press(id: String): Boolean = find(id)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
+
+    private fun text(id: String): String? = find(id)?.text?.toString()
 
     private fun answers(address: String) = try {
         Socket().use { it.connect(InetSocketAddress(address, PORT), 2000) }
@@ -291,13 +403,51 @@ class HostTest {
         val json get() = JSONObject(text)
     }
 
-    private fun connect(): SSLSocket = (trusting.socketFactory.createSocket() as SSLSocket).apply {
+    private fun connect(trust: SSLContext = trusting): SSLSocket = (trust.socketFactory.createSocket() as SSLSocket).apply {
         soTimeout = 20_000
         connect(InetSocketAddress(TestVpn.V4, PORT), 5000)
         startHandshake()
     }
 
-    private fun certificate() = connect().use { it.session.peerCertificates.single() as X509Certificate }
+    private fun shown() = connect().use { socket -> socket.session.peerCertificates.map { it as X509Certificate } }
+
+    private fun names(certificate: X509Certificate) = certificate.subjectAlternativeNames.map { it[1] }
+
+    /** What the user gets who sends the certificate to another device and installs it there. */
+    private fun installed(): X509Certificate {
+        var sent: Intent? = null
+        val picker = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent) = if (intent.action != Intent.ACTION_CHOOSER) null else {
+                sent = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                Instrumentation.ActivityResult(0, null)
+            }
+        }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.addMonitor(picker)
+        open().onActivity { it.findViewById<Button>(R.id.send_certificate).performClick() }
+        waitFor("the choice of an app") { sent != null }
+        instrumentation.removeMonitor(picker)
+        assertEquals(Intent.ACTION_SEND, sent!!.action)
+        assertTrue(sent!!.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        val file = sent!!.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)!!
+        val bytes = context.contentResolver.openInputStream(file)!!.use { it.readBytes() }
+        context.contentResolver.query(file, null, null, null, null)!!.use {
+            assertTrue(it.moveToFirst())
+            assertEquals("CokacRemote.crt", it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)))
+            assertEquals(bytes.size, it.getInt(it.getColumnIndexOrThrow(OpenableColumns.SIZE)))
+        }
+        return CertificateFactory.getInstance("X.509").generateCertificate(bytes.inputStream()) as X509Certificate
+    }
+
+    /** Connects as a device on which nothing but this is installed, and gives the certificate of the server. */
+    private fun trusted(root: X509Certificate, vararg names: String): X509Certificate {
+        val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null); setCertificateEntry("root", root) }
+        val managers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(store) }.trustManagers
+        return connect(SSLContext.getInstance("TLS").apply { init(null, managers, null) }).use { socket ->
+            for (name in names) assertTrue(name, HttpsURLConnection.getDefaultHostnameVerifier().verify(name, socket.session))
+            socket.session.peerCertificates[0] as X509Certificate
+        }
+    }
 
     private fun ask(
         method: String, path: String, session: String? = null, body: String = "",
@@ -377,8 +527,11 @@ class HostTest {
     companion object {
         private const val PASSWORD = "correct horse battery"
         private const val NAME = "tablet.tailnet.ts.net"
+        private const val OTHER = "other.tailnet.ts.net"
         private const val ABOUT = "JSON.stringify({title: document.getElementById('connectionTitle').textContent, detail: document.getElementById('connectionSub')?.textContent, " +
             "codecs: RTCRtpReceiver.getCapabilities('video').codecs.map((c) => c.mimeType + ' ' + (c.sdpFmtpLine || ''))})"
+
+        private val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
         private val hash by lazy { Native.hashPassword(PASSWORD.toByteArray()) }
 

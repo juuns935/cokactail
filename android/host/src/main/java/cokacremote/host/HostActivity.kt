@@ -2,6 +2,7 @@ package cokacremote.host
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
@@ -11,6 +12,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
+import java.text.DateFormat
 import kotlin.concurrent.thread
 
 private const val ASK_SCREEN = 1
@@ -36,6 +38,10 @@ class HostActivity : Activity() {
         log = findViewById(R.id.log)
         if (state == null) addresses.setText(settings.origins.joinToString("\n"))
         findViewById<Button>(R.id.save).setOnClickListener { save() }
+        findViewById<Button>(R.id.send_certificate).setOnClickListener { CertificateFile.send(this) }
+        findViewById<Button>(R.id.new_certificate).setOnClickListener {
+            ask(getString(R.string.new_certificate_question), R.string.new_certificate) { forgetCertificate() }
+        }
         toggle.setOnClickListener { if (HostService.running == null) start() else stopService(Intent(this, HostService::class.java)) }
         findViewById<Button>(R.id.show_log).setOnClickListener {
             log.visibility = if (log.visibility == View.VISIBLE) View.GONE else View.VISIBLE
@@ -58,10 +64,16 @@ class HostActivity : Activity() {
     private fun show() {
         val host = HostService.running
         findViewById<TextView>(R.id.state).text = host?.state ?: getString(R.string.state_off)
-        findViewById<TextView>(R.id.fingerprint).run {
-            val print = host?.fingerprint
-            text = print?.let { getString(R.string.fingerprint, it) }
-            visibility = if (print == null) View.GONE else View.VISIBLE
+        val root = Identity.root
+        findViewById<View>(R.id.certificate).visibility = if (root == null) View.GONE else View.VISIBLE
+        if (root != null) {
+            val until = DateFormat.getDateInstance().format(root.notAfter)
+            findViewById<TextView>(R.id.fingerprint).text = getString(R.string.fingerprint, fingerprint(root), until)
+            val missing = Identity.missing(host?.names ?: settings.origins.map(::hostOf))
+            findViewById<TextView>(R.id.not_covered).run {
+                text = getString(R.string.not_covered, missing.joinToString())
+                visibility = if (missing.isEmpty()) View.GONE else View.VISIBLE
+            }
         }
         password.setHint(if (settings.password == null) R.string.password_hint else R.string.password_hint_set)
         toggle.setText(if (host == null) R.string.start else R.string.stop)
@@ -75,8 +87,34 @@ class HostActivity : Activity() {
         val origins = typed.map(::webOrigin)
         val wrong = origins.indexOf(null)
         if (wrong >= 0) return say(getString(R.string.error_address, typed[wrong].trim()))
-        settings.origins = origins.filterNotNull().distinct()
-        addresses.setText(settings.origins.joinToString("\n"))
+        val next = origins.filterNotNull().distinct()
+        if (Identity.root == null || next == settings.origins) return save(next)
+        // Before anything changes: what this means for the devices that have the certificate.
+        val missing = Identity.missing(next.map(::hostOf))
+        if (missing.isEmpty()) ask(getString(R.string.certificate_stays), R.string.save) { save(next) }
+        else ask(getString(R.string.certificate_goes, missing.joinToString()), R.string.save) {
+            save(next)
+            forgetCertificate()
+        }
+    }
+
+    private fun ask(question: String, yes: Int, then: () -> Unit) {
+        AlertDialog.Builder(this).setMessage(question)
+            .setPositiveButton(yes) { _, _ -> then() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun forgetCertificate() {
+        Identity.forget()
+        HostService.running?.certificateForgotten()
+        show()
+    }
+
+    private fun save(origins: List<String>) {
+        settings.origins = origins
+        addresses.setText(origins.joinToString("\n"))
+        show()
 
         val secret = password.text.toString().toByteArray()
         if (secret.isEmpty()) return say(getString(R.string.saved))

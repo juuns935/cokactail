@@ -17,9 +17,15 @@
     <string name="password_label">Remote password (8 to 1024 bytes). Every viewer has to enter it.</string>
     <string name="password_hint">Not set yet</string>
     <string name="password_hint_set">Set. Type a new one to change it.</string>
-    <string name="addresses_label">Addresses under which a browser may open this device, one on each line. Its own Tailscale IP address is always allowed.</string>
+    <string name="addresses_label">Addresses under which a browser may open this device, one on each line. Its own Tailscale IP address is always allowed. The certificate vouches for each of them, so enter no other device\'s.</string>
     <string name="addresses_hint">my-tablet.tailnet.ts.net</string>
-    <string name="fingerprint">SHA-256 fingerprint of the certificate: %1$s</string>
+    <string name="fingerprint">Install the certificate of this device once on every device you connect from. Compare its SHA-256 fingerprint there first:\n%1$s\nGood until %2$s. The README tells the steps for each kind of device.</string>
+    <string name="not_covered">The certificate is not good for %1$s. There, other devices refuse this one until you make a new certificate.</string>
+    <string name="send_certificate">Send the certificate</string>
+    <string name="new_certificate">Make a new certificate</string>
+    <string name="new_certificate_question">The certificate that is installed on your devices stops working. They refuse this device until the new one is installed on each of them. Remove the old one there. The new one is made while the screen is shared.</string>
+    <string name="certificate_stays">The certificate that is installed on your devices keeps working with these addresses. Nothing has to be installed again.</string>
+    <string name="certificate_goes">The certificate that is installed on your devices is not good for %1$s. If you save, it stops working and a new one takes its place while the screen is shared. Your devices refuse this one until the new certificate is installed on each of them. Remove the old one there.</string>
     <string name="show_log">Who connected</string>
     <string name="log_empty">Nobody yet.</string>
     <string name="source">Free software under AGPL-3.0. Source code: https://github.com/juuns935/cokactail</string>

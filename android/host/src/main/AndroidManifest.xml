@@ -33,5 +33,11 @@
             android:name=".HostService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <!-- Only an app that the user sends the certificate with can read it, and nothing else. -->
+        <provider
+            android:name=".CertificateFile"
+            android:authorities="${applicationId}.certificate"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

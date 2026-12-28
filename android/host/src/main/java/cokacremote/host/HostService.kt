@@ -38,7 +38,6 @@ class HostService : Service() {
     private val handler = Handler(thread.looper)
     private lateinit var settings: HostSettings
     private lateinit var log: AccessLog
-    private lateinit var identity: Identity
     private lateinit var viewing: Viewing
     private lateinit var routes: HostRoutes
 
@@ -77,7 +76,8 @@ class HostService : Service() {
         super.onCreate()
         settings = HostSettings(this)
         log = accessLog(this)
-        identity = Identity(File(filesDir, "certificate.der"))
+        // From before there was an authority: a certificate that vouched for itself.
+        File(filesDir, "certificate.der").delete()
         Password.replace(settings.password)
         viewing = Viewing(this, handler, Password, log, { link }, ::refresh)
         routes = HostRoutes(::origins, Password, log, viewing) { name ->
@@ -161,14 +161,21 @@ class HostService : Service() {
 
     private fun ownOrigin(link: Link) = "https://${link.v4.hostAddress}:$PORT"
 
-    /** Can make another certificate, which the app has to show before someone compares the two. */
+    /** Can make the certificate for other devices, which the app then shows. */
     private fun tls(link: Link): SSLContext {
-        val before = fingerprint
-        return identity.tls(names(link)).also { if (fingerprint != before) onChange?.invoke() }
+        val before = Identity.root
+        return Identity.tls(names(link)).also { if (Identity.root != before) onChange?.invoke() }
     }
 
-    /** Whom the certificate is for. */
-    private fun names(link: Link) = (settings.origins + ownOrigin(link)).map { it.substringAfter("://").substringBefore(':') }.distinct()
+    private fun names(link: Link) = (settings.origins + ownOrigin(link)).map(::hostOf).distinct()
+
+    /** Whom the certificate has to be for; null while Tailscale is off. */
+    internal val names get() = link?.let(::names)
+
+    /** After the user has given up the certificate for other devices: makes the next one now, to be sent to them. */
+    internal fun certificateForgotten() {
+        handler.post { link?.let { runCatching { tls(it) } } } // Whoever connects tries again, and says what is wrong.
+    }
 
     /** After the user has set another password: nobody stays signed in. */
     internal fun passwordChanged() {
@@ -188,8 +195,6 @@ class HostService : Service() {
                 else -> getString(R.string.state_ready, ownOrigin(at))
             }
         }
-
-    internal val fingerprint get() = identity.fingerprint
 
     private fun refresh() {
         if (running !== this) return

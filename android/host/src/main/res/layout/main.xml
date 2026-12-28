@@ -75,13 +75,39 @@
             android:layout_marginTop="8dp"
             android:text="@string/save" />
 
-        <TextView
-            android:id="@+id/fingerprint"
+        <LinearLayout
+            android:id="@+id/certificate"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:textIsSelectable="true"
-            android:visibility="gone" />
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/fingerprint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textIsSelectable="true" />
+
+            <TextView
+                android:id="@+id/not_covered"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" />
+
+            <Button
+                android:id="@+id/send_certificate"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/send_certificate" />
+
+            <Button
+                android:id="@+id/new_certificate"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/new_certificate" />
+        </LinearLayout>
 
         <Button
             android:id="@+id/show_log"
