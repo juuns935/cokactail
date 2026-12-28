@@ -10,9 +10,10 @@ act() { sh am start -W -n $P/cokacremote.h0.TestActivity "$@" | grep -i 'error\|
 tell() { sh am broadcast -a cokacremote.h0.RUN -p $P "$@" >/dev/null; }
 # Only this app's process and only its own lines: a system log can hold typed keys.
 log() {
-    local pid
-    pid=$(sh pidof -s $P)
-    [ -n "$pid" ] && sh logcat -d --pid="$pid" -v time -s H0:I | sed -n 's/^[0-9-]* \([0-9:.]*\) I\/H0[^:]*: /\1 /p'
+    lines=$(mktemp)
+    # Read as it comes: a busy device throws old lines away within a minute.
+    "${A[@]}" logcat --pid="$(sh pidof -s $P)" -v time -s H0:I </dev/null >"$lines" &
+    reader=$!
 }
 settings() {
     echo "appop: $(sh cmd appops get $P PROJECT_MEDIA | tr '\n' ' ')"
@@ -25,6 +26,9 @@ echo "== before"; settings
 services=$(sh settings get secure enabled_accessibility_services)
 enabled=$(sh settings get secure accessibility_enabled)
 restore() {
+    kill "$reader"; wait "$reader" 2>/dev/null
+    tr -d '\r' <"$lines" | sed -n 's/^[0-9-]* \([0-9:.]*\) I\/H0[^:]*: /\1 /p'
+    rm -f "$lines"
     act --es do stop
     act --es do finish
     put enabled_accessibility_services "$services"
@@ -35,6 +39,7 @@ restore() {
 trap restore EXIT
 
 sh cmd appops set $P PROJECT_MEDIA allow
+act --es do none; log
 echo "== capture"
 for codec in avc hevc; do
     act --es do stop; sleep 1
@@ -57,4 +62,3 @@ if [ "${1:-}" = lock ]; then
     act --ez locked true --es do bouncer; sleep 3
     tell --es do pin; sleep 6
 fi
-log

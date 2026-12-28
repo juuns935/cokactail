@@ -75,6 +75,8 @@ class CaptureService : Service() {
         codec.setCallback(object : MediaCodec.Callback() {
             override fun onInputBufferAvailable(codec: MediaCodec, index: Int) = Unit
             override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
+                // Frames that were ready before the end still arrive after it.
+                if (encoder == null) return
                 count(info)
                 codec.releaseOutputBuffer(index, false)
             }
@@ -136,7 +138,7 @@ class CaptureService : Service() {
             handler.removeCallbacksAndMessages(null)
             display?.release()
             projection?.stop()
-            encoder?.release()
+            encoder?.let { encoder = null; it.release() }
             thread.quitSafely()
             say("capture ended")
         }
