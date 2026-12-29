@@ -463,7 +463,7 @@ final class TabletRelayTests: XCTestCase {
         process.environment = ProcessInfo.processInfo.environment.merging(["COKACREMOTE_SETTINGS_PATH": settings.path]) { $1 }
         process.standardInput = input
         try process.run()
-        try await Task.sleep(for: .seconds(1))
+        try await wait { ignores(SIGTERM, process.processIdentifier) }
         process.terminate() // `killall` is for the app and its guard alike.
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertTrue(process.isRunning)
@@ -471,6 +471,12 @@ final class TabletRelayTests: XCTestCase {
         try await wait { !process.isRunning }
         guard !process.isRunning else { return XCTFail("It goes on without the app") }
         XCTAssertEqual(process.terminationStatus, 0)
+    }
+
+    private func ignores(_ number: Int32, _ process: pid_t) -> Bool {
+        var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
+        var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, process]
+        return sysctl(&name, 4, &info, &size, nil, 0) == 0 && info.kp_proc.p_sigignore & (1 << (number - 1)) != 0
     }
 
     func testARouteThatWasMadePublicGoesToo() async throws {
