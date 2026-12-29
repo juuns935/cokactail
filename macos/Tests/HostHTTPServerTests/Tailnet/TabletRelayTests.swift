@@ -11,6 +11,7 @@ final class TabletRelayTests: XCTestCase {
     private static let password = "correct horse"
     private var root: URL!
     private var settings: URL { root.appendingPathComponent("settings.json") }
+    private var web: URL { root.appendingPathComponent("web") }
     private var log: AccessLog!
     private var tailscale: FakeTailscale!
     private var tablet: FakeTablet!
@@ -21,6 +22,9 @@ final class TabletRelayTests: XCTestCase {
     override func setUp() async throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("CokacRemote-relay-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: web, withIntermediateDirectories: true)
+        try Data(#"<!doctype html><html lang="en"><title>mac</title>"#.utf8).write(to: web.appendingPathComponent("index.html"))
+        try Data("// mac".utf8).write(to: web.appendingPathComponent("app.js"))
         log = AccessLog(url: root.appendingPathComponent("access.log"))
         tailscale = try FakeTailscale(in: root)
         tablet = try await FakeTablet(FakeIdentity())
@@ -40,7 +44,7 @@ final class TabletRelayTests: XCTestCase {
 
     private func makeRelay(timeout: TimeInterval = 5) -> TabletRelay {
         TabletRelay(
-            settingsURL: settings, localPort: localPort, tabletPort: Int(tablet.port), timeout: timeout, accessLog: log,
+            webRoot: web, settingsURL: settings, localPort: localPort, tabletPort: Int(tablet.port), timeout: timeout, accessLog: log,
             tailscale: { [path = tailscale.path] in path }, isProxy: { [proxied] _, _, _ in proxied.value })
     }
 
@@ -57,7 +61,7 @@ final class TabletRelayTests: XCTestCase {
 
     /// A viewer's request, as Tailscale Serve passes it on.
     private func ask(
-        _ method: String = "GET", _ target: String = "/", on port: UInt16, _ headers: [String: String?] = [:], body: String = ""
+        _ method: String = "GET", _ target: String = "/api/status", on port: UInt16, _ headers: [String: String?] = [:], body: String = ""
     ) throws -> WireResponse {
         var all: [String: String?] = [
             "Host": "mac.ts.net:7444", "X-Forwarded-For": "100.64.0.9", "X-Forwarded-Host": "mac.ts.net:7444",
@@ -280,7 +284,9 @@ final class TabletRelayTests: XCTestCase {
         defer { elsewhere.stop() }
         let other = "127.0.0.1:\(elsewhere.port)"
         for target in ["//\(other)/", "/@\(other)/", "/\\\(other)/", "/https://\(other)/", "/?url=https://\(other)/", "/%2F%2F\(other)/", "/../../x"] {
-            _ = try ask("GET", target, on: port, ["X-Forwarded-Host": other, "Forwarded": "host=\(other)", "X-Original-URL": "https://\(other)/"])
+            for start in ["", "/api"] {
+                _ = try ask("GET", start + target, on: port, ["X-Forwarded-Host": other, "Forwarded": "host=\(other)", "X-Original-URL": "https://\(other)/"])
+            }
         }
         XCTAssertEqual(try ask("GET", "https://\(other)/", on: port).status, 400)
         XCTAssertEqual(elsewhere.connections, 0)
@@ -296,7 +302,6 @@ final class TabletRelayTests: XCTestCase {
         let port = try await turnOn()
         let reply = try ask("POST", "/api/sessions/a%20b/stream", on: port, ["X-CokacRemote-Session": "abc", "Content-Type": "application/json"], body: #"{"fps":60}"#)
         XCTAssertEqual(reply.status, 200)
-        XCTAssertEqual(reply.headers["content-type"], "text/html; charset=utf-8")
         let seen = try XCTUnwrap(tablet.requests.first)
         XCTAssertEqual(seen.line, "POST /api/sessions/a%20b/stream HTTP/1.1")
         XCTAssertEqual(seen.headers["origin"], "https://127.0.0.1:\(tablet.port)")
@@ -314,9 +319,27 @@ final class TabletRelayTests: XCTestCase {
         XCTAssertFalse(tablet.requests.contains { $0.line.hasPrefix("POST /api/auth/password ") })
     }
 
-    func testAHeadRequestHasTheLengthOfTheFile() async throws {
+    /// Cookies and saved passwords go by the name of this Mac, so the device gets no say in what runs there.
+    func testThePageComesFromThisMacAndTheDeviceOnlyAnswersIt() async throws {
         let port = try await turnOn()
-        XCTAssertEqual(try ask("HEAD", on: port).headers["content-length"], "\(FakeTablet.page.utf8.count)")
+        let page = try ask("GET", "/", on: port)
+        XCTAssertEqual(page.status, 200)
+        XCTAssertEqual(page.headers["content-type"], "text/html; charset=utf-8")
+        XCTAssertEqual(text(page), #"<!doctype html><html data-device="my-tablet" lang="en"><title>mac</title>"#)
+        XCTAssertEqual(text(try ask("GET", "/display/1", on: port)), text(page))
+        XCTAssertEqual(text(try ask("GET", "/app.js", on: port)), "// mac")
+        XCTAssertEqual(try ask("HEAD", "/app.js", on: port).headers["content-length"], "6")
+        for path in ["/none.js", "/settings.json", "/../settings.json", "/web/app.js", "/api"] {
+            XCTAssertEqual(try ask("GET", path, on: port).status, 404, path)
+        }
+        XCTAssertEqual(try ask("POST", "/", on: port).status, 405)
+        XCTAssertEqual(tablet.requests.count, 0)
+
+        // Whatever the device calls its answer, a browser that opens it gets data and no page.
+        let answer = try ask("GET", "/api/status", on: port)
+        XCTAssertEqual(text(answer), FakeTablet.page)
+        XCTAssertEqual(answer.headers["content-type"], "application/json")
+        XCTAssertEqual(answer.headers["x-content-type-options"], "nosniff")
     }
 
     func testAnEndlessBodyIsRefused() async throws {
@@ -350,9 +373,7 @@ final class TabletRelayTests: XCTestCase {
     func testAnotherKeyGetsNothingAndTheViewerIsTold() async throws {
         let port = try await turnOn()
         try await tablet.become(FakeIdentity())
-        let page = try ask(on: port)
-        XCTAssertEqual(page.status, 200) // See TabletRelay.Trouble.
-        XCTAssertTrue(text(page).contains("different key"), text(page))
+        XCTAssertEqual(try ask(on: port).status, 502)
         let reply = try ask("POST", "/api/auth/password", on: port, ["X-CokacRemote-Session": "abc"], body: Self.password)
         XCTAssertEqual(reply.status, 502)
         XCTAssertTrue((reply.json["error"] as? String)?.contains("different key") == true)
@@ -470,18 +491,13 @@ final class TabletRelayTests: XCTestCase {
     func testAViewerIsToldThatNothingIsShared() async throws {
         let port = try await turnOn()
         tablet.stop() // The app is closed, the device is on.
-        let page = try ask(on: port)
-        XCTAssertEqual(page.status, 200)
-        XCTAssertEqual(page.headers["content-type"], "text/html; charset=utf-8")
-        XCTAssertTrue(text(page).contains("my-tablet"))
-        XCTAssertTrue(text(page).contains("start sharing"), text(page))
-        let korean = text(try ask(on: port, ["Accept-Language": "ko-KR,ko;q=0.9,en;q=0.8"]))
-        XCTAssertTrue(korean.contains("공유를 시작"), korean)
-        XCTAssertTrue(korean.contains(#"lang="ko""#))
-        let reply = try ask("GET", "/api/status", on: port)
+        XCTAssertEqual(try ask("GET", "/", on: port).status, 200) // The page, which shows the reason.
+        let reply = try ask(on: port)
         XCTAssertEqual(reply.status, 502)
-        XCTAssertTrue((reply.json["error"] as? String)?.contains("start sharing") == true)
-        XCTAssertEqual(try ask("GET", "/app.js", on: port).status, 502)
+        let reason = try XCTUnwrap(reply.json["error"] as? String)
+        XCTAssertTrue(reason.contains("my-tablet") && reason.contains("start sharing"), reason)
+        let korean = try XCTUnwrap(try ask(on: port, ["Accept-Language": "ko-KR,ko;q=0.9,en;q=0.8"]).json["error"] as? String)
+        XCTAssertTrue(korean.contains("공유를 시작"), korean)
     }
 
     func testAViewerIsToldThatTheDeviceDoesNotAnswer() async throws {
@@ -489,20 +505,19 @@ final class TabletRelayTests: XCTestCase {
         relay = makeRelay(timeout: 1)
         let port = try await turnOn()
         tablet.silent = true
-        let page = text(try ask(on: port))
-        XCTAssertTrue(page.contains("does not answer") && page.contains("Tailscale"), page)
-        XCTAssertEqual(try ask("GET", "/api/status", on: port).status, 502)
+        let reply = try ask(on: port)
+        XCTAssertEqual(reply.status, 502)
+        let reason = try XCTUnwrap(reply.json["error"] as? String)
+        XCTAssertTrue(reason.contains("does not answer") && reason.contains("Tailscale"), reason)
     }
 
     func testTheNameOfTheDeviceIsOnlyText() async throws {
         var named = try choice()
-        named.name = "<script>alert(1)</script>"
+        named.name = #""><script>alert(1)</script>&"#
         try await relay.turnOn(named, macHost: "mac.ts.net")
         let listening = await relay.listeningPort
-        tablet.stop()
-        let page = text(try ask(on: try XCTUnwrap(listening)))
-        XCTAssertFalse(page.contains("<script>"), page)
-        XCTAssertTrue(page.contains("&lt;script>"))
+        let page = text(try ask("GET", "/", on: try XCTUnwrap(listening)))
+        XCTAssertTrue(page.contains(#"data-device="&quot;>&lt;script>alert(1)&lt;/script>&amp;" lang"#), page)
     }
 
     // MARK: - The dialog

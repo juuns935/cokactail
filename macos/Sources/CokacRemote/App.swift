@@ -29,7 +29,8 @@ enum CokacRemoteApp {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let host = HostController()
     private let updater: AppUpdater
-    private let relay = TabletRelay(accessLog: .shared)
+    private let relay = TabletRelay(webRoot: AppDelegate.webRoot, accessLog: .shared)
+    private static let webRoot = Bundle.main.resourceURL!.appendingPathComponent("Web")
     var statusItem: NSStatusItem!
 
     init(updater: AppUpdater? = nil) {
@@ -105,11 +106,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if !uiTestMode { OldRootParts.removeInBackground() }
 
-        let resources = Bundle.main.resourceURL!.appendingPathComponent("Web")
         host.directConfig.enabled = false
         let transfer = host.transfer
         server = HostHTTPServer(
-            webRoot: resources,
+            webRoot: Self.webRoot,
             port: serverPort,
             handler: { [host] request in
                 await host.handle(request)

@@ -355,6 +355,8 @@ function startViewer() {
       }
       const isPrereq = error.message === t('conn.needScreenPerm') || error.message === t('conn.displayGone');
       if (isPrereq) overlay.showConnection(error.message, true);
+      // A Mac says why the Android device behind it does not answer.
+      else if (error.status === 502) overlay.showConnection(error.detail, true);
       else overlay.showConnection(t('conn.failed'), true, { context: 'Web Viewer status', error: error.detail || error.message || String(error) });
     }
   }

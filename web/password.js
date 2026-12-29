@@ -16,7 +16,10 @@ export function initPasswordAuth({ showConnection, load }) {
     ko = getLanguage() === 'ko';
     logout();
     const label = ko ? '비밀번호' : 'Password';
-    showConnection(ko ? '원격 접속 비밀번호를 입력하세요' : 'Enter the remote password');
+    // Set by a Mac that opens an Android device under its own name.
+    const { device } = document.documentElement.dataset;
+    if (device) showConnection(ko ? `${device}의 비밀번호를 입력하세요. Mac의 비밀번호가 아닙니다` : `Enter the password of ${device}, not that of the Mac`);
+    else showConnection(ko ? '원격 접속 비밀번호를 입력하세요' : 'Enter the remote password');
     $('passwordForm').hidden = false;
     input.placeholder = label;
     input.setAttribute('aria-label', label);

@@ -47,8 +47,9 @@ Steps 1 and 2 are needed once; after that only the sharing has to be started. Th
 fingerprint again only if the app on the device was removed and installed anew: then turn this off in the
 same menu item and set it up again. The yearly renewal of the certificate changes nothing.
 
-- The Mac has to be on, with CokacRemote running. Only the page and the sign-in go through it. The
-  picture and the sound go straight from the device to the viewer, so both have to be on Tailscale.
+- The Mac has to be on, with CokacRemote running. The page is the Mac's own, and the sign-in goes through
+  it. The picture and the sound go straight from the device to the viewer, so both have to be on Tailscale.
+- Keep CokacRemote on the Mac and on the device at the same version: the page of the one talks to the other.
 - The port is 7444 unless you enter another one. A port that something else uses is refused. Turning this
   off removes its Tailscale Serve route; those on other ports, such as 443 and 7443, are never changed.
 - If the device is off, does not share its screen or shows another key, the page says which.

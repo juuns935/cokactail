@@ -7,8 +7,9 @@ import Security
 ///
 /// The device can only have a certificate of its own, which every browser would warn about. Tailscale
 /// Serve has a proper one for this Mac, but does not lead to other devices. So Serve leads to this
-/// relay, and the relay to the one device that the user has accepted here. It passes on the page, the
-/// sign-in and the signaling; picture and sound go straight between the viewer and the device.
+/// relay, and the relay to the one device that the user has accepted here. It passes on the sign-in and
+/// the signaling; picture and sound go straight between the viewer and the device. The page is this
+/// Mac's own: what runs under its name can read what browsers keep for that name.
 actor TabletRelay {
     /// The device, as the user has accepted it. A request has no say in any of this.
     struct Tablet: Equatable, Sendable {
@@ -50,7 +51,6 @@ actor TabletRelay {
     static let localPort: UInt16 = 17582
     static let defaultPort = 7444
     private static let maxBody = 512 * 1024 // As on the device.
-    private static let maxReply = 16 * 1024 * 1024
 
     private struct Way: Sendable {
         let origin: String
@@ -58,6 +58,7 @@ actor TabletRelay {
         let http: PeerHTTP
     }
 
+    private let webRoot: URL
     private let settingsURL: URL
     private let localPort: UInt16
     private let tabletPort: Int
@@ -69,13 +70,14 @@ actor TabletRelay {
     private var way: Way?
 
     init(
-        settingsURL: URL = SettingsStore.defaultURL, localPort: UInt16 = TabletRelay.localPort,
+        webRoot: URL, settingsURL: URL = SettingsStore.defaultURL, localPort: UInt16 = TabletRelay.localPort,
         tabletPort: Int = TSAccess.remotePort, timeout: TimeInterval = 12, accessLog: AccessLog? = nil,
         tailscale: @escaping @Sendable () throws -> String = { try TSAccess.cachedExecutable() },
         isProxy: @escaping HostHTTPServer.TailscaleProxyVerifier = {
             TailscaleProxyPeer.isTrustedLoopbackProxy(clientIP: $0, clientPort: $1, serverPort: $2)
         }
     ) {
+        self.webRoot = webRoot
         self.settingsURL = settingsURL
         self.localPort = localPort
         self.tabletPort = tabletPort
@@ -136,7 +138,7 @@ actor TabletRelay {
         let origin = "https://\(macHost.lowercased()):\(tablet.port)"
         guard way?.tablet != tablet || way?.origin != origin else { return }
         way?.http.close()
-        way = Way(origin: origin, tablet: tablet, http: PeerHTTP(maxResponseBytes: Self.maxReply) { Self.keyPrint($0) == tablet.key })
+        way = Way(origin: origin, tablet: tablet, http: PeerHTTP(maxResponseBytes: Self.maxBody) { Self.keyPrint($0) == tablet.key })
     }
 
     func stop() async {
@@ -231,6 +233,9 @@ actor TabletRelay {
         guard reads || request.method == "POST" || request.method == "DELETE" else {
             return .error("Method not supported.", status: 405)
         }
+        guard request.path.hasPrefix("/api/") else {
+            return reads ? await page(request.path, for: way.tablet.name) : .error("Method not supported.", status: 405)
+        }
         guard reads || headers["origin"]?.lowercased() == way.origin else {
             return .error("Open this action from CokacRemote.", status: 403)
         }
@@ -252,12 +257,27 @@ actor TabletRelay {
             ["X-CokacRemote-Session": headers["x-cokacremote-session"], "Content-Type": headers["content-type"]], body: body)
         guard case .success(let reply) = result else {
             guard case .failure(let error) = result else { return .error("Not available.", status: 503) }
-            return explain(Trouble(error), way.tablet.name, to: request)
+            let korean = headers["accept-language"]?.lowercased().hasPrefix("ko") == true
+            return .error(Trouble(error).text(way.tablet.name, korean: korean), status: 502)
         }
         if request.path == "/api/auth/logout" || (request.path == "/api/auth/password" && request.method == "POST") {
             HostHTTPServer.recordSignIn(in: accessLog, path: request.path, reply: reply, peer: viewer, tablet: way.tablet.name)
         }
         return reply
+    }
+
+    /// The web viewer of this Mac, told whose password it asks for.
+    private nonisolated func page(_ path: String, for name: String) async -> HostResponse {
+        guard let (file, type) = HostHTTPServer.staticResource(for: path),
+              var body = try? await HTTPFileIO.run({ [webRoot] in try Data(contentsOf: webRoot.appendingPathComponent(file)) }) else {
+            return .error("Not found.", status: 404)
+        }
+        if file == "index.html" {
+            let safe = name.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
+                .replacingOccurrences(of: "<", with: "&lt;")
+            body = Data(String(decoding: body, as: UTF8.self).replacingOccurrences(of: "<html", with: "<html data-device=\"\(safe)\"").utf8)
+        }
+        return HostResponse(status: 200, type: type, body: body)
     }
 
     /// The device refuses what is meant for another address, or comes from a page of another one. That
@@ -295,25 +315,11 @@ actor TabletRelay {
                 guard let body, let response = response as? HTTPURLResponse else {
                     return continuation.resume(returning: .failure(error ?? URLError(.badServerResponse)))
                 }
+                // Always data, whatever the device calls it: a page from there would run under this Mac's name.
                 continuation.resume(returning: .success(HostResponse(
-                    status: response.statusCode,
-                    type: response.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream", body: body,
+                    status: response.statusCode, type: "application/json", body: body,
                     extraHeaders: response.value(forHTTPHeaderField: "Retry-After").map { ["Retry-After": $0] } ?? [:])))
             }
         }
-    }
-
-    private nonisolated func explain(_ trouble: Trouble, _ name: String, to request: HTTPRequest) -> HostResponse {
-        let korean = request.headers["accept-language"]?.lowercased().hasPrefix("ko") == true
-        let text = trouble.text(name, korean: korean)
-        guard request.path == "/" || request.path.hasPrefix("/display/") else { return .error(text, status: 502) }
-        let safe = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-        let page = """
-        <!doctype html><html lang="\(korean ? "ko" : "en")"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-        <title>CokacRemote</title><style>:root{color-scheme:light dark}body{font:17px/1.6 system-ui;max-width:32em;margin:20vh auto;padding:0 1.5em}</style>
-        <p>\(safe)</p><p><a href="">\(korean ? "다시 시도" : "Try again")</a></p>
-        """
-        // Not 502: the viewer app shows only the number of such a page.
-        return HostResponse(status: 200, type: "text/html; charset=utf-8", body: Data(page.utf8))
     }
 }

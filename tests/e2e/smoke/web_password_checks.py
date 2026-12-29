@@ -18,6 +18,7 @@ def run_password_checks(ws_url, web_dir, handler):
     class PasswordHandler(handler):
         logins = []
         granted = []
+        off = False
 
         def allowed(self):
             return self.headers.get('X-CokacRemote-Session') == SESSION
@@ -25,7 +26,12 @@ def run_password_checks(ws_url, web_dir, handler):
         def refuse(self):
             self._send_json({'error': 'Password required.', 'code': 'password-required', 'authRequired': True}, 401)
 
+        def device_off(self):  # What a Mac answers for an Android device behind it.
+            self._send_json({'error': 'my-tablet does not answer.'}, 502)
+
         def do_GET(self):
+            if self.path == '/api/status' and self.off:
+                return self.device_off()
             if self.path.startswith('/api/') and not self.allowed():
                 return self.refuse()
             if self.allowed():
@@ -38,8 +44,8 @@ def run_password_checks(ws_url, web_dir, handler):
                 self.logins.append(password)
                 if password == '맞는 비밀번호':
                     return self._send_json({'session': SESSION})
-                if password == 'device off':  # What a Mac answers for an Android device behind it.
-                    return self._send_json({'error': 'my-tablet does not answer.'}, 502)
+                if password == 'device off':
+                    return self.device_off()
                 return self._send_json({'error': 'Incorrect password.', 'code': 'password-invalid'}, 401)
             if self.path == '/api/auth/logout':
                 return self._send_json({})
@@ -103,8 +109,17 @@ def run_password_checks(ws_url, web_dir, handler):
         # A reload must ask again: the grant lives in this page only.
         cdp.call('Page.reload', session_id=session)
         wait(card)
+        # The page of a Mac for the Android device behind it says why there is no answer, and whose password it wants.
+        title = "document.getElementById('connectionTitle')"
+        PasswordHandler.off = True
+        cdp.call('Page.reload', session_id=session)
+        wait(f"{title}.checkVisibility() && {title}.textContent === 'my-tablet does not answer.'")
+        PasswordHandler.off = False
+        cdp.evaluate("document.documentElement.dataset.device = 'my-tablet'; document.getElementById('reconnect').click()", session)
+        wait(card)
+        wait(f"{title}.textContent === 'Enter the password of my-tablet, not that of the Mac'")
         with diag.lock:
-            unexpected = [e for e in diag.http_errors if not e.startswith((f'HTTP 401 {url}api/', f'HTTP 502 {url}api/auth/password'))]
+            unexpected = [e for e in diag.http_errors if not e.startswith((f'HTTP 401 {url}api/', f'HTTP 502 {url}api/'))]
             assert not (diag.console_errors or diag.page_errors or unexpected), (
                 diag.console_errors, diag.page_errors, unexpected)
         print('web_smoke.py: password card focus, rejection, login, session header, reload PASS')

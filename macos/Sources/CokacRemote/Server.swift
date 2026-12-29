@@ -562,7 +562,7 @@ actor HostHTTPServer {
         )
     }
 
-    private static func staticResource(for path: String) -> (file: String, mime: String)? {
+    static func staticResource(for path: String) -> (file: String, mime: String)? {
         if path == "/" || path.hasPrefix("/display/") {
             return ("index.html", "text/html; charset=utf-8")
         }
