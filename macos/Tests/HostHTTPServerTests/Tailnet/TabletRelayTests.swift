@@ -24,7 +24,8 @@ final class TabletRelayTests: XCTestCase {
         log = AccessLog(url: root.appendingPathComponent("access.log"))
         tailscale = try FakeTailscale(in: root)
         tablet = try await FakeTablet(FakeIdentity())
-        localPort = try XCTUnwrap((UInt16(49_400)...49_600).shuffled().first { (try? TCPClient(port: $0)) == nil })
+        // Below those that macOS gives to outgoing connections.
+        localPort = try XCTUnwrap((UInt16(20_000)...30_000).shuffled().prefix(50).first { (try? TCPClient(port: $0)) == nil })
         relay = makeRelay()
     }
 
@@ -99,6 +100,14 @@ final class TabletRelayTests: XCTestCase {
         try await relay.sync(macHost: "mac.ts.net")
         let after = await relay.listeningPort
         XCTAssertNil(after)
+    }
+
+    func testItCanBeTurnedOnAgainAtOnce() async throws {
+        for _ in 0..<3 {
+            let port = try await turnOn()
+            for _ in 0..<5 { XCTAssertEqual(try ask(on: port).status, 200) } // Leaves connections that just ended.
+            try await relay.turnOff()
+        }
     }
 
     func testItListensOnThisMacOnly() async throws {
