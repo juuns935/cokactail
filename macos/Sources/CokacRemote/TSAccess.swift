@@ -707,11 +707,11 @@ struct TSAccess: Sendable {
     /// Takes that route away, unless something else is there by now. One under an earlier name of this
     /// Mac stays, as the command does not find it. Nobody can reach that name any more.
     static func removeServeRoute(cli: String, remotePort: Int, localPort: UInt16) throws {
-        let own = try State(data: run(cli, ["status", "--json"])).`Self`?.url?.host
+        guard let own = try State(data: run(cli, ["status", "--json"])).`Self`?.url?.host else {
+            throw AccessError("Tailscale is not connected.")
+        }
         let config = try JSONObject.decode(run(cli, ["serve", "status", "--json"]))
-        guard let own, (try? evaluateServeConfig(
-            config, authority: "\(own):\(remotePort)", remotePort: remotePort, localPort: localPort
-        )) == .alreadyConfigured else { return }
+        guard let entry = (config["Web"] as? [String: Any])?["\(own):\(remotePort)"], isOwnServeWebEntry(entry, localPort: localPort) else { return }
         _ = try run(cli, ["serve", "--https=\(remotePort)", "off"])
     }
 

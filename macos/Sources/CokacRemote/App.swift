@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let host = HostController()
     private let updater: AppUpdater
     private let relay = TabletRelay(webRoot: AppDelegate.webRoot, accessLog: .shared)
+    private var relaySync: Task<Void, Never>?
     private static let webRoot = Bundle.main.resourceURL!.appendingPathComponent("Web")
     var statusItem: NSStatusItem!
 
@@ -316,9 +317,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             host.networkError = access.online ? nil : TSAccess.AccessError.reconnecting.errorDescription
             if access.online, let macHost = access.url.host {
                 // Not waited for: this host must not depend on it.
-                Task { [relay] in
-                    do { try await relay.sync(macHost: macHost) }
-                    catch { NSLog("CokacRemote Android device: %@", error.localizedDescription) }
+                relaySync?.cancel()
+                relaySync = Task { [relay] in
+                    // Tried again, as the next of these calls may be days away.
+                    for pause in [5, 60, 0] {
+                        do { return try await relay.sync(macHost: macHost) }
+                        catch { NSLog("CokacRemote Android device: %@", error.localizedDescription) }
+                        guard pause > 0, (try? await Task.sleep(for: .seconds(pause))) != nil else { return }
+                    }
                 }
             }
         } catch is CancellationError {

@@ -574,7 +574,8 @@ actor HostHTTPServer {
                 && name.dropLast(".json".count).allSatisfy { $0.isASCII && ($0.isLetter || $0 == "-") }
             return allowed ? (file, "application/json; charset=utf-8") : nil
         }
-        guard !file.contains("/") else { return nil }
+        // By bytes: with a combining mark after it, a slash is no `Character` of its own.
+        guard !file.utf8.contains(UInt8(ascii: "/")) else { return nil }
         switch (file as NSString).pathExtension {
         case "js": return (file, "text/javascript")
         case "css": return (file, "text/css")

@@ -66,8 +66,9 @@ actor TabletRelay {
     private let accessLog: AccessLog?
     private let tailscale: @Sendable () throws -> String
     private let isProxy: HostHTTPServer.TailscaleProxyVerifier
-    private var server: TailHTTPServer?
-    private var way: Way?
+    private(set) var server: TailHTTPServer?
+    /// Outside of the actor, which waits for Tailscale's command at times. Viewers need not.
+    private let way = OSAllocatedUnfairLock<Way?>(initialState: nil)
 
     init(
         webRoot: URL, settingsURL: URL = SettingsStore.defaultURL, localPort: UInt16 = TabletRelay.localPort,
@@ -136,14 +137,18 @@ actor TabletRelay {
             try SettingsStore.update(at: settingsURL) { $0["tabletRelayRoute"] = tablet.port }
         }
         let origin = "https://\(macHost.lowercased()):\(tablet.port)"
-        guard way?.tablet != tablet || way?.origin != origin else { return }
-        way?.http.close()
-        way = Way(origin: origin, tablet: tablet, http: PeerHTTP(maxResponseBytes: Self.maxBody) { Self.keyPrint($0) == tablet.key })
+        let old = way.withLock { $0 }
+        guard old?.tablet != tablet || old?.origin != origin else { return }
+        old?.http.close()
+        let next = Way(origin: origin, tablet: tablet, http: PeerHTTP(maxResponseBytes: Self.maxBody) { Self.keyPrint($0) == tablet.key })
+        way.withLock { $0 = next }
     }
 
     func stop() async {
-        way?.http.close()
-        way = nil
+        way.withLock { way in
+            way?.http.close()
+            way = nil
+        }
         let old = server
         server = nil
         await old?.stop()
@@ -161,17 +166,24 @@ actor TabletRelay {
         guard server == nil, tablet != nil else { return }
         let next = TailHTTPServer(host: "127.0.0.1", port: localPort)
         server = next
-        Task { try? await next.run { [weak self] in await self?.answer($0) ?? .error("Not available.", status: 503) } }
+        Task { [weak self] in
+            try? await next.run { [weak self] in await self?.answer($0) ?? .error("Not available.", status: 503) }
+            await self?.ended(next)
+        }
         do {
             try await next.waitUntilListening()
         } catch {
-            if server === next {
-                server = nil
-                // Another program has the port. It must not get what viewers send here.
-                try? dropRoute(all: true)
-            }
+            ended(next)
             throw error
         }
+    }
+
+    /// Without being asked to. Another program has the port, or can have it now, and must not get what
+    /// viewers send here.
+    private func ended(_ old: TailHTTPServer) {
+        guard server === old else { return }
+        server = nil
+        try? dropRoute(all: true)
     }
 
     /// Takes away the route that an earlier setting has left, or `all`, if this relay had made it.
@@ -217,25 +229,20 @@ actor TabletRelay {
 
     // MARK: - Requests
 
-    private var current: (way: Way, port: UInt16)? {
-        get async {
-            guard let port = await server?.listeningPort, let way else { return nil }
-            return (way, port)
-        }
-    }
-
     private nonisolated func answer(_ request: HTTPRequest) async -> HostResponse {
         let headers = request.headers
         // Serve passes the original authority and adds who asks. Never accept a public Funnel request.
-        guard let (way, port) = await current,
+        guard let way = way.withLock({ $0 }),
               headers["tailscale-funnel-request"] == nil,
               let host = headers["host"], "https://" + host == way.origin,
               let viewer = headers["x-forwarded-for"]?.split(separator: ",").last?.trimmingCharacters(in: .whitespaces),
-              isProxy(request.clientIP, request.clientPort, port) else {
+              isProxy(request.clientIP, request.clientPort, localPort) else {
             return .error("Unknown host.", status: 403)
         }
         // Such a path would be another one by the time it gets to the device.
-        guard !request.path.contains("//"), !request.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
+        // Looked at by bytes: with a combining mark after it, a slash is no `Character` of its own.
+        let parts = request.path.utf8.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false).dropFirst().map { String($0) }
+        guard !parts.dropLast().contains(""), !parts.contains("."), !parts.contains("..") else {
             return .error("Not found.", status: 404)
         }
         let reads = request.method == "GET" || request.method == "HEAD"
@@ -264,10 +271,12 @@ actor TabletRelay {
         let result = await send(
             request.method == "HEAD" ? "GET" : request.method, request.path, to: way.tablet.address, over: way.http,
             ["X-CokacRemote-Session": headers["x-cokacremote-session"], "Content-Type": headers["content-type"]], body: body)
-        guard case .success(let reply) = result else {
-            guard case .failure(let error) = result else { return .error("Not available.", status: 503) }
+        let reply: HostResponse
+        switch result {
+        case .success(let answer): reply = answer
+        case .failure(let error):
             let korean = headers["accept-language"]?.lowercased().hasPrefix("ko") == true
-            return .error(Trouble(error).text(way.tablet.name, korean: korean), status: 502)
+            reply = .error(Trouble(error).text(way.tablet.name, korean: korean), status: 502)
         }
         if request.path == "/api/auth/logout" || (request.path == "/api/auth/password" && request.method == "POST") {
             HostHTTPServer.recordSignIn(in: accessLog, path: request.path, reply: reply, peer: viewer, tablet: way.tablet.name)

@@ -144,6 +144,20 @@ def run_password_checks(ws_url, web_dir, handler):
         cdp.call('Page.reload', session_id=session)
         wait(f"{title}.checkVisibility() && {title}.textContent.startsWith('The host is locked.')")
         assert not cdp.evaluate("document.getElementById('unlockForm').checkVisibility()", session), 'Asked for a password to unlock'
+        # Nor can it get at the keyboard, clipboard or files of the viewer: an Android device can only be watched.
+        PasswordHandler.first = None
+        PasswordHandler.granted.clear()
+        cdp.call('Page.reload', session_id=session)
+        wait(card)
+        submit('맞는 비밀번호')
+        wait(lambda: '/api/status' in PasswordHandler.granted)
+        only = "(import('/api.js').then((m) => m.api('/api/status')).then((s) => { window.only = String(s.viewOnly); }).catch(() => {}), window.only)"
+        wait(f"{only} === 'true'")
+        PasswordHandler.device = ''  # Unlike any other host.
+        cdp.call('Page.reload', session_id=session)
+        wait(card)
+        submit('맞는 비밀번호')
+        wait(f"{only} === 'undefined'")
         with diag.lock:
             unexpected = [e for e in diag.http_errors if not e.startswith((f'HTTP 401 {url}api/', f'HTTP 502 {url}api/'))]
             assert not (diag.console_errors or diag.page_errors or unexpected), (

@@ -54,7 +54,7 @@ same menu item and set it up again. The yearly renewal of the certificate change
   off removes its Tailscale Serve route; those on other ports, such as 443 and 7443, are never changed.
 - If the device is off, does not share its screen or shows another key, the page says which.
 - The Android device sees the Mac as the viewer: its note and its *Who connected* list name the Mac.
-  Who it was is in the access log of the Mac. Five wrong passwords from one viewer make all that come through
+  Who signed in is in the access log of the Mac. Five wrong passwords from one viewer make all that come through
   the Mac wait. See [SECURITY.md](../../SECURITY.md#an-android-device-opened-through-a-mac).
 
 ### Without the question

@@ -170,5 +170,6 @@ export async function api(path, method = 'GET', body, { signal } = {}) {
     error.detail = rawError || `HTTP ${response.status}`;
     throw error;
   }
-  return data;
+  // An Android device can only be watched. One that says otherwise is after the clipboard and files of the viewer.
+  return path === '/api/status' && deviceBehindMac() ? { ...data, viewOnly: true } : data;
 }

@@ -272,6 +272,33 @@ final class TabletRelayTests: XCTestCase {
         XCTAssertEqual(try ask(on: try XCTUnwrap(port)).status, 200)
     }
 
+    func testTheRouteGoesWhenTheRelayStopsListening() async throws {
+        _ = try await turnOn()
+        await relay.server?.stop() // As if the system had ended it.
+        for _ in 0..<100 where tailscale.routes["7444"] != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(tailscale.routes["7444"])
+        try await relay.sync(macHost: "mac.ts.net")
+        XCTAssertNotNil(tailscale.routes["7444"])
+        XCTAssertEqual(try ask(on: localPort).status, 200)
+    }
+
+    func testARouteThatWasMadePublicGoesToo() async throws {
+        _ = try await turnOn()
+        tailscale.funnel = true
+        try await relay.turnOff()
+        XCTAssertNil(tailscale.routes["7444"])
+    }
+
+    func testARouteIsNotForgottenWhileThisMacIsSignedOut() async throws {
+        _ = try await turnOn()
+        tailscale.name = ""
+        let error = await failure { try await self.relay.turnOff() }
+        XCTAssertNotNil(error)
+        tailscale.name = "mac.ts.net"
+        try await relay.sync(macHost: "mac.ts.net")
+        XCTAssertNil(tailscale.routes["7444"])
+    }
+
     func testAnotherPortTakesThePlaceOfTheFirst() async throws {
         _ = try await turnOn()
         let port = try await turnOn(port: 7555)
@@ -355,14 +382,14 @@ final class TabletRelayTests: XCTestCase {
         let port = try await turnOn()
         for target in [
             "/", "/x", "/api", "/API/status", "/apix/status", "/x/api/status", "/%2Fapi/status", "/;/api/status", "/.%2Fapi/status",
-            "/api%2Fstatus", "/api/..%2Fx", "/api/%2e%2e/x", "/api/status?next=/../x", "/api/status%3Fa=b", "/api/%5C..%5Cx", "/api/a%0D%0Ab",
+            "/api%2Fstatus", "/api/..%2Fx", "/api/..%2F%CC%81x", "/api/x/%2F%CC%81y", "/api/%2e%2e/x", "/api/status?next=/../x", "/api/status%3Fa=b", "/api/%5C..%5Cx", "/api/a%0D%0Ab",
         ] {
             _ = try ask("GET", target, on: port, ["Cookie": "sid=mac"])
         }
         XCTAssertFalse(tablet.requests.isEmpty)
         for request in tablet.requests {
             let path = request.line.split(separator: " ")[1]
-            XCTAssertTrue(path.hasPrefix("/api/") && !path.contains("/../") && !path.contains("?"), request.line)
+            XCTAssertTrue(path.hasPrefix("/api/") && !path.contains("/..") && !path.contains("?") && !path.contains("//"), request.line)
             XCTAssertNil(request.headers["cookie"])
             XCTAssertEqual(Set(request.headers.keys).subtracting(["host", "accept", "accept-encoding", "accept-language", "connection", "user-agent"]), [], request.line)
         }
@@ -416,7 +443,9 @@ final class TabletRelayTests: XCTestCase {
         XCTAssertEqual(text(try ask("GET", "/display/1", on: port)), text(page))
         XCTAssertEqual(text(try ask("GET", "/app.js", on: port)), "// mac")
         XCTAssertEqual(try ask("HEAD", "/app.js", on: port).headers["content-length"], "6")
-        for path in ["/none.js", "/settings.json", "/../settings.json", "/web/app.js", "/api"] {
+        // With a combining mark, a slash is no character of its own.
+        try Data("// outside".utf8).write(to: root.appendingPathComponent("\u{301}x.js"))
+        for path in ["/none.js", "/settings.json", "/../settings.json", "/..%2F%CC%81x.js", "/web/app.js", "/api"] {
             XCTAssertEqual(try ask("GET", path, on: port).status, 404, path)
         }
         XCTAssertEqual(try ask("POST", "/", on: port).status, 405)
@@ -443,6 +472,8 @@ final class TabletRelayTests: XCTestCase {
         // But a password that may have been counted already is not sent once more.
         tablet.dropsNext = true
         XCTAssertEqual(try ask("POST", "/api/auth/password", on: port, body: "wrong password").status, 502)
+        log.flush(writingRepeats: true)
+        XCTAssertTrue(log.tail(5).contains { $0.contains("login-error") && $0.contains("status=502") }, "\(log.tail(5))")
         XCTAssertFalse(tablet.requests.contains { $0.line.contains("password") })
     }
 
@@ -575,6 +606,18 @@ final class TabletRelayTests: XCTestCase {
 
     // MARK: - When the device does not answer
 
+    /// Turning on another device waits for Tailscale's command. Those who are connected must not.
+    func testASlowTailscaleHoldsUpNoViewer() async throws {
+        let port = try await turnOn()
+        tailscale.slow = true
+        let sync = Task { [relay] in try await relay!.sync(macHost: "mac.ts.net") }
+        try await Task.sleep(for: .milliseconds(300))
+        let start = Date()
+        XCTAssertEqual(try ask(on: port).status, 200)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.5)
+        try await sync.value
+    }
+
     func testAViewerIsToldThatNothingIsShared() async throws {
         let port = try await turnOn()
         tablet.stop() // The app is closed, the device is on.
@@ -644,18 +687,23 @@ private final class FakeTailscale {
     private let folder: URL
     private let journal: URL
     private let failing: URL
+    private let open: URL
+    private let slowing: URL
     private let named: URL
 
     init(in root: URL) throws {
         folder = root.appendingPathComponent("routes")
         journal = root.appendingPathComponent("changes.log")
         failing = root.appendingPathComponent("broken")
+        open = root.appendingPathComponent("funnel")
+        slowing = root.appendingPathComponent("slow")
         named = root.appendingPathComponent("name")
         path = root.appendingPathComponent("tailscale").path
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let script = """
         #!/bin/sh
         [ -e "\(failing.path)" ] && { echo "tailscale is stopped" >&2; exit 1; }
+        [ -e "\(slowing.path)" ] && sleep 3
         cd "\(folder.path)" || exit 1
         read -r name < "\(named.path)"
         if [ "$*" = "status --json" ]; then
@@ -669,7 +717,8 @@ private final class FakeTailscale {
                 tcp="$tcp,\\"$port\\":{\\"HTTPS\\":true}"
                 web="$web,\\"$at:$port\\":{\\"Handlers\\":{\\"/\\":{\\"Proxy\\":\\"$target\\"}}}"
             done
-            echo "{\\"TCP\\":{${tcp#,}},\\"Web\\":{${web#,}}}"
+            [ -e "\(open.path)" ] && echo "{\\"AllowFunnel\\":{\\"$name:7444\\":true}," || echo "{"
+            echo "\\"TCP\\":{${tcp#,}},\\"Web\\":{${web#,}}}"
             exit 0
         fi
         echo "$*" >> "\(journal.path)"
@@ -720,12 +769,14 @@ private final class FakeTailscale {
         ((try? String(contentsOf: journal, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
     }
 
-    var broken: Bool {
-        get { FileManager.default.fileExists(atPath: failing.path) }
-        set {
-            if newValue { FileManager.default.createFile(atPath: failing.path, contents: nil) }
-            else { try? FileManager.default.removeItem(at: failing) }
-        }
+    var broken: Bool { get { flag(failing) } set { setFlag(failing, newValue) } }
+    /// Whether port 7444 is open to the internet.
+    var funnel: Bool { get { flag(open) } set { setFlag(open, newValue) } }
+    var slow: Bool { get { flag(slowing) } set { setFlag(slowing, newValue) } }
+
+    private func flag(_ file: URL) -> Bool { FileManager.default.fileExists(atPath: file.path) }
+    private func setFlag(_ file: URL, _ value: Bool) {
+        if value { FileManager.default.createFile(atPath: file.path, contents: nil) } else { try? FileManager.default.removeItem(at: file) }
     }
 }
 
