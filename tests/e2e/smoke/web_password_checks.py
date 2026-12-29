@@ -144,6 +144,10 @@ def run_password_checks(ws_url, web_dir, handler):
         cdp.call('Page.reload', session_id=session)
         wait(f"{title}.checkVisibility() && {title}.textContent.startsWith('The host is locked.')")
         assert not cdp.evaluate("document.getElementById('unlockForm').checkVisibility()", session), 'Asked for a password to unlock'
+        # Nor put its own words in the title, as a host that updates itself may.
+        PasswordHandler.first = ({'displays': [], 'update': {'state': 'installing', 'available': '9.9'}}, 200)
+        cdp.call('Page.reload', session_id=session)
+        wait(f"{title}.checkVisibility() && {title}.textContent.startsWith('No display')")
         # Nor can it get at the keyboard, clipboard or files of the viewer: an Android device can only be watched.
         PasswordHandler.first = None
         PasswordHandler.granted.clear()

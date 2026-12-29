@@ -1,4 +1,4 @@
-import { api, readStorage, removeStorage, sessionHeaders, writeStorage } from './api.js';
+import { api, deviceBehindMac, readStorage, removeStorage, sessionHeaders, writeStorage } from './api.js';
 import { copyTextToClipboard } from './clipboard-data.js';
 import { getLanguage, localizeError, t } from './i18n.js';
 import { formatNetworkPath, initConnectionAuth } from './panels.js';
@@ -261,6 +261,7 @@ export function initOverlay({
   };
 
   const receiveHostUpdate = (update) => {
+    if (deviceBehindMac()) return false; // It does not update itself, and its words would be taken for the Mac's.
     const panels = getPanels();
     panels.refreshUpdate(update);
     if (hostUpdating || terminalUpdate) {
