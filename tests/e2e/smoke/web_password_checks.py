@@ -38,6 +38,8 @@ def run_password_checks(ws_url, web_dir, handler):
                 self.logins.append(password)
                 if password == '맞는 비밀번호':
                     return self._send_json({'session': SESSION})
+                if password == 'device off':  # What a Mac answers for an Android device behind it.
+                    return self._send_json({'error': 'my-tablet does not answer.'}, 502)
                 return self._send_json({'error': 'Incorrect password.', 'code': 'password-invalid'}, 401)
             if self.path == '/api/auth/logout':
                 return self._send_json({})
@@ -91,15 +93,18 @@ def run_password_checks(ws_url, web_dir, handler):
         submit('wrong')
         wait(f"!{error}.hidden && {error}.textContent === 'Incorrect password.'")
         wait(card)
+        submit('device off')
+        wait(f"!{error}.hidden && {error}.textContent === 'my-tablet does not answer.'")
+        wait(card)
         submit('맞는 비밀번호')
         wait("document.getElementById('passwordForm').hidden && !document.getElementById('passwordForm').checkVisibility()")
-        assert PasswordHandler.logins == ['wrong', '맞는 비밀번호'], PasswordHandler.logins
+        assert PasswordHandler.logins == ['wrong', 'device off', '맞는 비밀번호'], PasswordHandler.logins
         wait(lambda: '/api/status' in PasswordHandler.granted)
         # A reload must ask again: the grant lives in this page only.
         cdp.call('Page.reload', session_id=session)
         wait(card)
         with diag.lock:
-            unexpected = [e for e in diag.http_errors if not e.startswith(f'HTTP 401 {url}api/')]
+            unexpected = [e for e in diag.http_errors if not e.startswith((f'HTTP 401 {url}api/', f'HTTP 502 {url}api/auth/password'))]
             assert not (diag.console_errors or diag.page_errors or unexpected), (
                 diag.console_errors, diag.page_errors, unexpected)
         print('web_smoke.py: password card focus, rejection, login, session header, reload PASS')

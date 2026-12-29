@@ -94,7 +94,7 @@ export async function login(password) {
   const data = await response.json();
   if (!response.ok || !/^[0-9a-f]{64}$/.test(data.session || '')) {
     throw Object.assign(new Error('Login failed'), {
-      code: data.code, wait: Number(response.headers.get('Retry-After')) || 1,
+      code: data.code, wait: Number(response.headers.get('Retry-After')) || 1, reason: data.code ? '' : data.error,
     });
   }
   if (generation !== attempt) return false;
