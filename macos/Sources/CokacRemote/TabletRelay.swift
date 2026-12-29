@@ -56,11 +56,11 @@ actor TabletRelay {
     static let localPort: UInt16 = 17582
     static let defaultPort = 7444
     private static let maxBody = 512 * 1024 // As on the device.
-    private static let maxOpen = 16 // The device takes 64 connections, for its own viewers too.
 
     private struct Way: Sendable {
         let origin: String
         let tablet: Tablet
+        let http: PinnedHTTP
     }
 
     private let webRoot: URL
@@ -77,8 +77,6 @@ actor TabletRelay {
     private var quitting = false
     /// Outside of the actor, which waits for Tailscale's command at times. Viewers need not.
     private let way = OSAllocatedUnfairLock<Way?>(initialState: nil)
-    /// Requests that wait for the device.
-    private let open = OSAllocatedUnfairLock(initialState: 0)
     /// The password of this Mac, with a limit of its own on attempts here.
     private let own = RemotePassword(record: "")
     private let ownRecord = OSAllocatedUnfairLock(initialState: "")
@@ -149,19 +147,31 @@ actor TabletRelay {
             try SettingsStore.update(at: settingsURL) { $0["tabletRelayRoute"] = tablet.port }
         }
         let origin = "https://\(macHost.lowercased()):\(tablet.port)"
-        way.withLock { $0 = Way(origin: origin, tablet: tablet) }
+        let old = way.withLock { $0 }
+        guard old?.tablet != tablet || old?.origin != origin else { return }
+        old?.http.close()
+        let next = Way(origin: origin, tablet: tablet, http: PinnedHTTP(
+            host: tablet.address, port: tabletPort, maxResponseBytes: Self.maxBody, timeout: timeout) { Self.keyPrint($0) == tablet.key })
+        way.withLock { $0 = next }
     }
 
     /// Lets nobody through any more, but keeps the local port for as long as the route leads to it.
     private func end() async throws {
-        way.withLock { $0 = nil }
+        closeWay()
         try dropRoute()
         endGuard()
         await stop()
     }
 
+    private func closeWay() {
+        way.withLock { way in
+            way?.http.close()
+            way = nil
+        }
+    }
+
     func stop() async {
-        way.withLock { $0 = nil }
+        closeWay()
         let old = server
         server = nil
         await old?.stop()
@@ -287,13 +297,14 @@ actor TabletRelay {
     /// What the user compares with the app on the device before turning the relay on. Sends no request.
     func look(at address: String) async throws -> (fingerprint: String, key: String) {
         let seen = OSAllocatedUnfairLock<(fingerprint: String, key: String)?>(initialState: nil)
-        do {
-            _ = try await PinnedHTTP.send("GET", "/", to: address, port: tabletPort, timeout: timeout) { certificate in
-                if let key = Self.keyPrint(certificate) {
-                    seen.withLock { $0 = (Self.fingerprint(certificate), key) }
-                }
-                return false
+        let http = PinnedHTTP(host: address, port: tabletPort, timeout: timeout) { certificate in
+            if let key = Self.keyPrint(certificate) {
+                seen.withLock { $0 = (Self.fingerprint(certificate), key) }
             }
+            return false
+        }
+        do {
+            _ = try await http.send("GET", "/")
         } catch {
             if let found = seen.withLock({ $0 }) { return found }
             throw Trouble(error)
@@ -393,24 +404,16 @@ actor TabletRelay {
         // was checked for this Mac's address above, so here both are the device's own.
         if method != "GET" { passed["Origin"] = "https://\(way.tablet.address):\(tabletPort)" }
 
-        // The user may have taken another device, or none, while the viewer was still sending.
-        guard self.way.withLock({ $0?.tablet }) == way.tablet else { return .error("Unknown host.", status: 403) }
-        guard open.withLock({ open in
-            guard open < Self.maxOpen else { return false }
-            open += 1
-            return true
-        }) else { return .error("Too many requests at once.", status: 503) }
-        defer { open.withLock { $0 -= 1 } }
         do {
-            let reply = try await PinnedHTTP.send(
-                method, url.percentEncodedPath, to: way.tablet.address, port: tabletPort, passed, body: method == "GET" ? Data() : body,
-                maxResponseBytes: Self.maxBody, timeout: timeout) { Self.keyPrint($0) == way.tablet.key }
+            let reply = try await way.http.send(method, url.percentEncodedPath, passed, body: method == "GET" ? Data() : body)
             // Always data, whatever the device calls it: a page from there would run under this Mac's name.
             // A 502 is this Mac's own word, and what is neither an answer nor an error leads elsewhere.
             let fits = reply.status == 200 || (400...599).contains(reply.status) && reply.status != 502
             return HostResponse(
                 status: fits ? reply.status : 500, type: "application/json", body: reply.body,
                 extraHeaders: reply.headers["retry-after"].flatMap { Int($0) }.map { ["Retry-After": "\($0)"] } ?? [:])
+        } catch is PinnedHTTP.TooManyRequests {
+            return .error("Too many requests at once.", status: 503)
         } catch {
             let korean = headers["accept-language"]?.lowercased().hasPrefix("ko") == true
             return .error(Trouble(error).text(way.tablet.name, korean: korean), status: 502)

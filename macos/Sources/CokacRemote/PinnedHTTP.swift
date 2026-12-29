@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import os
 import Security
 
 /// Requests to a device whose certificate no authority has signed, and which is known by that alone.
@@ -13,7 +14,7 @@ import Security
 /// The bounds are those of `PeerHTTP`, for the same reasons: an answer has a largest size, a time in which
 /// something has to arrive and one in which all of it has to. No redirect is followed. Each request has a
 /// connection of its own, so none is sent on one that the device is about to close.
-enum PinnedHTTP {
+final class PinnedHTTP: Sendable {
     struct Reply: Sendable {
         let status: Int
         let headers: [String: String]
@@ -23,13 +24,41 @@ enum PinnedHTTP {
     /// The other end is not the one that was asked for. Nothing was sent to it.
     struct Untrusted: Error {}
     struct ResponseTooLarge: Error {}
+    struct TooManyRequests: Error {}
+
+    private static let maxOpen = 16 // The device takes 64 connections, for its own viewers too.
+
+    private let host: String
+    private let port: Int
+    private let maxResponseBytes: Int
+    private let timeout: TimeInterval
+    private let trusts: @Sendable (SecCertificate) -> Bool
+    /// Nil once it is closed.
+    private let open = OSAllocatedUnfairLock<[ObjectIdentifier: PinnedExchange]?>(initialState: [:])
 
     /// `trusts` alone decides about the certificate, and no request is sent before it has.
     /// `timeout` is for as long as nothing arrives, three times that for the whole.
-    static func send(
-        _ method: String, _ path: String, to host: String, port: Int, _ headers: [String: String] = [:], body: Data = Data(),
-        maxResponseBytes: Int = 64 * 1024, timeout: TimeInterval, trusts: @escaping @Sendable (SecCertificate) -> Bool
-    ) async throws -> Reply {
+    init(
+        host: String, port: Int, maxResponseBytes: Int = 64 * 1024, timeout: TimeInterval,
+        trusts: @escaping @Sendable (SecCertificate) -> Bool
+    ) {
+        self.host = host
+        self.port = port
+        self.maxResponseBytes = maxResponseBytes
+        self.timeout = timeout
+        self.trusts = trusts
+    }
+
+    /// Ends what is open. After it nothing is sent any more.
+    func close() {
+        let all = open.withLock { open in
+            defer { open = nil }
+            return open
+        }
+        all?.values.forEach { $0.cancel() }
+    }
+
+    func send(_ method: String, _ path: String, _ headers: [String: String] = [:], body: Data = Data()) async throws -> Reply {
         let lines = ["\(method) \(path) HTTP/1.1", "Host: \(host):\(port)", "Connection: close", "Content-Length: \(body.count)"]
             + headers.map { "\($0): \($1)" }
         guard let port = UInt16(exactly: port).flatMap({ NWEndpoint.Port(rawValue: $0) }), path.utf8.allSatisfy({ $0 > 32 && $0 < 127 }),
@@ -37,7 +66,13 @@ enum PinnedHTTP {
         let exchange = PinnedExchange(
             Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8) + body, to: .hostPort(host: .init(host), port: port),
             maxResponseBytes: maxResponseBytes, timeout: timeout, trusts: trusts)
-        return try await withTaskCancellationHandler { try await exchange.run() } onCancel: { exchange.cancel() }
+        try open.withLock { open in
+            guard let count = open?.count else { throw CancellationError() }
+            guard count < Self.maxOpen else { throw TooManyRequests() }
+            open?[ObjectIdentifier(exchange)] = exchange
+        }
+        defer { open.withLock { _ = $0?.removeValue(forKey: ObjectIdentifier(exchange)) } }
+        return try await exchange.run()
     }
 }
 

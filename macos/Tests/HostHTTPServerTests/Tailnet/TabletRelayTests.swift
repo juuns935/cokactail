@@ -706,11 +706,7 @@ final class TabletRelayTests: XCTestCase {
         relay = makeRelay(timeout: 2)
         let port = try await turnOn()
         tablet.silent = true
-        let clients = try (0..<40).map { _ -> TCPClient in
-            let client = try TCPClient(port: port)
-            try client.write("GET /api/status HTTP/1.1\r\nHost: mac.ts.net:7444\r\nX-Forwarded-For: 100.64.0.9\r\n\r\n")
-            return client
-        }
+        let clients = try requests(40, on: port)
         try await wait { tablet.connections >= 16 }
         XCTAssertEqual(try ask(on: port).status, 503)
         XCTAssertEqual(tablet.connections, 16)
@@ -720,18 +716,41 @@ final class TabletRelayTests: XCTestCase {
         XCTAssertEqual(try ask(on: port).status, 200)
     }
 
+    /// The user may take another because the first does not answer.
+    func testAnotherDeviceDoesNotWaitForWhatTheFirstLeftOpen() async throws {
+        await relay.stop()
+        relay = makeRelay(timeout: 30)
+        let port = try await turnOn()
+        tablet.silent = true
+        let clients = try requests(16, on: port)
+        try await wait { tablet.requests.count == 16 }
+        tablet.silent = false
+        var other = try choice()
+        other.name = "other-tablet"
+        try await relay.turnOn(other, macHost: "mac.ts.net")
+        XCTAssertEqual(try ask(on: port).status, 200)
+        for client in clients { XCTAssertEqual(try client.response().status, 502) }
+    }
+
+    private func requests(_ count: Int, on port: UInt16) throws -> [TCPClient] {
+        try (0..<count).map { _ in
+            let client = try TCPClient(port: port)
+            try client.write("GET /api/status HTTP/1.1\r\nHost: mac.ts.net:7444\r\nX-Forwarded-For: 100.64.0.9\r\n\r\n")
+            return client
+        }
+    }
+
     func testTurningItOffEndsWhatIsOpen() async throws {
         await relay.stop()
         relay = makeRelay(timeout: 30)
         let port = try await turnOn()
         tablet.silent = true
-        let client = try TCPClient(port: port)
-        try client.write("GET /api/status HTTP/1.1\r\nHost: mac.ts.net:7444\r\nX-Forwarded-For: 100.64.0.9\r\n\r\n")
+        let clients = try requests(1, on: port)
         try await wait { !tablet.requests.isEmpty }
         let start = Date()
         try await relay.turnOff()
         XCTAssertLessThan(Date().timeIntervalSince(start), 5)
-        client.close()
+        clients.forEach { $0.close() }
     }
 
     /// A viewer may still be sending when the user takes another device, or the password may be being looked at.
@@ -744,14 +763,14 @@ final class TabletRelayTests: XCTestCase {
         other.key = try XCTUnwrap(FakeIdentity().keyPrint)
         try await relay.turnOn(other, macHost: "mac.ts.net")
         try client.write(Self.password)
-        XCTAssertEqual(try client.response().status, 403)
+        XCTAssertEqual(try client.response().status, 502)
         XCTAssertEqual(tablet.connections, 0)
     }
 
     func testARequestCannotHoldAnother() async throws {
         for (path, value) in [("/api/a", "x\r\nHost: y"), ("/api/a", "x\n"), ("/api/a HTTP/1.1\r\nHost: y", "x"), ("/api/a b", "x")] {
             do {
-                _ = try await PinnedHTTP.send("GET", path, to: "127.0.0.1", port: Int(tablet.port), ["Content-Type": value], timeout: 2) { _ in true }
+                _ = try await PinnedHTTP(host: "127.0.0.1", port: Int(tablet.port), timeout: 2) { _ in true }.send("GET", path, ["Content-Type": value])
                 XCTFail("sent \(path) \(value)")
             } catch {}
         }
@@ -1017,8 +1036,8 @@ final class TabletRelayTests: XCTestCase {
             let port = Int(CommandLine.arguments[1])!
             func ask(_ method: String, _ path: String, _ body: String = "", accept: Bool = true) async {
                 do {
-                    let reply = try await PinnedHTTP.send(method, path, to: "127.0.0.1", port: port, body: Data(body.utf8), timeout: 5) { _ in accept }
-                    print(path, reply.status)
+                    let http = PinnedHTTP(host: "127.0.0.1", port: port, timeout: 5) { _ in accept }
+                    print(path, try await http.send(method, path, body: Data(body.utf8)).status)
                 } catch { print(path, error) }
             }
             await ask("GET", "/api/status")
