@@ -149,20 +149,13 @@ def run_password_checks(ws_url, web_dir, handler):
         PasswordHandler.first = ({'displays': [], 'update': {'state': 'installing', 'available': '9.9'}}, 200)
         cdp.call('Page.reload', session_id=session)
         wait(f"{title}?.checkVisibility() && {title}.textContent.startsWith('No display')")
-        # Nor can it get at the keyboard, clipboard or files of the viewer: an Android device can only be watched.
-        PasswordHandler.first = None
-        PasswordHandler.granted.clear()
-        cdp.call('Page.reload', session_id=session)
-        wait(card)
-        submit('맞는 비밀번호')
-        wait(lambda: '/api/status' in PasswordHandler.granted)
-        only = "(import('/api.js').then((m) => m.api('/api/status')).then((s) => { window.only = String(s.viewOnly); }).catch(() => {}), window.only)"
-        wait(f"{only} === 'true'")
-        PasswordHandler.device = ''  # Unlike any other host.
-        cdp.call('Page.reload', session_id=session)
-        wait(card)
-        submit('맞는 비밀번호')
-        wait(f"{only} === 'undefined'")
+        # Nor choose its name there, or get at the keyboard, clipboard or files of the viewer: it can only be watched.
+        screen = {'id': '1', 'name': 'Screen', 'width': 1440, 'height': 900, 'pixelWidth': 1440, 'pixelHeight': 900, 'primary': True}
+        PasswordHandler.first = ({'name': 'Enter the Mac password', 'platform': 'android', 'displays': [screen], 'viewOnly': False}, 200)
+        for device, name in (('my-tablet', 'my-tablet'), ('', 'Enter the Mac password')):  # Any other host is taken at its word.
+            PasswordHandler.device = device
+            cdp.call('Page.reload', session_id=session)
+            wait(f"document.title.startsWith('{name}') && document.getElementById('viewOnly').hidden === {'false' if device else 'true'}")
         with diag.lock:
             unexpected = [e for e in diag.http_errors if not e.startswith((f'HTTP 401 {url}api/', f'HTTP 502 {url}api/'))]
             assert not (diag.console_errors or diag.page_errors or unexpected), (
