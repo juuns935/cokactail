@@ -15,7 +15,6 @@ final class PeerHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     struct ResponseTooLarge: Error {}
     struct DeadlineExceeded: Error {}
-    struct Untrusted: Error {}
 
     static let shared = PeerHTTP()
     /// The replies asked for here are a few hundred bytes of JSON.
@@ -28,22 +27,15 @@ final class PeerHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     }
 
     private let maxResponseBytes: Int
-    private let trusts: (@Sendable (SecCertificate) -> Bool)?
     private let lock = NSLock()
     private var exchanges: [Int: Exchange] = [:]
-    private var closed = false
     private var session: URLSession!
 
-    /// With `trusts`, that alone decides about the certificate of the other end, in place of the
-    /// authorities that this Mac knows. No request is sent before it has.
-    init(maxResponseBytes: Int = PeerHTTP.defaultMaxResponseBytes, trusts: (@Sendable (SecCertificate) -> Bool)? = nil) {
+    init(maxResponseBytes: Int = PeerHTTP.defaultMaxResponseBytes) {
         self.maxResponseBytes = maxResponseBytes
-        self.trusts = trusts
         super.init()
         let config = URLSessionConfiguration.ephemeral
         config.connectionProxyDictionary = [:]
-        config.httpCookieStorage = nil
-        config.urlCache = nil
         session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }
 
@@ -52,25 +44,13 @@ final class PeerHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     /// `timeoutInterval` still ends an exchange that goes quiet; `deadline` ends one that
     /// does not.
     func send(_ request: URLRequest, deadline: TimeInterval, completion: @escaping Completion) {
-        let made = lock.withLock { () -> URLSessionDataTask? in
-            guard !closed else { return nil }
-            let task = session.dataTask(with: request)
-            exchanges[task.taskIdentifier] = Exchange(completion: completion)
-            return task
-        }
-        guard let task = made else { return completion(nil, nil, URLError(.cancelled)) }
+        let task = session.dataTask(with: request)
+        lock.withLock { exchanges[task.taskIdentifier] = Exchange(completion: completion) }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + deadline) { [weak self, weak task] in
             guard let self, let task else { return }
             self.end(task, because: DeadlineExceeded())
         }
         task.resume()
-    }
-
-    /// Ends what is open. Without this the session, and this object with it, stays for good. After it
-    /// `send` only fails, as a request on a session that has ended would raise an exception.
-    func close() {
-        lock.withLock { closed = true }
-        session.invalidateAndCancel()
     }
 
     /// Stops an exchange that is still open and remembers why. The completion is called
@@ -87,21 +67,6 @@ final class PeerHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     }
 
     // MARK: - URLSession
-
-    func urlSession(
-        _ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
-        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-    ) {
-        guard let trusts, let trust = challenge.protectionSpace.serverTrust else {
-            return completionHandler(.performDefaultHandling, nil)
-        }
-        if let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let own = chain.first, trusts(own) {
-            completionHandler(.useCredential, URLCredential(trust: trust))
-        } else {
-            end(task, because: Untrusted())
-            completionHandler(.cancelAuthenticationChallenge, nil)
-        }
-    }
 
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,

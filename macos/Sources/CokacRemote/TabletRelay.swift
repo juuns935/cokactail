@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Network
 import os
 import Security
 
@@ -23,12 +24,13 @@ actor TabletRelay {
 
     /// Why a request did not get to the device.
     enum Trouble: Error {
-        case otherKey, notShared, silent
+        case otherKey, notShared, insecure, silent
 
-        init(_ error: Error?) {
+        init(_ error: Error) {
             switch error {
-            case is PeerHTTP.Untrusted: self = .otherKey
-            case let error as URLError where error.code == .cannotConnectToHost: self = .notShared
+            case is PinnedHTTP.Untrusted: self = .otherKey
+            case NWError.posix(.ECONNREFUSED): self = .notShared
+            case NWError.tls: self = .insecure
             default: self = .silent
             }
         }
@@ -41,6 +43,9 @@ actor TabletRelay {
             case .notShared: korean
                 ? "\(name)은(는) 켜져 있지만 화면을 공유하고 있지 않습니다. 그 기기에서 CokacRemote Host를 열고 공유를 시작하세요."
                 : "\(name) is on, but its screen is not shared. Open CokacRemote Host on it and start sharing."
+            case .insecure: korean
+                ? "\(name)이(가) 응답하지만 보안 연결을 맺지 못했습니다. 그 기기의 CokacRemote Host에서 공유를 껐다가 다시 켜세요. 그래도 안 되면 Mac의 CokacRemote를 업데이트하세요."
+                : "\(name) answers, but no secure connection to it could be made. Stop sharing in CokacRemote Host on it and start again. If that does not help, update CokacRemote on the Mac."
             case .silent: korean
                 ? "\(name)이(가) 응답하지 않습니다. 꺼져 있거나 Tailscale에 연결되어 있지 않을 수 있습니다. 켜져 있다면 그 기기에서 CokacRemote Host를 열어 공유 중인지 확인하세요."
                 : "\(name) does not answer. It may be turned off or not connected to Tailscale. If it is on, open CokacRemote Host on it and see whether the screen is shared."
@@ -51,11 +56,11 @@ actor TabletRelay {
     static let localPort: UInt16 = 17582
     static let defaultPort = 7444
     private static let maxBody = 512 * 1024 // As on the device.
+    private static let maxOpen = 16 // The device takes 64 connections, for its own viewers too.
 
     private struct Way: Sendable {
         let origin: String
         let tablet: Tablet
-        let http: PeerHTTP
     }
 
     private let webRoot: URL
@@ -72,6 +77,8 @@ actor TabletRelay {
     private var quitting = false
     /// Outside of the actor, which waits for Tailscale's command at times. Viewers need not.
     private let way = OSAllocatedUnfairLock<Way?>(initialState: nil)
+    /// Requests that wait for the device.
+    private let open = OSAllocatedUnfairLock(initialState: 0)
     /// The password of this Mac, with a limit of its own on attempts here.
     private let own = RemotePassword(record: "")
     private let ownRecord = OSAllocatedUnfairLock(initialState: "")
@@ -142,30 +149,19 @@ actor TabletRelay {
             try SettingsStore.update(at: settingsURL) { $0["tabletRelayRoute"] = tablet.port }
         }
         let origin = "https://\(macHost.lowercased()):\(tablet.port)"
-        let old = way.withLock { $0 }
-        guard old?.tablet != tablet || old?.origin != origin else { return }
-        old?.http.close()
-        let next = Way(origin: origin, tablet: tablet, http: PeerHTTP(maxResponseBytes: Self.maxBody) { Self.keyPrint($0) == tablet.key })
-        way.withLock { $0 = next }
+        way.withLock { $0 = Way(origin: origin, tablet: tablet) }
     }
 
     /// Lets nobody through any more, but keeps the local port for as long as the route leads to it.
     private func end() async throws {
-        closeWay()
+        way.withLock { $0 = nil }
         try dropRoute()
         endGuard()
         await stop()
     }
 
-    private func closeWay() {
-        way.withLock { way in
-            way?.http.close()
-            way = nil
-        }
-    }
-
     func stop() async {
-        closeWay()
+        way.withLock { $0 = nil }
         let old = server
         server = nil
         await old?.stop()
@@ -291,17 +287,18 @@ actor TabletRelay {
     /// What the user compares with the app on the device before turning the relay on. Sends no request.
     func look(at address: String) async throws -> (fingerprint: String, key: String) {
         let seen = OSAllocatedUnfairLock<(fingerprint: String, key: String)?>(initialState: nil)
-        let http = PeerHTTP { certificate in
-            if let key = Self.keyPrint(certificate) {
-                seen.withLock { $0 = (Self.fingerprint(certificate), key) }
+        do {
+            _ = try await PinnedHTTP.send("GET", "/", to: address, port: tabletPort, timeout: timeout) { certificate in
+                if let key = Self.keyPrint(certificate) {
+                    seen.withLock { $0 = (Self.fingerprint(certificate), key) }
+                }
+                return false
             }
-            return false
+        } catch {
+            if let found = seen.withLock({ $0 }) { return found }
+            throw Trouble(error)
         }
-        defer { http.close() }
-        let result = await send("GET", "/", to: address, over: http)
-        if let found = seen.withLock({ $0 }) { return found }
-        guard case .failure(let error) = result else { throw Trouble.silent }
-        throw Trouble(error)
+        throw Trouble.silent // It gets no answer, as it accepts none.
     }
 
     static func keyPrint(_ certificate: SecCertificate) -> String? {
@@ -388,12 +385,33 @@ actor TabletRelay {
         // back: cookies do not know ports, so they are those of this Mac's host and of whatever else
         // has this name. The device needs none, a sign-in is the session header. Nor is it told the
         // viewer's address: it could not tell that from what a caller makes up.
-        let result = await send(
-            request.method == "HEAD" ? "GET" : request.method, request.path, to: way.tablet.address, over: way.http,
-            ["X-CokacRemote-Session": headers["x-cokacremote-session"], "Content-Type": headers["content-type"]], body: body)
-        switch result {
-        case .success(let answer): return answer
-        case .failure(let error):
+        let method = request.method == "HEAD" ? "GET" : request.method
+        var url = URLComponents()
+        url.path = request.path
+        var passed = ["X-CokacRemote-Session": headers["x-cokacremote-session"], "Content-Type": headers["content-type"]].compactMapValues { $0 }
+        // The device refuses what is meant for another address, or comes from a page of another one. That
+        // was checked for this Mac's address above, so here both are the device's own.
+        if method != "GET" { passed["Origin"] = "https://\(way.tablet.address):\(tabletPort)" }
+
+        // The user may have taken another device, or none, while the viewer was still sending.
+        guard self.way.withLock({ $0?.tablet }) == way.tablet else { return .error("Unknown host.", status: 403) }
+        guard open.withLock({ open in
+            guard open < Self.maxOpen else { return false }
+            open += 1
+            return true
+        }) else { return .error("Too many requests at once.", status: 503) }
+        defer { open.withLock { $0 -= 1 } }
+        do {
+            let reply = try await PinnedHTTP.send(
+                method, url.percentEncodedPath, to: way.tablet.address, port: tabletPort, passed, body: method == "GET" ? Data() : body,
+                maxResponseBytes: Self.maxBody, timeout: timeout) { Self.keyPrint($0) == way.tablet.key }
+            // Always data, whatever the device calls it: a page from there would run under this Mac's name.
+            // A 502 is this Mac's own word, and what is neither an answer nor an error leads elsewhere.
+            let fits = reply.status == 200 || (400...599).contains(reply.status) && reply.status != 502
+            return HostResponse(
+                status: fits ? reply.status : 500, type: "application/json", body: reply.body,
+                extraHeaders: reply.headers["retry-after"].flatMap { Int($0) }.map { ["Retry-After": "\($0)"] } ?? [:])
+        } catch {
             let korean = headers["accept-language"]?.lowercased().hasPrefix("ko") == true
             return .error(Trouble(error).text(way.tablet.name, korean: korean), status: 502)
         }
@@ -411,51 +429,5 @@ actor TabletRelay {
             body = Data(String(decoding: body, as: UTF8.self).replacingOccurrences(of: "<html", with: "<html data-device=\"\(safe)\"").utf8)
         }
         return HostResponse(status: 200, type: type, body: body)
-    }
-
-    /// The device refuses what is meant for another address, or comes from a page of another one. That
-    /// was checked for this Mac's address above, so here both are the device's own.
-    private nonisolated func send(
-        _ method: String, _ path: String, to address: String, over http: PeerHTTP, _ headers: [String: String?] = [:], body: Data = Data()
-    ) async -> Result<HostResponse, Error> {
-        var url = URLComponents()
-        url.scheme = "https"
-        url.host = address
-        url.port = tabletPort
-        let origin = url.string
-        url.path = path
-        guard let origin, let target = url.url else { return .failure(URLError(.badURL)) }
-        var request = URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
-        request.httpMethod = method
-        if method != "GET" {
-            request.setValue(origin, forHTTPHeaderField: "Origin")
-            request.httpBody = body
-        }
-        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
-
-        var result = await exchange(request, over: http)
-        // The device closes a connection that was quiet for a while, maybe just as this went out. A
-        // password is not sent once more, as the device may have counted it.
-        if case .failure(let error as URLError) = result, error.code == .networkConnectionLost, path != "/api/auth/password" {
-            result = await exchange(request, over: http)
-        }
-        return result
-    }
-
-    private nonisolated func exchange(_ request: URLRequest, over http: PeerHTTP) async -> Result<HostResponse, Error> {
-        await withCheckedContinuation { continuation in
-            http.send(request, deadline: timeout * 3) { body, response, error in
-                guard let body, let response = response as? HTTPURLResponse else {
-                    return continuation.resume(returning: .failure(error ?? URLError(.badServerResponse)))
-                }
-                // Always data, whatever the device calls it: a page from there would run under this Mac's name.
-                // A 502 is this Mac's own word, and what is neither an answer nor an error leads elsewhere.
-                let status = response.statusCode
-                let fits = status == 200 || (400...599).contains(status) && status != 502
-                continuation.resume(returning: .success(HostResponse(
-                    status: fits ? status : 500, type: "application/json", body: body,
-                    extraHeaders: response.value(forHTTPHeaderField: "Retry-After").map { ["Retry-After": $0] } ?? [:])))
-            }
-        }
     }
 }
