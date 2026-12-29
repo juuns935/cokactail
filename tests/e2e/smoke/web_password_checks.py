@@ -135,6 +135,8 @@ def run_password_checks(ws_url, web_dir, handler):
         wait(whose)
         submit('device off')
         wait(f"!{error}.hidden && {error}.textContent === 'my-tablet does not answer.'")
+        submit('wrong')
+        wait(f"!{error}.hidden && {error}.textContent === 'Incorrect password. That of the Mac is never sent to my-tablet, which needs a different one.'")
         # The device cannot have the page ask in any other way, such as for the password of the Mac to unlock it.
         PasswordHandler.first = ({'error': 'x', 'authRequired': True}, 401)
         cdp.evaluate("window.old = true", session)

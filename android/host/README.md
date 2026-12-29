@@ -35,13 +35,14 @@ A Mac that runs CokacRemote can open the device under its own address, for which
 that every browser and the viewer app accept. Nothing has to be installed on the devices you view from,
 and the list of addresses in step 2 above is not needed.
 
-1. **On the Android device**: enter a remote password, press *Save* and then *Start sharing the screen*.
-   Leave the app open. It shows the SHA-256 fingerprint of its certificate.
+1. **On the Android device**: enter a remote password other than that of the Mac, press *Save* and then
+   *Start sharing the screen*. Leave the app open. It shows the SHA-256 fingerprint of its certificate.
 2. **On the Mac**: choose *Android Device…* from the CokacRemote menu in the menu bar and select the device.
    Compare the fingerprint with the one on the device and press *They Match, Turn On*. The Mac shows
    the address, for example `https://my-mac.tailnet.ts.net:7444`.
 3. **On the device you view from**: open that address in a browser or the viewer app and enter the
-   password of the Android device, not that of the Mac.
+   password of the Android device, not that of the Mac. The Mac never passes its own on, so the device
+   would refuse it even if it had the same.
 
 Steps 1 and 2 are needed once; after that only the sharing has to be started. The Mac asks for the
 fingerprint again only if the app on the device was removed and installed anew: then turn this off in the

@@ -781,6 +781,48 @@ final class TabletRelayTests: XCTestCase {
         }
     }
 
+    /// A password manager that goes by the name alone may have offered it.
+    func testThePasswordOfTheMacDoesNotReachTheDevice() async throws {
+        relay = makeRelay(timeout: 20) // Each password takes seconds in a debug build on a busy Mac.
+        let port = try await turnOn()
+        for own in ["the password of the Mac", "and its next one"] {
+            try SettingsStore.update(at: settings) { $0["remotePassword"] = RemotePassword.verifier(for: own) }
+            let wrong = try ask("POST", "/api/auth/password", on: port, body: "wrong password")
+            let reply = try ask("POST", "/api/auth/password", on: port, body: own)
+            // The answer does not say that it was the Mac's either. Nobody can try passwords of the Mac here.
+            XCTAssertEqual(reply.status, 401)
+            XCTAssertEqual(reply.body, wrong.body)
+            XCTAssertEqual(reply.headers, wrong.headers)
+            XCTAssertFalse(tablet.requests.contains { $0.body.contains(own) })
+        }
+        XCTAssertEqual(tablet.requests.count, 4)
+        XCTAssertEqual(Set(tablet.requests.map(\.body)).count, 3)
+        XCTAssertEqual(try ask("POST", "/api/auth/password", on: port, body: Self.password).status, 200)
+        // The Mac host goes on with its password when the settings cannot be read any more. So does this.
+        try Data("{".utf8).write(to: settings)
+        XCTAssertEqual(try ask("POST", "/api/auth/password", on: port, body: "and its next one").status, 401)
+        XCTAssertFalse(tablet.requests.contains { $0.body.contains("and its next one") })
+    }
+
+    /// The device sees what arrives, so it could try passwords of the Mac here itself. Its answers count for nothing.
+    func testAttemptsAreLimitedWhateverTheDeviceSays() async throws {
+        try SettingsStore.update(at: settings) { $0["remotePassword"] = RemotePassword.verifier(for: "the password of the Mac") }
+        relay = makeRelay(timeout: 20)
+        let port = try await turnOn()
+        // The first wait is over in 2 seconds, which may be less than an attempt takes here. Each is twice as long.
+        var reply = try ask("POST", "/api/auth/password", on: port, body: Self.password), passed = 0
+        while reply.status == 200, passed < 9 {
+            passed += 1
+            reply = try ask("POST", "/api/auth/password", on: port, body: Self.password)
+        }
+        XCTAssertGreaterThanOrEqual(passed, 5)
+        XCTAssertEqual(reply.status, 429)
+        XCTAssertEqual(reply.json["code"] as? String, "password-wait")
+        XCTAssertGreaterThan(Int(reply.headers["retry-after"] ?? "") ?? 0, 0)
+        XCTAssertEqual(tablet.requests.count, passed)
+        XCTAssertEqual(try ask("POST", "/api/auth/password", on: port, ["X-Forwarded-For": "100.64.0.77"], body: Self.password).status, 200)
+    }
+
     func testSignInsAreRecordedWithTheViewersAddressAndWithoutSecrets() async throws {
         let port = try await turnOn()
         XCTAssertEqual(try ask("POST", "/api/auth/password", on: port, ["X-Forwarded-For": "100.64.0.8"], body: "wrong password").status, 401)

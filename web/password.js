@@ -50,7 +50,9 @@ export function initPasswordAuth({ showConnection, load }) {
       await load();
     } catch (error) {
       let message = error.reason || (ko ? '연결하지 못했습니다. HTTPS 연결을 확인하세요.' : 'Login failed. Check the HTTPS connection.');
+      const device = deviceBehindMac();
       if (error.code === 'password-invalid') message = ko ? '비밀번호가 올바르지 않습니다.' : 'Incorrect password.';
+      if (error.code === 'password-invalid' && device) message += ko ? ` Mac의 비밀번호는 ${device}에 보내지 않습니다. ${device}에는 다른 비밀번호를 정하세요.` : ` That of the Mac is never sent to ${device}, which needs a different one.`;
       if (error.code === 'password-busy') message = ko ? '호스트가 바쁩니다. 잠시 후 다시 시도하세요.' : 'The host is busy. Try again shortly.';
       if (error.code === 'password-wait') message = ko ? `${error.wait}초 후 다시 시도하세요.` : `Try again in ${error.wait} seconds.`;
       showPassword(error.code || 'password-required', message);

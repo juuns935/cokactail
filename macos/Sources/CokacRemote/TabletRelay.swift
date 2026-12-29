@@ -72,6 +72,9 @@ actor TabletRelay {
     private var quitting = false
     /// Outside of the actor, which waits for Tailscale's command at times. Viewers need not.
     private let way = OSAllocatedUnfairLock<Way?>(initialState: nil)
+    /// The password of this Mac, with a limit of its own on attempts here.
+    private let own = RemotePassword(record: "")
+    private let ownRecord = OSAllocatedUnfairLock(initialState: "")
 
     init(
         webRoot: URL, settingsURL: URL = SettingsStore.defaultURL, localPort: UInt16 = TabletRelay.localPort,
@@ -348,6 +351,39 @@ actor TabletRelay {
             return .error("Invalid HTTP request body.", status: 400)
         }
 
+        let signsIn = request.path == "/api/auth/password" && request.method == "POST"
+        let reply = signsIn ? await signIn(request, with: body, from: viewer, on: way) : await pass(request, body, on: way)
+        if signsIn || request.path == "/api/auth/logout" {
+            HostHTTPServer.recordSignIn(in: accessLog, path: request.path, reply: reply, peer: viewer, tablet: way.tablet.name)
+        }
+        return reply
+    }
+
+    /// Browsers and password managers may offer the password of the Mac here, as they go by its name. The
+    /// device never gets that one, but one that is wrong, so its answer is like that to any other. As the
+    /// device sees what arrives, it could still try passwords of the Mac here itself. So every attempt
+    /// counts as one at the Mac's own page would, whatever the device says to it.
+    private nonisolated func signIn(_ request: HTTPRequest, with password: Data, from viewer: String, on way: Way) async -> HostResponse {
+        if let record = SettingsStore.readDictionary(from: settingsURL)["remotePassword"] as? String {
+            ownRecord.withLock { known in
+                guard known != record else { return }
+                own.replace(record)
+                known = record
+            }
+        }
+        let verdict = await Task.detached { [own] in
+            own.route(peer: viewer, method: "POST", path: "/api/auth/password", session: "", cookie: "", body: password).1
+        }.value
+        guard let verdict else { return .error("Not available.", status: 503) }
+        switch ((try? JSONSerialization.jsonObject(with: verdict.body)) as? [String: Any])?["code"] as? String {
+        case "password-invalid", "password-unset": return await pass(request, password, on: way)
+        case "password-wait", "password-required": return verdict
+        default: return await pass(request, Data(UUID().uuidString.utf8), on: way)
+        }
+    }
+
+    private nonisolated func pass(_ request: HTTPRequest, _ body: Data, on way: Way) async -> HostResponse {
+        let headers = request.headers
         // Only these two mean something to the device. Above all no cookie goes there and none comes
         // back: cookies do not know ports, so they are those of this Mac's host and of whatever else
         // has this name. The device needs none, a sign-in is the session header. Nor is it told the
@@ -355,17 +391,12 @@ actor TabletRelay {
         let result = await send(
             request.method == "HEAD" ? "GET" : request.method, request.path, to: way.tablet.address, over: way.http,
             ["X-CokacRemote-Session": headers["x-cokacremote-session"], "Content-Type": headers["content-type"]], body: body)
-        let reply: HostResponse
         switch result {
-        case .success(let answer): reply = answer
+        case .success(let answer): return answer
         case .failure(let error):
             let korean = headers["accept-language"]?.lowercased().hasPrefix("ko") == true
-            reply = .error(Trouble(error).text(way.tablet.name, korean: korean), status: 502)
+            return .error(Trouble(error).text(way.tablet.name, korean: korean), status: 502)
         }
-        if request.path == "/api/auth/logout" || (request.path == "/api/auth/password" && request.method == "POST") {
-            HostHTTPServer.recordSignIn(in: accessLog, path: request.path, reply: reply, peer: viewer, tablet: way.tablet.name)
-        }
-        return reply
     }
 
     /// The web viewer of this Mac, told whose password it asks for.
