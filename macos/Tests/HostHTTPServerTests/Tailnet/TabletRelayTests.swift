@@ -1,0 +1,794 @@
+import AppKit
+import Darwin
+import Foundation
+import Network
+import Security
+import XCTest
+@testable import CokacRemote
+
+/// The way from `https://<this Mac>:<port>` through this Mac to an Android device.
+final class TabletRelayTests: XCTestCase {
+    private static let password = "correct horse"
+    private var root: URL!
+    private var settings: URL { root.appendingPathComponent("settings.json") }
+    private var log: AccessLog!
+    private var tailscale: FakeTailscale!
+    private var tablet: FakeTablet!
+    private var relay: TabletRelay!
+    private var localPort: UInt16 = 0
+    private let proxied = Flag(true)
+
+    override func setUp() async throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("CokacRemote-relay-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        log = AccessLog(url: root.appendingPathComponent("access.log"))
+        tailscale = try FakeTailscale(in: root)
+        tablet = try await FakeTablet(FakeIdentity())
+        localPort = try XCTUnwrap((UInt16(49_400)...49_600).shuffled().first { (try? TCPClient(port: $0)) == nil })
+        relay = makeRelay()
+    }
+
+    override func tearDown() async throws {
+        // Whatever a test did, these two belong to others.
+        XCTAssertEqual(tailscale.routes["443"], "http://127.0.0.1:8765")
+        XCTAssertEqual(tailscale.routes["7443"], "http://127.0.0.1:17581")
+        await relay.stop()
+        tablet.stop()
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func makeRelay(timeout: TimeInterval = 5) -> TabletRelay {
+        TabletRelay(
+            settingsURL: settings, localPort: localPort, tabletPort: Int(tablet.port), timeout: timeout, accessLog: log,
+            tailscale: { [path = tailscale.path] in path }, isProxy: { [proxied] _, _, _ in proxied.value })
+    }
+
+    private func choice(port: Int = 7444) throws -> TabletRelay.Tablet {
+        TabletRelay.Tablet(name: "my-tablet", address: "127.0.0.1", key: try XCTUnwrap(tablet.identity.keyPrint), port: port)
+    }
+
+    /// Turns the relay on and returns the port that it listens on.
+    private func turnOn(port: Int = 7444) async throws -> UInt16 {
+        try await relay.turnOn(try choice(port: port), macHost: "mac.ts.net")
+        let listening = await relay.listeningPort
+        return try XCTUnwrap(listening)
+    }
+
+    /// A viewer's request, as Tailscale Serve passes it on.
+    private func ask(
+        _ method: String = "GET", _ target: String = "/", on port: UInt16, _ headers: [String: String?] = [:], body: String = ""
+    ) throws -> WireResponse {
+        var all: [String: String?] = [
+            "Host": "mac.ts.net:7444", "X-Forwarded-For": "100.64.0.9", "X-Forwarded-Host": "mac.ts.net:7444",
+            "X-Forwarded-Proto": "https", "Connection": "close",
+        ]
+        if method != "GET" && method != "HEAD" { all["Origin"] = "https://mac.ts.net:7444" }
+        all.merge(headers) { $1 }
+        let client = try TCPClient(port: port)
+        let lines = ["\(method) \(target) HTTP/1.1", "Content-Length: \(body.utf8.count)"]
+            + all.compactMap { name, value in value.map { "\(name): \($0)" } }
+        try client.write(lines.joined(separator: "\r\n") + "\r\n\r\n" + body)
+        return try client.response(head: method == "HEAD")
+    }
+
+    private func text(_ reply: WireResponse) -> String { String(decoding: reply.body, as: UTF8.self) }
+
+    // MARK: - Off until it is turned on
+
+    func testItIsOffUntilItIsTurnedOn() async throws {
+        try await relay.sync(macHost: "mac.ts.net")
+        let port = await relay.listeningPort
+        XCTAssertNil(port)
+        XCTAssertNil(tailscale.routes["7444"])
+        XCTAssertEqual(tailscale.changes, [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: settings.path))
+    }
+
+    func testItComesBackWithTheAppAndGoesWhenItIsTurnedOff() async throws {
+        _ = try await turnOn()
+        await relay.stop() // The app ends.
+        relay = makeRelay()
+        try await relay.sync(macHost: "mac.ts.net")
+        let listening = await relay.listeningPort
+        let port = try XCTUnwrap(listening)
+        XCTAssertEqual(try ask(on: port).status, 200)
+
+        try await relay.turnOff()
+        XCTAssertThrowsError(try TCPClient(port: port), "nothing may listen there")
+        relay = makeRelay()
+        try await relay.sync(macHost: "mac.ts.net")
+        let after = await relay.listeningPort
+        XCTAssertNil(after)
+    }
+
+    func testItListensOnThisMacOnly() async throws {
+        let port = try await turnOn()
+        for address in DirectNetwork.interfaces().map(\.address) where !address.hasPrefix("127.") {
+            XCTAssertThrowsError(try TCPClient(host: address, port: port), address)
+        }
+    }
+
+    // MARK: - Tailscale Serve
+
+    func testItAddsItsRouteBesideTheOthersAndTakesOnlyThatAway() async throws {
+        let port = try await turnOn()
+        XCTAssertEqual(tailscale.routes["7444"], "http://127.0.0.1:\(port)")
+        try await relay.sync(macHost: "mac.ts.net") // Again and again while the app runs.
+        XCTAssertEqual(tailscale.changes, ["serve --bg --https=7444 http://127.0.0.1:\(port)"])
+
+        try await relay.turnOff()
+        XCTAssertNil(tailscale.routes["7444"])
+        XCTAssertEqual(tailscale.changes.last, "serve --https=7444 off")
+        XCTAssertEqual(tailscale.changes.count, 2)
+    }
+
+    func testAPortThatIsServedAlreadyIsLeftAlone() async throws {
+        tailscale.routes["7444"] = "http://127.0.0.1:3000"
+        let error = await failure { _ = try await self.turnOn() }
+        XCTAssertTrue(error?.contains("7444") == true, error ?? "no error")
+        XCTAssertEqual(tailscale.changes, [])
+        XCTAssertEqual(tailscale.routes["7444"], "http://127.0.0.1:3000")
+        // It did not come on, so there is nothing to come back later either.
+        let listening = await relay.listeningPort
+        XCTAssertNil(listening)
+        let saved = await relay.tablet
+        XCTAssertNil(saved)
+    }
+
+    func testAPortThatAnotherProgramOfThisMacListensOnIsLeftAlone() async throws {
+        let other = TailHTTPServer(host: "127.0.0.1", port: 0)
+        let task = Task { try? await other.run { _ in HostResponse(status: 204, headers: [:]) } }
+        try await other.waitUntilListening()
+        let listening = await other.listeningPort
+        let taken = Int(try XCTUnwrap(listening))
+        let error = await failure { _ = try await self.turnOn(port: taken) }
+        XCTAssertTrue(error?.contains("\(taken)") == true, error ?? "no error")
+        XCTAssertEqual(tailscale.changes, [])
+        await other.stop()
+        task.cancel()
+
+        // One that listens for IPv6 only.
+        let fd = socket(AF_INET6, SOCK_STREAM, 0)
+        defer { Darwin.close(fd) }
+        var only: Int32 = 1
+        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &only, socklen_t(MemoryLayout.size(ofValue: only)))
+        var address = sockaddr_in6(), size = socklen_t(MemoryLayout<sockaddr_in6>.size)
+        address.sin6_family = sa_family_t(AF_INET6)
+        let bound = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, size) == 0 && Darwin.listen(fd, 1) == 0 && getsockname(fd, $0, &size) == 0 }
+        }
+        XCTAssertTrue(bound)
+        let second = await failure { _ = try await self.turnOn(port: Int(address.sin6_port.byteSwapped)) }
+        XCTAssertNotNil(second)
+        XCTAssertEqual(tailscale.changes, [])
+    }
+
+    func testAMacThatGotAnotherNameKeepsItsRoute() async throws {
+        let port = try await turnOn()
+        // Tailscale itself listens on the port meanwhile, as it does on a Mac.
+        let served = TailHTTPServer(host: "127.0.0.1", port: 7444)
+        let task = Task { try? await served.run { _ in HostResponse(status: 204, headers: [:]) } }
+        try await served.waitUntilListening()
+        tailscale.name = "new-mac.ts.net"
+        try await relay.sync(macHost: "new-mac.ts.net")
+        XCTAssertEqual(try ask(on: port, ["Host": "new-mac.ts.net:7444"]).status, 200)
+        XCTAssertEqual(try ask(on: port).status, 403)
+        try await relay.turnOff()
+        XCTAssertNil(tailscale.routes["7444"])
+        await served.stop()
+        task.cancel()
+    }
+
+    func testARouteUnderAnEarlierNameDoesNotStandInTheWay() async throws {
+        _ = try await turnOn()
+        tailscale.name = "new-mac.ts.net"
+        // Tailscale's command only knows the name of now. Nobody can reach the other any more.
+        try await relay.turnOff()
+        XCTAssertEqual(tailscale.changes.count, 1)
+        _ = try await turnOn(port: 7555)
+        XCTAssertNotNil(tailscale.routes["7555"])
+    }
+
+    func testThePortsOfOthersCannotBeChosen() async throws {
+        for port in [443, 7443, 0, 80, 65536, -1] {
+            let error = await failure { _ = try await self.turnOn(port: port) }
+            XCTAssertNotNil(error, "\(port)")
+        }
+        XCTAssertEqual(tailscale.changes, [])
+    }
+
+    func testARouteThatSomeoneElseMadeStays() async throws {
+        // Put there by hand, before the relay came on.
+        tailscale.routes["7444"] = "http://127.0.0.1:\(localPort)"
+        _ = try await turnOn()
+        try await relay.turnOff()
+        XCTAssertEqual(tailscale.changes, [])
+
+        // Put there by hand in place of the relay's own.
+        tailscale.routes["7444"] = nil
+        _ = try await turnOn()
+        tailscale.routes["7444"] = "http://127.0.0.1:3000"
+        try await relay.turnOff()
+        XCTAssertEqual(tailscale.routes["7444"], "http://127.0.0.1:3000")
+        XCTAssertEqual(tailscale.changes.count, 1)
+    }
+
+    func testARouteThatCouldNotBeTakenAwayGoesLater() async throws {
+        let port = try await turnOn()
+        tailscale.broken = true
+        let error = await failure { try await self.relay.turnOff() }
+        XCTAssertNotNil(error)
+        // Nobody gets through even so.
+        XCTAssertThrowsError(try TCPClient(port: port))
+        tailscale.broken = false
+        await relay.stop()
+        relay = makeRelay()
+        try await relay.sync(macHost: "mac.ts.net")
+        XCTAssertNil(tailscale.routes["7444"])
+    }
+
+    func testAnotherPortTakesThePlaceOfTheFirst() async throws {
+        _ = try await turnOn()
+        let port = try await turnOn(port: 7555)
+        XCTAssertNil(tailscale.routes["7444"])
+        XCTAssertEqual(tailscale.routes["7555"], "http://127.0.0.1:\(port)")
+        XCTAssertEqual(try ask(on: port, ["Host": "mac.ts.net:7555"]).status, 200)
+        XCTAssertEqual(try ask(on: port).status, 403)
+    }
+
+    // MARK: - Who gets through, and where to
+
+    func testOnlyWhatTailscaleServeBringsGetsThrough() async throws {
+        let port = try await turnOn()
+        XCTAssertEqual(try ask(on: port).status, 200)
+        XCTAssertEqual(tablet.requests.count, 1)
+
+        for headers: [String: String?] in [
+            ["X-Forwarded-For": nil],
+            ["Tailscale-Funnel-Request": "?1"],
+            ["Host": nil], ["Host": "evil.example"], ["Host": "mac.ts.net"], ["Host": "mac.ts.net:7443"], ["Host": "127.0.0.1:\(port)"],
+        ] {
+            XCTAssertEqual(try ask(on: port, headers).status, 403, "\(headers)")
+        }
+        proxied.value = false // Another program on this Mac that says the same.
+        XCTAssertEqual(try ask(on: port).status, 403)
+        XCTAssertEqual(tablet.requests.count, 1)
+    }
+
+    func testAPageOfAnotherAddressCannotAct() async throws {
+        let port = try await turnOn()
+        // The host of this Mac is another address too, although it has the same name.
+        for origin in [nil, "null", "https://evil.example", "https://mac.ts.net", "https://mac.ts.net:7443"] {
+            XCTAssertEqual(try ask("POST", "/api/offer", on: port, ["Origin": origin], body: "{}").status, 403, origin ?? "none")
+        }
+        XCTAssertEqual(tablet.requests.count, 0)
+        XCTAssertEqual(try ask("POST", "/api/offer", on: port, body: "{}").status, 200)
+    }
+
+    func testARequestCannotChooseWhereItGoes() async throws {
+        let port = try await turnOn()
+        let elsewhere = try await FakeTablet(FakeIdentity())
+        defer { elsewhere.stop() }
+        let other = "127.0.0.1:\(elsewhere.port)"
+        for target in ["//\(other)/", "/@\(other)/", "/\\\(other)/", "/https://\(other)/", "/?url=https://\(other)/", "/%2F%2F\(other)/", "/../../x"] {
+            _ = try ask("GET", target, on: port, ["X-Forwarded-Host": other, "Forwarded": "host=\(other)", "X-Original-URL": "https://\(other)/"])
+        }
+        XCTAssertEqual(try ask("GET", "https://\(other)/", on: port).status, 400)
+        XCTAssertEqual(elsewhere.connections, 0)
+        for request in tablet.requests {
+            XCTAssertFalse(request.line.contains("/../") || request.line.hasPrefix("GET /x "), request.line)
+            XCTAssertEqual(request.headers["host"], "127.0.0.1:\(tablet.port)")
+            XCTAssertNil(request.headers["x-original-url"])
+        }
+        XCTAssertFalse(tablet.requests.isEmpty)
+    }
+
+    func testTheDeviceSeesItsOwnAddress() async throws {
+        let port = try await turnOn()
+        let reply = try ask("POST", "/api/sessions/a%20b/stream", on: port, ["X-CokacRemote-Session": "abc", "Content-Type": "application/json"], body: #"{"fps":60}"#)
+        XCTAssertEqual(reply.status, 200)
+        XCTAssertEqual(reply.headers["content-type"], "text/html; charset=utf-8")
+        let seen = try XCTUnwrap(tablet.requests.first)
+        XCTAssertEqual(seen.line, "POST /api/sessions/a%20b/stream HTTP/1.1")
+        XCTAssertEqual(seen.headers["origin"], "https://127.0.0.1:\(tablet.port)")
+        XCTAssertEqual(seen.headers["x-cokacremote-session"], "abc")
+        XCTAssertEqual(seen.headers["content-type"], "application/json")
+        XCTAssertEqual(seen.body, #"{"fps":60}"#)
+    }
+
+    func testASignInCannotGoByAnotherPath() async throws {
+        let port = try await turnOn()
+        // Tidied up on the way, it would be one that the log of this Mac does not know of.
+        for path in ["/x/../api/auth/password", "/./api/auth/password", "/x/%2e%2e/api/auth/password", "/api/auth/password/.", "//api/auth/password"] {
+            XCTAssertEqual(try ask("POST", path, on: port, body: Self.password).status, 404, path)
+        }
+        XCTAssertFalse(tablet.requests.contains { $0.line.hasPrefix("POST /api/auth/password ") })
+    }
+
+    func testAHeadRequestHasTheLengthOfTheFile() async throws {
+        let port = try await turnOn()
+        XCTAssertEqual(try ask("HEAD", on: port).headers["content-length"], "\(FakeTablet.page.utf8.count)")
+    }
+
+    func testAnEndlessBodyIsRefused() async throws {
+        let port = try await turnOn()
+        XCTAssertEqual(try ask("POST", "/api/offer", on: port, body: String(repeating: "x", count: 512 * 1024 + 1)).status, 413)
+        XCTAssertEqual(tablet.requests.count, 0)
+    }
+
+    func testAConnectionThatTheDeviceDroppedIsMadeAgain() async throws {
+        let port = try await turnOn()
+        XCTAssertEqual(try ask(on: port).status, 200)
+        tablet.dropsNext = true
+        XCTAssertEqual(try ask("POST", "/api/auth/ping", on: port).status, 401)
+        // But a password that may have been counted already is not sent once more.
+        tablet.dropsNext = true
+        XCTAssertEqual(try ask("POST", "/api/auth/password", on: port, body: "wrong password").status, 502)
+        XCTAssertFalse(tablet.requests.contains { $0.line.contains("password") })
+    }
+
+    // MARK: - The device's key
+
+    func testARenewedCertificateOfTheSameKeyIsAccepted() async throws {
+        let port = try await turnOn()
+        XCTAssertEqual(try ask(on: port).status, 200)
+        let first = tablet.identity.certificate
+        try await tablet.become(tablet.identity.renewed())
+        XCTAssertNotEqual(SecCertificateCopyData(first) as Data, SecCertificateCopyData(tablet.identity.certificate) as Data)
+        XCTAssertEqual(text(try ask(on: port)), FakeTablet.page)
+    }
+
+    func testAnotherKeyGetsNothingAndTheViewerIsTold() async throws {
+        let port = try await turnOn()
+        try await tablet.become(FakeIdentity())
+        let page = try ask(on: port)
+        XCTAssertEqual(page.status, 200) // See TabletRelay.Trouble.
+        XCTAssertTrue(text(page).contains("different key"), text(page))
+        let reply = try ask("POST", "/api/auth/password", on: port, ["X-CokacRemote-Session": "abc"], body: Self.password)
+        XCTAssertEqual(reply.status, 502)
+        XCTAssertTrue((reply.json["error"] as? String)?.contains("different key") == true)
+        XCTAssertGreaterThan(tablet.connections, 0)
+        XCTAssertEqual(tablet.bytes, 0)
+    }
+
+    func testTheFingerprintIsReadWithoutSendingARequest() async throws {
+        let seen = try await relay.look(at: "127.0.0.1")
+        XCTAssertEqual(seen.key, tablet.identity.keyPrint)
+        // As the app on the device shows it: SHA-256 of the certificate.
+        XCTAssertEqual(seen.fingerprint, tablet.identity.fingerprint)
+        XCTAssertEqual(tablet.bytes, 0)
+        XCTAssertNotNil(seen.fingerprint.range(of: "^([0-9A-F]{2}:){31}[0-9A-F]{2}$", options: .regularExpression))
+    }
+
+    // MARK: - Two hosts under one name
+
+    func testCookiesStayOnTheirSide() async throws {
+        let port = try await turnOn()
+        tablet.setsCookie = "__Secure-tr_download=tablet; Path=/api/files/download; Secure"
+        let reply = try ask(on: port, ["Cookie": "__Secure-tr_download=mac; sid=other-service; tr_direct=x"])
+        XCTAssertEqual(reply.status, 200)
+        XCTAssertNil(tablet.requests.first?.headers["cookie"])
+        XCTAssertNil(reply.headers["set-cookie"])
+    }
+
+    func testTheSignInsOfBothHostsHoldAtOnce() async throws {
+        let port = try await turnOn()
+        // The host of this Mac, with a password of its own.
+        let macPassword = "battery staple"
+        let mac = HostHTTPServer(
+            webRoot: root, port: 0, handler: { _ in try .json(["name": "mac"]) },
+            createUpload: { _, _, _, _, _, _ in throw CancellationError() }, downloadLookup: { _ in nil },
+            tailscaleProxyVerifier: { _, _, _ in true })
+        let task = Task { try? await mac.run() }
+        try await mac.waitUntilListening()
+        await mac.setRemoteURL(URL(string: "https://mac.ts.net:7443"))
+        try await mac.setPassword(try XCTUnwrap(RemotePassword.verifier(for: macPassword)))
+        let listening = await mac.listeningPort
+        let macPort = try XCTUnwrap(listening)
+        let atMac: [String: String?] = ["Host": "mac.ts.net:7443", "Origin": "https://mac.ts.net:7443"]
+
+        // One browser: whatever cookie one of them sets goes to both.
+        var jar: [String] = []
+        func call(_ method: String, _ path: String, toMac: Bool, session: String?, body: String = "") throws -> WireResponse {
+            var headers: [String: String?] = toMac ? atMac : [:]
+            headers["X-CokacRemote-Session"] = .some(session)
+            headers["Cookie"] = .some(jar.isEmpty ? nil : jar.joined(separator: "; "))
+            let reply = try ask(method, path, on: toMac ? macPort : port, headers, body: body)
+            if let cookie = reply.headers["set-cookie"] { jar.append(String(cookie.split(separator: ";")[0])) }
+            return reply
+        }
+        let first = try XCTUnwrap(try call("POST", "/api/auth/password", toMac: true, session: nil, body: macPassword).json["session"] as? String)
+        let second = try XCTUnwrap(try call("POST", "/api/auth/password", toMac: false, session: nil, body: Self.password).json["session"] as? String)
+        XCTAssertEqual(try call("POST", "/api/auth/download", toMac: true, session: first).status, 200)
+        XCTAssertFalse(jar.isEmpty)
+        for _ in 0..<2 {
+            XCTAssertEqual(try call("POST", "/api/auth/ping", toMac: true, session: first).status, 200)
+            XCTAssertEqual(try call("POST", "/api/auth/ping", toMac: false, session: second).status, 200)
+        }
+        // Neither opens the other, and the one password does not open the other host.
+        XCTAssertEqual(try call("POST", "/api/auth/ping", toMac: true, session: second).status, 401)
+        XCTAssertEqual(try call("POST", "/api/auth/ping", toMac: false, session: first).status, 401)
+        XCTAssertEqual(try call("POST", "/api/auth/password", toMac: false, session: nil, body: macPassword).status, 401)
+        // Signing out of one leaves the other.
+        XCTAssertEqual(try call("POST", "/api/auth/logout", toMac: false, session: second).status, 200)
+        XCTAssertEqual(try call("POST", "/api/auth/ping", toMac: true, session: first).status, 200)
+        XCTAssertFalse(tablet.requests.contains { $0.headers["cookie"] != nil })
+        await mac.stop()
+        task.cancel()
+    }
+
+    // MARK: - Attempts and the log
+
+    func testTheDeviceIsToldNoAddressAndCountsAllViewersAsOne() async throws {
+        let port = try await turnOn()
+        for index in 1...5 {
+            let reply = try ask("POST", "/api/auth/password", on: port, ["X-Forwarded-For": "100.64.0.\(index)", "X-Real-IP": "100.64.0.\(index)"], body: "wrong password")
+            XCTAssertEqual(reply.status, 401)
+        }
+        let reply = try ask("POST", "/api/auth/password", on: port, ["X-Forwarded-For": "100.64.0.77"], body: Self.password)
+        XCTAssertEqual(reply.status, 429)
+        XCTAssertGreaterThan(Int(reply.headers["retry-after"] ?? "") ?? 0, 0)
+        for request in tablet.requests {
+            for name in request.headers.keys {
+                XCTAssertFalse(name.hasPrefix("x-forwarded") || name == "forwarded" || name == "x-real-ip" || name.hasPrefix("tailscale"), name)
+            }
+        }
+    }
+
+    func testSignInsAreRecordedWithTheViewersAddressAndWithoutSecrets() async throws {
+        let port = try await turnOn()
+        XCTAssertEqual(try ask("POST", "/api/auth/password", on: port, ["X-Forwarded-For": "100.64.0.8"], body: "wrong password").status, 401)
+        // The last one is Tailscale's; what a viewer writes comes before it.
+        let reply = try ask("POST", "/api/auth/password", on: port, ["X-Forwarded-For": "100.64.0.1, 100.64.0.9"], body: Self.password)
+        let session = try XCTUnwrap(reply.json["session"] as? String)
+        XCTAssertEqual(try ask("POST", "/api/auth/logout", on: port, ["X-CokacRemote-Session": session]).status, 200)
+        log.flush(writingRepeats: true)
+        let lines = log.tail(50)
+        XCTAssertTrue(lines.contains { $0.contains("login-failed") && $0.contains("peer=100.64.0.8") && $0.contains("tablet=my-tablet") }, "\(lines)")
+        XCTAssertTrue(lines.contains { $0.contains("login-ok") && $0.contains("peer=100.64.0.9") && $0.contains("tablet=my-tablet") }, "\(lines)")
+        XCTAssertTrue(lines.contains { $0.contains("logout") && $0.contains("tablet=my-tablet") }, "\(lines)")
+
+        for file in try FileManager.default.subpathsOfDirectory(atPath: root.path) {
+            guard let data = try? Data(contentsOf: root.appendingPathComponent(file)) else { continue }
+            for secret in [Self.password, "wrong password", session] {
+                XCTAssertNil(data.range(of: Data(secret.utf8)), "\(file) holds a secret")
+            }
+        }
+    }
+
+    // MARK: - When the device does not answer
+
+    func testAViewerIsToldThatNothingIsShared() async throws {
+        let port = try await turnOn()
+        tablet.stop() // The app is closed, the device is on.
+        let page = try ask(on: port)
+        XCTAssertEqual(page.status, 200)
+        XCTAssertEqual(page.headers["content-type"], "text/html; charset=utf-8")
+        XCTAssertTrue(text(page).contains("my-tablet"))
+        XCTAssertTrue(text(page).contains("start sharing"), text(page))
+        let korean = text(try ask(on: port, ["Accept-Language": "ko-KR,ko;q=0.9,en;q=0.8"]))
+        XCTAssertTrue(korean.contains("공유를 시작"), korean)
+        XCTAssertTrue(korean.contains(#"lang="ko""#))
+        let reply = try ask("GET", "/api/status", on: port)
+        XCTAssertEqual(reply.status, 502)
+        XCTAssertTrue((reply.json["error"] as? String)?.contains("start sharing") == true)
+        XCTAssertEqual(try ask("GET", "/app.js", on: port).status, 502)
+    }
+
+    func testAViewerIsToldThatTheDeviceDoesNotAnswer() async throws {
+        await relay.stop()
+        relay = makeRelay(timeout: 1)
+        let port = try await turnOn()
+        tablet.silent = true
+        let page = text(try ask(on: port))
+        XCTAssertTrue(page.contains("does not answer") && page.contains("Tailscale"), page)
+        XCTAssertEqual(try ask("GET", "/api/status", on: port).status, 502)
+    }
+
+    func testTheNameOfTheDeviceIsOnlyText() async throws {
+        var named = try choice()
+        named.name = "<script>alert(1)</script>"
+        try await relay.turnOn(named, macHost: "mac.ts.net")
+        let listening = await relay.listeningPort
+        tablet.stop()
+        let page = text(try ask(on: try XCTUnwrap(listening)))
+        XCTAssertFalse(page.contains("<script>"), page)
+        XCTAssertTrue(page.contains("&lt;script>"))
+    }
+
+    // MARK: - The dialog
+
+    /// While the user compares fingerprints, this host must go on serving its own viewers.
+    @MainActor func testAnOpenDialogDoesNotStopTheMainQueue() async {
+        _ = NSApplication.shared // Makes the mode of an open alert one of those that serve the main queue.
+        let wentOn = Flag(false)
+        let went = await TabletRelayDialog.outsideOfTasks {
+            DispatchQueue.main.async { wentOn.value = true }
+            let end = Date(timeIntervalSinceNow: 2)
+            while !wentOn.value && Date() < end { RunLoop.current.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.05)) }
+            return wentOn.value
+        }
+        XCTAssertTrue(went)
+    }
+
+    private func failure(_ body: () async throws -> Void) async -> String? {
+        do { try await body(); return nil } catch { return error.localizedDescription }
+    }
+}
+
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Bool
+    init(_ value: Bool) { stored = value }
+    var value: Bool {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+}
+
+/// Stands in for the `tailscale` command: a folder with a file for each port that is served, which
+/// has the target and the name of this Mac at that time.
+private final class FakeTailscale {
+    let path: String
+    private let folder: URL
+    private let journal: URL
+    private let failing: URL
+    private let named: URL
+
+    init(in root: URL) throws {
+        folder = root.appendingPathComponent("routes")
+        journal = root.appendingPathComponent("changes.log")
+        failing = root.appendingPathComponent("broken")
+        named = root.appendingPathComponent("name")
+        path = root.appendingPathComponent("tailscale").path
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let script = """
+        #!/bin/sh
+        [ -e "\(failing.path)" ] && { echo "tailscale is stopped" >&2; exit 1; }
+        cd "\(folder.path)" || exit 1
+        read -r name < "\(named.path)"
+        if [ "$*" = "status --json" ]; then
+            echo "{\\"BackendState\\":\\"Running\\",\\"Self\\":{\\"ID\\":\\"1\\",\\"DNSName\\":\\"$name.\\",\\"OS\\":\\"macOS\\",\\"Online\\":true}}"
+            exit 0
+        fi
+        if [ "$*" = "serve status --json" ]; then
+            tcp=""; web=""
+            for port in $(ls); do
+                read -r target at < "$port"
+                tcp="$tcp,\\"$port\\":{\\"HTTPS\\":true}"
+                web="$web,\\"$at:$port\\":{\\"Handlers\\":{\\"/\\":{\\"Proxy\\":\\"$target\\"}}}"
+            done
+            echo "{\\"TCP\\":{${tcp#,}},\\"Web\\":{${web#,}}}"
+            exit 0
+        fi
+        echo "$*" >> "\(journal.path)"
+        case "$1 $2 $3" in
+            "serve --bg --https="*) echo "$4 $name" > "${3#--https=}" ;;
+            "serve --https="*" off")
+                port="${2#--https=}"
+                read -r target at < "$port"
+                [ "$at" = "$name" ] || { echo "error: handler does not exist" >&2; exit 1; }
+                rm "$port" ;;
+            *) echo "unexpected: $*" >&2; exit 1 ;;
+        esac
+        """
+        try Data(script.utf8).write(to: URL(fileURLWithPath: path))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+        name = "mac.ts.net"
+        routes["443"] = "http://127.0.0.1:8765"
+        routes["7443"] = "http://127.0.0.1:17581"
+    }
+
+    var name: String {
+        get { ((try? String(contentsOf: named, encoding: .utf8)) ?? "").trimmingCharacters(in: .newlines) }
+        set { try? Data((newValue + "\n").utf8).write(to: named) }
+    }
+
+    /// What is served, by port.
+    var routes: [String: String] {
+        get {
+            var all: [String: String] = [:]
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
+                all[name] = (try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8))?
+                    .split(separator: " ").first.map(String.init)
+            }
+            return all
+        }
+        set {
+            let before = routes
+            for port in Set(before.keys).union(newValue.keys) where before[port] != newValue[port] {
+                let file = folder.appendingPathComponent(port)
+                if let target = newValue[port] { try? Data("\(target) \(name)\n".utf8).write(to: file) }
+                else { try? FileManager.default.removeItem(at: file) }
+            }
+        }
+    }
+
+    /// Every command that was to change something.
+    var changes: [String] {
+        ((try? String(contentsOf: journal, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+    }
+
+    var broken: Bool {
+        get { FileManager.default.fileExists(atPath: failing.path) }
+        set {
+            if newValue { FileManager.default.createFile(atPath: failing.path, contents: nil) }
+            else { try? FileManager.default.removeItem(at: failing) }
+        }
+    }
+}
+
+// In the Security framework, but not in its headers. It needs no keychain.
+@_silgen_name("SecIdentityCreate")
+private func makeSecIdentity(_ allocator: CFAllocator?, _ certificate: SecCertificate, _ key: SecKey) -> SecIdentity?
+
+/// A key and a certificate that it signed itself, as an Android device makes them.
+private struct FakeIdentity: @unchecked Sendable {
+    private let key: SecKey
+    let certificate: SecCertificate
+
+    init(key: SecKey? = nil) throws {
+        // The last one only chooses the kind of key that an identity can have. It is not stored.
+        let attributes = [
+            kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256, kSecUseDataProtectionKeychain: true,
+        ] as CFDictionary
+        self.key = try key ?? XCTUnwrap(SecKeyCreateRandomKey(attributes, nil))
+        let point = try XCTUnwrap(SecKeyCopyPublicKey(self.key).flatMap { SecKeyCopyExternalRepresentation($0, nil) }) as Data
+        func der(_ tag: UInt8, _ parts: Data...) -> Data {
+            let body = parts.reduce(Data(), +)
+            let low = UInt8(body.count & 0xFF)
+            let length = body.count < 128 ? [low] : body.count < 256 ? [0x81, low] : [0x82, UInt8(body.count >> 8), low]
+            return Data([tag] + length) + body
+        }
+        let signs = der(0x30, der(0x06, Data([0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02])))
+        let name = der(0x30, der(0x31, der(0x30, der(0x06, Data([0x55, 0x04, 0x03])), der(0x0C, Data("CokacRemote".utf8)))))
+        let body = der(
+            0x30,
+            der(0xA0, der(0x02, Data([2]))),
+            der(0x02, Data([1] + (0..<15).map { _ in UInt8.random(in: 0...255) })),
+            signs, name,
+            der(0x30, der(0x17, Data("260101000000Z".utf8)), der(0x17, Data("270201000000Z".utf8))),
+            name,
+            der(0x30,
+                der(0x30, der(0x06, Data([0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01])), der(0x06, Data([0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07]))),
+                der(0x03, Data([0]) + point)))
+        let signature = try XCTUnwrap(SecKeyCreateSignature(self.key, .ecdsaSignatureMessageX962SHA256, body as CFData, nil)) as Data
+        certificate = try XCTUnwrap(SecCertificateCreateWithData(nil, der(0x30, body, signs, der(0x03, Data([0]) + signature)) as CFData))
+    }
+
+    /// Another certificate for the same key.
+    func renewed() throws -> FakeIdentity { try FakeIdentity(key: key) }
+
+    var keyPrint: String? { TabletRelay.keyPrint(certificate) }
+    var fingerprint: String { TabletRelay.fingerprint(certificate) }
+    var tls: sec_identity_t? { makeSecIdentity(nil, certificate, key).flatMap { sec_identity_create($0) } }
+}
+
+/// The HTTPS server of an Android device, with the password code that it shares with this Mac.
+private final class FakeTablet: @unchecked Sendable {
+    struct Seen { let line: String; let headers: [String: String]; let body: String }
+    static let page = "<!doctype html><title>tablet</title>"
+
+    private let queue = DispatchQueue(label: "fake-tablet")
+    private let password = RemotePassword(record: RemotePassword.verifier(for: "correct horse")!)
+    private var listener: NWListener?
+    private var open: [NWConnection] = []
+    private var state = (requests: [Seen](), connections: 0, bytes: 0, silent: false, dropsNext: false, cookie: String?.none)
+    private(set) var identity: FakeIdentity
+    private(set) var port: UInt16 = 0
+
+    init(_ identity: FakeIdentity) async throws {
+        self.identity = identity
+        try await listen()
+    }
+
+    /// What arrived inside of TLS.
+    var requests: [Seen] { queue.sync { state.requests } }
+    var bytes: Int { queue.sync { state.bytes } }
+    var connections: Int { queue.sync { state.connections } }
+    var silent: Bool { get { queue.sync { state.silent } } set { queue.sync { state.silent = newValue } } }
+    var dropsNext: Bool { get { queue.sync { state.dropsNext } } set { queue.sync { state.dropsNext = newValue } } }
+    var setsCookie: String? { get { queue.sync { state.cookie } } set { queue.sync { state.cookie = newValue } } }
+
+    func become(_ next: FakeIdentity) async throws {
+        stop()
+        identity = next
+        queue.sync { state.bytes = 0; state.connections = 0; state.requests = [] }
+        try await listen()
+    }
+
+    func stop() {
+        queue.sync {
+            listener?.cancel()
+            listener = nil
+            open.forEach { $0.forceCancel() }
+            open = []
+        }
+    }
+
+    private func listen() async throws {
+        let tls = NWProtocolTLS.Options()
+        sec_protocol_options_set_local_identity(tls.securityProtocolOptions, try XCTUnwrap(identity.tls))
+        let parameters = NWParameters(tls: tls)
+        parameters.allowLocalEndpointReuse = true
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
+        // The old listener may take a moment to let go of the port.
+        for attempt in 0..<50 {
+            let next = try NWListener(using: parameters)
+            next.newConnectionHandler = { [weak self] in self?.accept($0) }
+            let ready: Bool = await withCheckedContinuation { continuation in
+                let told = Flag(false)
+                next.stateUpdateHandler = { state in
+                    guard !told.value else { return }
+                    switch state {
+                    case .ready: told.value = true; continuation.resume(returning: true)
+                    case .failed, .waiting: told.value = true; continuation.resume(returning: false)
+                    default: break
+                    }
+                }
+                next.start(queue: queue)
+            }
+            if ready {
+                queue.sync { listener = next }
+                port = try XCTUnwrap(next.port?.rawValue)
+                return
+            }
+            next.cancel()
+            if attempt == 49 { throw SocketFailure("listen") }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    private func accept(_ connection: NWConnection) {
+        state.connections += 1
+        open.append(connection)
+        connection.start(queue: queue)
+        read(connection, Data())
+    }
+
+    private func read(_ connection: NWConnection, _ before: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, complete, error in
+            guard let self else { return }
+            self.state.bytes += data?.count ?? 0
+            var all = before + (data ?? Data())
+            while let request = self.next(&all) {
+                if self.state.dropsNext {
+                    self.state.dropsNext = false
+                    return connection.forceCancel()
+                }
+                self.state.requests.append(request)
+                if !self.state.silent { connection.send(content: self.answer(request), completion: .idempotent) }
+            }
+            if complete || error != nil { connection.cancel() } else { self.read(connection, all) }
+        }
+    }
+
+    private func next(_ data: inout Data) -> Seen? {
+        guard let end = data.range(of: Data("\r\n\r\n".utf8)) else { return nil }
+        let lines = String(decoding: data[..<end.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() {
+            let parts = line.split(separator: ":", maxSplits: 1)
+            headers[parts[0].lowercased()] = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+        }
+        let length = Int(headers["content-length"] ?? "0") ?? 0
+        guard data.distance(from: end.upperBound, to: data.endIndex) >= length else { return nil }
+        let stop = data.index(end.upperBound, offsetBy: length)
+        defer { data = Data(data[stop...]) }
+        return Seen(line: lines[0], headers: headers, body: String(decoding: data[end.upperBound..<stop], as: UTF8.self))
+    }
+
+    private func answer(_ request: Seen) -> Data {
+        let parts = request.line.split(separator: " ").map(String.init)
+        var status = 200, body = Data(Self.page.utf8), more = state.cookie.map { "set-cookie: \($0)\r\n" } ?? ""
+        if parts[1].hasPrefix("/api/auth/") {
+            // To the device every viewer has the address of the Mac.
+            let reply = password.route(peer: "100.64.0.1", method: parts[0], path: parts[1],
+                                       session: request.headers["x-cokacremote-session"] ?? "", cookie: "", body: Data(request.body.utf8)).1
+            status = reply?.status ?? 404
+            body = reply?.body ?? Data()
+            if let wait = reply?.headers["retry-after"] { more += "retry-after: \(wait)\r\n" }
+        }
+        return Data("HTTP/1.1 \(status) \r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: \(body.count)\r\n\(more)\r\n".utf8) + body
+    }
+}

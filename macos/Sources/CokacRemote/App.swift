@@ -29,6 +29,7 @@ enum CokacRemoteApp {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let host = HostController()
     private let updater: AppUpdater
+    private let relay = TabletRelay(accessLog: .shared)
     var statusItem: NSStatusItem!
 
     init(updater: AppUpdater? = nil) {
@@ -313,6 +314,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             await server.setRemoteURL(access.url)
             host.access = access
             host.networkError = access.online ? nil : TSAccess.AccessError.reconnecting.errorDescription
+            if access.online, let macHost = access.url.host {
+                // Not waited for: this host must not depend on it.
+                Task { [relay] in
+                    do { try await relay.sync(macHost: macHost) }
+                    catch { NSLog("CokacRemote Android device: %@", error.localizedDescription) }
+                }
+            }
         } catch is CancellationError {
             return isTailnetOnline
         } catch {
@@ -393,6 +401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: AppLanguage.t("menu.open"), action: #selector(openMainWindow), keyEquivalent: ",").target = self
         menu.addItem(withTitle: AppLanguage.t("menu.password"), action: #selector(changePassword), keyEquivalent: "").target = self
+        menu.addItem(withTitle: AppLanguage.t("menu.tablet"), action: #selector(openTabletRelay), keyEquivalent: "").target = self
         if host.networkError != nil {
             menu.addItem(withTitle: AppLanguage.t("menu.connectTailscale"), action: #selector(connectAgain), keyEquivalent: "").target = self
         }
@@ -449,6 +458,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             break
         }
+    }
+
+    @objc private func openTabletRelay() {
+        Task { await TabletRelayDialog.show(relay: relay, peers: host.access?.peers ?? [], macHost: host.access?.url.host) }
     }
 
     @objc private func checkForUpdates() {

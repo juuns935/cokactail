@@ -32,6 +32,19 @@ extension AppLanguage {
             table["password.save"] = korean ? "저장" : "Save"
             table["password.cancel"] = korean ? "취소" : "Cancel"
             table["password.invalid"] = korean ? "같은 비밀번호를 두 번 입력하세요. 8자 이상이어야 합니다." : "Enter the same password twice (at least 8 characters)."
+            table["menu.tablet"] = korean ? "안드로이드 기기…" : "Android Device…"
+            table["tablet.title"] = korean ? "안드로이드 기기를 이 Mac의 주소로 열기" : "Open an Android device under this Mac’s address"
+            table["tablet.noTailscale"] = korean ? "먼저 이 Mac을 Tailscale에 연결하세요." : "Connect this Mac to Tailscale first."
+            table["tablet.none"] = korean ? "Tailscale에 안드로이드 기기가 없습니다. 기기에 Tailscale을 설치하고 같은 계정으로 로그인하세요." : "There is no Android device on your Tailscale network. Install Tailscale on the device and sign in with the same account."
+            table["tablet.choose"] = korean ? "기기에서 CokacRemote Host를 열고 화면 공유를 시작한 다음, 여기에서 그 기기를 고르세요." : "Open CokacRemote Host on the device and start sharing the screen, then choose the device here."
+            table["tablet.port"] = korean ? "이 Mac에서 쓸 포트" : "Port on this Mac"
+            table["tablet.next"] = korean ? "계속" : "Continue"
+            table["tablet.compare"] = korean ? "{name}의 CokacRemote Host에 보이는 지문이 아래와 똑같은지 비교하세요.\n\n{fingerprint}\n\n다르면 취소하세요. 다른 기기가 대신 응답한 것입니다." : "Compare this with the fingerprint that CokacRemote Host shows on {name}.\n\n{fingerprint}\n\nIf they differ, cancel: another device has answered in its place."
+            table["tablet.same"] = korean ? "똑같음, 켜기" : "They Match, Turn On"
+            table["tablet.on"] = korean ? "켜져 있습니다. Tailscale에 연결된 다른 기기에서 이 주소를 열고 {name}의 비밀번호를 입력하세요.\n\n{address}" : "This is on. Open this address on another device of your Tailscale network and enter the password of {name}.\n\n{address}"
+            table["tablet.copy"] = korean ? "주소 복사" : "Copy Address"
+            table["tablet.off"] = korean ? "끄기" : "Turn Off"
+            table["tablet.done"] = korean ? "확인" : "OK"
             result[code] = table
         }
         return result

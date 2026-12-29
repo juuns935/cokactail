@@ -686,6 +686,49 @@ struct TSAccess: Sendable {
         return TSAccess(url: validated.url, addresses: validated.addresses, peers: validated.peers, online: validated.online)
     }
 
+    /// Makes `https://<host>:<remotePort>` lead to a port of this Mac, unless something else has that
+    /// port. `willAdd` is called only if the route is not there yet: what was, is not ours to remove.
+    static func addServeRoute(
+        cli: String, host: String, remotePort: Int, localPort: UInt16, willAdd: () throws -> Void
+    ) throws {
+        let config = try JSONObject.decode(run(cli, ["serve", "status", "--json"]))
+        guard try evaluateServeConfig(
+            config, authority: "\(host):\(remotePort)", remotePort: remotePort, localPort: localPort
+        ) == .needsConfigure else { return }
+        // Serve would take the requests from a program that listens there itself. If this route is there under
+        // an earlier name of this Mac, that program is Tailscale.
+        guard (config["TCP"] as? [String: Any])?[String(remotePort)] != nil || isFree(port: remotePort) else {
+            throw AccessError("Port \(remotePort) is used by another program on this Mac.")
+        }
+        try willAdd()
+        _ = try run(cli, ["serve", "--bg", "--https=\(remotePort)", "http://127.0.0.1:\(localPort)"])
+    }
+
+    /// Takes that route away, unless something else is there by now. One under an earlier name of this
+    /// Mac stays, as the command does not find it. Nobody can reach that name any more.
+    static func removeServeRoute(cli: String, remotePort: Int, localPort: UInt16) throws {
+        let own = try State(data: run(cli, ["status", "--json"])).`Self`?.url?.host
+        let config = try JSONObject.decode(run(cli, ["serve", "status", "--json"]))
+        guard let own, (try? evaluateServeConfig(
+            config, authority: "\(own):\(remotePort)", remotePort: remotePort, localPort: localPort
+        )) == .alreadyConfigured else { return }
+        _ = try run(cli, ["serve", "--https=\(remotePort)", "off"])
+    }
+
+    private static func isFree(port: Int) -> Bool {
+        let fd = socket(AF_INET6, SOCK_STREAM, 0) // Takes the port for IPv4 as well.
+        guard fd >= 0, let port = in_port_t(exactly: port) else { return false }
+        defer { Darwin.close(fd) }
+        var address = sockaddr_in6()
+        address.sin6_family = sa_family_t(AF_INET6)
+        address.sin6_port = port.bigEndian
+        return withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in6>.size))
+            }
+        } == 0
+    }
+
     private static func run(
         _ executable: String,
         _ arguments: [String],

@@ -390,7 +390,7 @@ actor HostHTTPServer {
             let result = login ? await Task.detached(operation: check).value : check()
             if let reply = result.1 {
                 if login || request.path == "/api/auth/logout" {
-                    recordSignIn(path: request.path, reply: reply, peer: clientIP)
+                    Self.recordSignIn(in: accessLog, path: request.path, reply: reply, peer: clientIP)
                 }
                 if reply.status == 200 && request.path == "/api/auth/logout" { await onRevocation() }
                 return reply
@@ -411,15 +411,16 @@ actor HostHTTPServer {
     }
 
     /// Writes a sign-in attempt or a sign-out to the access log. Only the outcome and the
-    /// caller's tailnet address are recorded, never what was typed.
-    private func recordSignIn(path: String, reply: HostResponse, peer: String?) {
+    /// caller's tailnet address are recorded, never what was typed. `tablet` is the device
+    /// behind the relay that the sign-in is for, if it is not for this Mac.
+    static func recordSignIn(in accessLog: AccessLog?, path: String, reply: HostResponse, peer: String?, tablet: String? = nil) {
         guard let accessLog else { return }
         if path == "/api/auth/logout" {
-            if reply.status == 200 { accessLog.record("logout", ["peer": peer]) }
+            if reply.status == 200 { accessLog.record("logout", ["peer": peer, "tablet": tablet]) }
             return
         }
         if reply.status == 200 {
-            accessLog.record("login-ok", ["peer": peer])
+            accessLog.record("login-ok", ["peer": peer, "tablet": tablet])
             return
         }
         // Attempts that did not sign in can be made without limit by any device on the
@@ -428,14 +429,17 @@ actor HostHTTPServer {
         let code = ((try? JSONSerialization.jsonObject(with: reply.body)) as? [String: Any])?["code"] as? String
         switch code {
         case "password-invalid":
-            accessLog.recordRepeating("login-failed", ["peer": peer])
+            accessLog.recordRepeating("login-failed", ["peer": peer, "tablet": tablet])
         case "password-wait":
             accessLog.recordRepeating(
-                "login-blocked", ["peer": peer, "retry-after": reply.headers["retry-after"]], ignoring: ["retry-after"])
+                "login-blocked", ["peer": peer, "tablet": tablet, "retry-after": reply.headers["retry-after"]],
+                ignoring: ["retry-after"])
         case "password-unset":
-            accessLog.recordRepeating("login-refused", ["peer": peer, "reason": "no password is set on this host"])
+            accessLog.recordRepeating(
+                "login-refused", ["peer": peer, "tablet": tablet, "reason": "no password is set on this host"])
         default:
-            accessLog.recordRepeating("login-error", ["peer": peer, "status": String(reply.status), "code": code])
+            accessLog.recordRepeating(
+                "login-error", ["peer": peer, "tablet": tablet, "status": String(reply.status), "code": code])
         }
     }
 

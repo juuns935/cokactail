@@ -49,6 +49,15 @@ final class PeerHTTPTests: XCTestCase {
         serverTask.cancel()
     }
 
+    func testNothingIsSentOnceItIsClosed() async throws {
+        let http = PeerHTTP()
+        http.close()
+        // The session of the system would end the whole app here.
+        let result = await send("/", using: http)
+        XCTAssertNotNil(result.error)
+        XCTAssertNil(result.response)
+    }
+
     private func send(
         _ path: String, deadline: TimeInterval = 5, using http: PeerHTTP = PeerHTTP()
     ) async -> (data: Data?, response: URLResponse?, error: Error?) {
