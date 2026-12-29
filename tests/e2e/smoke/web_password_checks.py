@@ -32,7 +32,7 @@ def run_password_checks(ws_url, web_dir, handler):
             self._send_json({'error': 'my-tablet does not answer.'}, 502)
 
         def do_GET(self):
-            if self.path == '/' and self.device:
+            if self.device and (self.path == '/' or self.path.startswith('/display/')):
                 page = (web_dir / 'index.html').read_text().replace('<html', f'<html data-device="{self.device}"', 1).encode()
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/html; charset=utf-8')
