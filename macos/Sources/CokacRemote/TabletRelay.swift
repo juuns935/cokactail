@@ -66,7 +66,10 @@ actor TabletRelay {
     private let accessLog: AccessLog?
     private let tailscale: @Sendable () throws -> String
     private let isProxy: HostHTTPServer.TailscaleProxyVerifier
+    private let guardCommand: [String]
     private(set) var server: TailHTTPServer?
+    private var guardian: (process: Process, input: Pipe)?
+    private var quitting = false
     /// Outside of the actor, which waits for Tailscale's command at times. Viewers need not.
     private let way = OSAllocatedUnfairLock<Way?>(initialState: nil)
 
@@ -76,7 +79,8 @@ actor TabletRelay {
         tailscale: @escaping @Sendable () throws -> String = { try TSAccess.cachedExecutable() },
         isProxy: @escaping HostHTTPServer.TailscaleProxyVerifier = {
             TailscaleProxyPeer.isTrustedLoopbackProxy(clientIP: $0, clientPort: $1, serverPort: $2)
-        }
+        },
+        guardCommand: [String] = [Bundle.main.executablePath ?? CommandLine.arguments[0], TabletRelay.guardArgument]
     ) {
         self.webRoot = webRoot
         self.settingsURL = settingsURL
@@ -86,6 +90,7 @@ actor TabletRelay {
         self.accessLog = accessLog
         self.tailscale = tailscale
         self.isProxy = isProxy
+        self.guardCommand = guardCommand
     }
 
     // MARK: - On and off
@@ -118,20 +123,17 @@ actor TabletRelay {
 
     func turnOff() async throws {
         try save(nil)
-        await stop()
         accessLog?.record("tablet-relay-off")
-        try dropRoute()
+        try await end()
     }
 
     /// Does what the settings say. Called whenever this Mac has found itself on Tailscale.
     func sync(macHost: String) async throws {
-        guard tablet != nil else {
-            await stop()
-            return try dropRoute()
-        }
+        guard tablet != nil else { return try await end() }
+        try startGuard()
         try await listen()
         // It may have been turned off meanwhile. From here on nothing else comes between.
-        guard let tablet, server != nil else { return }
+        guard let tablet, server != nil, !quitting else { return }
         try dropRoute()
         try TSAccess.addServeRoute(cli: tailscale(), host: macHost, remotePort: tablet.port, localPort: localPort) {
             try SettingsStore.update(at: settingsURL) { $0["tabletRelayRoute"] = tablet.port }
@@ -144,11 +146,23 @@ actor TabletRelay {
         way.withLock { $0 = next }
     }
 
-    func stop() async {
+    /// Lets nobody through any more, but keeps the local port for as long as the route leads to it.
+    private func end() async throws {
+        closeWay()
+        try dropRoute()
+        endGuard()
+        await stop()
+    }
+
+    private func closeWay() {
         way.withLock { way in
             way?.http.close()
             way = nil
         }
+    }
+
+    func stop() async {
+        closeWay()
         let old = server
         server = nil
         await old?.stop()
@@ -197,6 +211,76 @@ actor TabletRelay {
         try SettingsStore.update(at: settingsURL) { root in
             root["tabletRelay"] = tablet.map { ["name": $0.name, "address": $0.address, "key": $0.key, "port": $0.port] as [String: Any] }
         }
+    }
+
+    // MARK: - When the app ends
+
+    // Tailscale keeps the route when the app ends, and would hand passwords to whatever takes the local port
+    // then. So the route goes with the app: here if it quits, and if it crashes, by a second process of it.
+
+    static let guardArgument = "--tablet-relay-guard"
+
+    /// Takes the route away while this still has the port. If that fails, the guard goes on trying.
+    func quit() {
+        quitting = true
+        guard guardian != nil else { return }
+        try? dropRoute(all: true)
+    }
+
+    private func startGuard() throws {
+        guard guardian?.process.isRunning != true else { return }
+        let process = Process(), input = Pipe()
+        process.executableURL = URL(fileURLWithPath: guardCommand[0])
+        process.arguments = Array(guardCommand.dropFirst())
+        process.standardInput = input
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        guardian = (process, input)
+    }
+
+    /// Not by closing its input alone: that is how it learns that the app has ended.
+    private func endGuard() {
+        guard let guardian else { return }
+        if guardian.process.isRunning { kill(guardian.process.processIdentifier, SIGKILL) }
+        try? guardian.input.fileHandleForWriting.close()
+        self.guardian = nil
+    }
+
+    /// The second process. Its input ends with the app, however that ends.
+    static func runAsGuard() -> Never {
+        // Control-C and `killall` are for both.
+        for number in [SIGHUP, SIGINT, SIGTERM] { signal(number, SIG_IGN) }
+        _ = try? FileHandle.standardInput.readToEnd()
+        alarm(60) // Then it gives up: the app may be back by now, and need the port.
+        clearUp()
+        exit(0)
+    }
+
+    /// Takes away the route that the app has left, if any. It holds the local port meanwhile: the app, started
+    /// again, then does not count on that route, and it is too late for most others.
+    static func clearUp(
+        settingsURL: URL = SettingsStore.defaultURL, localPort: UInt16 = TabletRelay.localPort,
+        tailscale: () throws -> String = { try TSAccess.cachedExecutable() }
+    ) {
+        guard let port = SettingsStore.readDictionary(from: settingsURL)["tabletRelayRoute"] as? Int else { return }
+        let hold = socket(AF_INET, SOCK_STREAM, 0)
+        defer { Darwin.close(hold) }
+        var yes: Int32 = 1 // Or connections that have just ended would be in the way.
+        setsockopt(hold, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = localPort.bigEndian
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        for _ in 0..<100 { // The system may still be closing the app's.
+            let bound = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(hold, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            }
+            if bound == 0 { break }
+            usleep(1_000)
+        }
+        // The settings go on naming it: the app may have ended while Tailscale's command was still adding it.
+        while (try? TSAccess.removeServeRoute(cli: tailscale(), remotePort: port, localPort: localPort)) == nil { sleep(1) }
     }
 
     // MARK: - The device's certificate

@@ -10,6 +10,9 @@ enum CokacRemoteApp {
         if CommandLine.arguments.contains("--daemon") {
             OldRootParts.runAsDaemon()
         }
+        if CommandLine.arguments.dropFirst().first == TabletRelay.guardArgument {
+            TabletRelay.runAsGuard()
+        }
         if CokacRemoteCLI.shouldHandle(CommandLine.arguments) {
             CokacRemoteCLI.run(CommandLine.arguments)
         }
@@ -290,6 +293,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
         }
+        // Waited for, but not for long: the relay's guard does what is left.
+        let relayQuit = DispatchSemaphore(value: 0)
+        Task.detached { [relay] in
+            await relay.quit()
+            relayQuit.signal()
+        }
+        _ = relayQuit.wait(timeout: .now() + 5)
     }
 
     private func connectTailnet() async {

@@ -42,10 +42,21 @@ final class TabletRelayTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private func makeRelay(timeout: TimeInterval = 5) -> TabletRelay {
+    private func makeRelay(timeout: TimeInterval = 5, guardCommand: [String]? = nil) -> TabletRelay {
         TabletRelay(
             webRoot: web, settingsURL: settings, localPort: localPort, tabletPort: Int(tablet.port), timeout: timeout, accessLog: log,
-            tailscale: { [path = tailscale.path] in path }, isProxy: { [proxied] _, _, _ in proxied.value })
+            tailscale: { [path = tailscale.path] in path }, isProxy: { [proxied] _, _, _ in proxied.value },
+            guardCommand: guardCommand ?? ["/bin/sh", "-c", #"echo $$ >> "$0"; cat > /dev/null; echo end >> "$0""#, guards.path])
+    }
+
+    /// The process number of every guard that a relay has started, and "end" when one has seen the end of its input.
+    private var guards: URL { root.appendingPathComponent("guards.log") }
+    private var guardLog: [String] {
+        ((try? String(contentsOf: guards, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+    }
+
+    private func wait(until isTrue: () -> Bool) async throws {
+        for _ in 0..<100 where !isTrue() { try await Task.sleep(for: .milliseconds(50)) }
     }
 
     private func choice(port: Int = 7444) throws -> TabletRelay.Tablet {
@@ -91,7 +102,8 @@ final class TabletRelayTests: XCTestCase {
 
     func testItComesBackWithTheAppAndGoesWhenItIsTurnedOff() async throws {
         _ = try await turnOn()
-        await relay.stop() // The app ends.
+        await relay.quit()
+        await relay.stop()
         relay = makeRelay()
         try await relay.sync(macHost: "mac.ts.net")
         let listening = await relay.listeningPort
@@ -170,20 +182,46 @@ final class TabletRelayTests: XCTestCase {
         await other.stop()
         task.cancel()
 
-        // One that listens for IPv6 only.
-        let fd = socket(AF_INET6, SOCK_STREAM, 0)
-        defer { Darwin.close(fd) }
+        // One that listens for IPv6 only, one that does for all of IPv4, and one on a Tailscale address of this Mac.
+        let own = DirectNetwork.interfaces().first { $0.address != "127.0.0.1" }?.address
+        tailscale.addresses = own.map { [$0] } ?? []
+        for (family, address) in [(AF_INET6, nil), (AF_INET, nil), (AF_INET, own)] {
+            let (fd, port) = try listen(family, at: address)
+            defer { Darwin.close(fd) }
+            let error = await failure { _ = try await self.turnOn(port: port) }
+            XCTAssertNotNil(error, "\(family) \(address ?? "any")")
+            XCTAssertEqual(tailscale.changes, [])
+        }
+    }
+
+    /// Tailscale's own have, whenever the route was there a moment ago.
+    func testConnectionsThatHaveJustEndedDoNotStandInTheWay() async throws {
+        let (fd, port) = try listen(AF_INET)
+        let client = try TCPClient(port: UInt16(port))
+        let accepted = Darwin.accept(fd, nil, nil)
+        XCTAssertGreaterThanOrEqual(accepted, 0)
+        Darwin.close(accepted)
+        Darwin.close(fd)
+        XCTAssertThrowsError(try client.response())
+        withExtendedLifetime(client) {}
+        _ = try await turnOn(port: port)
+        XCTAssertNotNil(tailscale.routes["\(port)"])
+    }
+
+    /// On every address of that family, or on one for IPv4.
+    private func listen(_ family: Int32, at one: String? = nil) throws -> (fd: Int32, port: Int) {
+        let fd = socket(family, SOCK_STREAM, 0)
         var only: Int32 = 1
-        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &only, socklen_t(MemoryLayout.size(ofValue: only)))
-        var address = sockaddr_in6(), size = socklen_t(MemoryLayout<sockaddr_in6>.size)
-        address.sin6_family = sa_family_t(AF_INET6)
-        let bound = withUnsafeMutablePointer(to: &address) {
+        if family == AF_INET6 { setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &only, socklen_t(MemoryLayout.size(ofValue: only))) }
+        var address = sockaddr_in6() // For IPv4, `sin6_flowinfo` is where the address is.
+        address.sin6_family = sa_family_t(family)
+        if let one { address.sin6_flowinfo = inet_addr(one) }
+        var size = socklen_t(family == AF_INET6 ? MemoryLayout<sockaddr_in6>.size : MemoryLayout<sockaddr_in>.size)
+        let done = withUnsafeMutablePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, size) == 0 && Darwin.listen(fd, 1) == 0 && getsockname(fd, $0, &size) == 0 }
         }
-        XCTAssertTrue(bound)
-        let second = await failure { _ = try await self.turnOn(port: Int(address.sin6_port.byteSwapped)) }
-        XCTAssertNotNil(second)
-        XCTAssertEqual(tailscale.changes, [])
+        XCTAssertTrue(done)
+        return (fd, Int(address.sin6_port.byteSwapped))
     }
 
     func testAMacThatGotAnotherNameKeepsItsRoute() async throws {
@@ -241,10 +279,23 @@ final class TabletRelayTests: XCTestCase {
         tailscale.broken = true
         let error = await failure { try await self.relay.turnOff() }
         XCTAssertNotNil(error)
-        // Nobody gets through even so.
-        XCTAssertThrowsError(try TCPClient(port: port))
+        // Nobody gets through even so, and no other program gets the port that the route leads to.
+        XCTAssertEqual(try ask(on: port).status, 403)
         tailscale.broken = false
+        try await relay.sync(macHost: "mac.ts.net")
+        XCTAssertNil(tailscale.routes["7444"])
+        XCTAssertThrowsError(try TCPClient(port: port))
+    }
+
+    func testARouteThatCouldNotBeTakenAwayGoesAfterTheNextStart() async throws {
+        _ = try await turnOn()
+        tailscale.broken = true
+        let error = await failure { try await self.relay.turnOff() }
+        XCTAssertNotNil(error)
+        await relay.quit()
         await relay.stop()
+        XCTAssertNotNil(tailscale.routes["7444"])
+        tailscale.broken = false
         relay = makeRelay()
         try await relay.sync(macHost: "mac.ts.net")
         XCTAssertNil(tailscale.routes["7444"])
@@ -253,7 +304,7 @@ final class TabletRelayTests: XCTestCase {
     /// Tailscale would hand passwords to whatever has the local port.
     func testTheRouteGoesWhenAnotherProgramHasTheLocalPort() async throws {
         _ = try await turnOn()
-        await relay.stop() // The app ends, the route stays.
+        await relay.stop() // The app has crashed, and its guard with it.
         XCTAssertNotNil(tailscale.routes["7444"])
         let other = TailHTTPServer(host: "127.0.0.1", port: localPort)
         let task = Task { try? await other.run { _ in HostResponse(status: 204, headers: [:]) } }
@@ -280,6 +331,146 @@ final class TabletRelayTests: XCTestCase {
         try await relay.sync(macHost: "mac.ts.net")
         XCTAssertNotNil(tailscale.routes["7444"])
         XCTAssertEqual(try ask(on: localPort).status, 200)
+    }
+
+    /// Tailscale keeps the route when the app ends.
+    func testTheRouteGoesBeforeTheAppLetsTheLocalPortGo() async throws {
+        let port = try await turnOn()
+        await relay.quit()
+        XCTAssertNil(tailscale.routes["7444"])
+        XCTAssertNoThrow(try TCPClient(port: port))
+        // Whatever the app was still about to do does not bring it back.
+        try await relay.sync(macHost: "mac.ts.net")
+        XCTAssertNil(tailscale.routes["7444"])
+    }
+
+    func testAGuardRunsForAsLongAsTheRelayIsOn() async throws {
+        _ = try await turnOn()
+        try await relay.sync(macHost: "mac.ts.net")
+        try await wait { !self.guardLog.isEmpty }
+        XCTAssertEqual(guardLog.count, 1)
+
+        let first = try XCTUnwrap(guardLog.first.flatMap(pid_t.init))
+        kill(first, SIGKILL)
+        try await wait { kill(first, 0) != 0 }
+        try await relay.sync(macHost: "mac.ts.net")
+        try await wait { self.guardLog.count > 1 }
+        XCTAssertEqual(guardLog.count, 2)
+
+        // Turned off, it goes without having been told that the app has ended: the relay may be on again by then.
+        let second = try XCTUnwrap(guardLog.last.flatMap(pid_t.init))
+        try await relay.turnOff()
+        try await wait { kill(second, 0) != 0 }
+        XCTAssertNotEqual(kill(second, 0), 0)
+        XCTAssertFalse(guardLog.contains("end"))
+    }
+
+    /// The route of an earlier run may lead to that port already.
+    func testTheGuardIsThereBeforeTheRelayListens() async throws {
+        _ = try await turnOn()
+        await relay.stop() // The app has crashed, and its guard with it.
+        try await wait { !self.guardLog.isEmpty }
+        let other = TailHTTPServer(host: "127.0.0.1", port: localPort)
+        let task = Task { try? await other.run { _ in HostResponse(status: 204, headers: [:]) } }
+        try await other.waitUntilListening()
+        tailscale.broken = true
+        relay = makeRelay()
+        let error = await failure { try await self.relay.sync(macHost: "mac.ts.net") }
+        XCTAssertNotNil(error)
+        try await wait { self.guardLog.count > 1 }
+        XCTAssertEqual(guardLog.count, 2)
+        await other.stop()
+        await task.value
+    }
+
+    func testThereIsNoRouteWithoutAGuard() async throws {
+        relay = makeRelay(guardCommand: [root.appendingPathComponent("nothing").path])
+        let error = await failure { _ = try await self.turnOn() }
+        XCTAssertNotNil(error)
+        XCTAssertEqual(tailscale.changes, [])
+    }
+
+    func testTheGuardClearsUpAfterACrash() async throws {
+        _ = try await turnOn()
+        XCTAssertEqual(try ask(on: localPort).status, 200) // Leaves a connection that just ended.
+        await relay.stop() // The app has crashed.
+        XCTAssertNotNil(tailscale.routes["7444"])
+        tailscale.broken = true
+        let done = Flag(false)
+        Thread.detachNewThread { [settings, localPort, path = tailscale.path] in
+            TabletRelay.clearUp(settingsURL: settings, localPort: localPort) { path }
+            done.value = true
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(done.value)
+        // Nobody else gets the port while the route leads to it.
+        let other = TailHTTPServer(host: "127.0.0.1", port: localPort)
+        let task = Task { try? await other.run { _ in HostResponse(status: 204, headers: [:]) } }
+        let error = await failure { try await other.waitUntilListening() }
+        XCTAssertNotNil(error)
+        await other.stop()
+        await task.value
+
+        tailscale.broken = false
+        try await wait { done.value }
+        XCTAssertTrue(done.value)
+        XCTAssertNil(tailscale.routes["7444"])
+        relay = makeRelay()
+        try await relay.sync(macHost: "mac.ts.net")
+        XCTAssertNotNil(tailscale.routes["7444"])
+        XCTAssertEqual(try ask(on: localPort).status, 200)
+    }
+
+    func testTheGuardLeavesTheRoutesOfOthers() async throws {
+        _ = try await turnOn()
+        await relay.stop()
+        tailscale.routes["7444"] = "http://127.0.0.1:3000"
+        TabletRelay.clearUp(settingsURL: settings, localPort: localPort) { [path = tailscale.path] in path }
+        XCTAssertEqual(tailscale.routes["7444"], "http://127.0.0.1:3000")
+        XCTAssertEqual(tailscale.changes.count, 1)
+    }
+
+    func testTheGuardHasNothingToDoAfterACleanEnd() async throws {
+        _ = try await turnOn()
+        await relay.quit()
+        await relay.stop()
+        // It looks like the relay's, but somebody else has made it.
+        tailscale.routes["7444"] = "http://127.0.0.1:\(localPort)"
+        TabletRelay.clearUp(settingsURL: settings, localPort: localPort) { [path = tailscale.path] in path }
+        XCTAssertNotNil(tailscale.routes["7444"])
+    }
+
+    /// Tailscale's command may still be adding the route when the app that called it is gone.
+    func testARouteThatComesAfterTheGuardHasLookedGoesWithTheNextEnd() async throws {
+        _ = try await turnOn()
+        await relay.stop()
+        tailscale.routes["7444"] = nil
+        TabletRelay.clearUp(settingsURL: settings, localPort: localPort) { [path = tailscale.path] in path }
+        tailscale.routes["7444"] = "http://127.0.0.1:\(localPort)"
+        relay = makeRelay()
+        try await relay.sync(macHost: "mac.ts.net")
+        await relay.quit()
+        XCTAssertNil(tailscale.routes["7444"])
+    }
+
+    /// The program itself. With no route in its settings it has no reason to ask Tailscale for anything.
+    func testTheAppIsItsOwnGuard() async throws {
+        let app = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("CokacRemote")
+        guard FileManager.default.isExecutableFile(atPath: app.path) else { throw XCTSkip("The app was not built") }
+        let process = Process(), input = Pipe()
+        process.executableURL = app
+        process.arguments = [TabletRelay.guardArgument]
+        process.environment = ProcessInfo.processInfo.environment.merging(["COKACREMOTE_SETTINGS_PATH": settings.path]) { $1 }
+        process.standardInput = input
+        try process.run()
+        try await Task.sleep(for: .seconds(1))
+        process.terminate() // `killall` is for the app and its guard alike.
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(process.isRunning)
+        try input.fileHandleForWriting.close()
+        try await wait { !process.isRunning }
+        guard !process.isRunning else { return XCTFail("It goes on without the app") }
+        XCTAssertEqual(process.terminationStatus, 0)
     }
 
     func testARouteThatWasMadePublicGoesToo() async throws {
@@ -693,6 +884,7 @@ private final class FakeTailscale {
     private let open: URL
     private let slowing: URL
     private let named: URL
+    private let addressed: URL
 
     init(in root: URL) throws {
         folder = root.appendingPathComponent("routes")
@@ -701,6 +893,7 @@ private final class FakeTailscale {
         open = root.appendingPathComponent("funnel")
         slowing = root.appendingPathComponent("slow")
         named = root.appendingPathComponent("name")
+        addressed = root.appendingPathComponent("addresses")
         path = root.appendingPathComponent("tailscale").path
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let script = """
@@ -709,8 +902,9 @@ private final class FakeTailscale {
         [ -e "\(slowing.path)" ] && sleep 3
         cd "\(folder.path)" || exit 1
         read -r name < "\(named.path)"
+        read -r own < "\(addressed.path)"
         if [ "$*" = "status --json" ]; then
-            echo "{\\"BackendState\\":\\"Running\\",\\"Self\\":{\\"ID\\":\\"1\\",\\"DNSName\\":\\"$name.\\",\\"OS\\":\\"macOS\\",\\"Online\\":true}}"
+            echo "{\\"BackendState\\":\\"Running\\",\\"Self\\":{\\"ID\\":\\"1\\",\\"DNSName\\":\\"$name.\\",\\"OS\\":\\"macOS\\",\\"Online\\":true,\\"TailscaleIPs\\":[$own]}}"
             exit 0
         fi
         if [ "$*" = "serve status --json" ]; then
@@ -738,6 +932,7 @@ private final class FakeTailscale {
         try Data(script.utf8).write(to: URL(fileURLWithPath: path))
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
         name = "mac.ts.net"
+        try Data("\n".utf8).write(to: addressed)
         routes["443"] = "http://127.0.0.1:8765"
         routes["7443"] = "http://127.0.0.1:17581"
     }
@@ -745,6 +940,11 @@ private final class FakeTailscale {
     var name: String {
         get { ((try? String(contentsOf: named, encoding: .utf8)) ?? "").trimmingCharacters(in: .newlines) }
         set { try? Data((newValue + "\n").utf8).write(to: named) }
+    }
+
+    /// Of this Mac on Tailscale.
+    var addresses: [String] = [] {
+        didSet { try? Data((addresses.map { "\"\($0)\"" }.joined(separator: ",") + "\n").utf8).write(to: addressed) }
     }
 
     /// What is served, by port.

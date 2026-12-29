@@ -51,7 +51,8 @@ same menu item and set it up again. The yearly renewal of the certificate change
   it. The picture and the sound go straight from the device to the viewer, so both have to be on Tailscale.
 - Keep CokacRemote on the Mac and on the device at the same version: the page of the one talks to the other.
 - The port is 7444 unless you enter another one. A port that something else uses is refused. Turning this
-  off removes its Tailscale Serve route; those on other ports, such as 443 and 7443, are never changed.
+  off or quitting CokacRemote removes its Tailscale Serve route; those on other ports, such as 443 and
+  7443, are never changed. A second CokacRemote process, seen while this is on, does so after a crash.
 - If the device is off, does not share its screen or shows another key, the page says which.
 - The Android device sees the Mac as the viewer: its note and its *Who connected* list name the Mac.
   Who signed in is in the access log of the Mac. Five wrong passwords from one viewer make all that come through

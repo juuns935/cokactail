@@ -697,8 +697,11 @@ struct TSAccess: Sendable {
         ) == .needsConfigure else { return }
         // Serve would take the requests from a program that listens there itself. If this route is there under
         // an earlier name of this Mac, that program is Tailscale.
-        guard (config["TCP"] as? [String: Any])?[String(remotePort)] != nil || isFree(port: remotePort) else {
-            throw AccessError("Port \(remotePort) is used by another program on this Mac.")
+        if (config["TCP"] as? [String: Any])?[String(remotePort)] == nil {
+            let own = try State(data: run(cli, ["status", "--json"])).`Self`?.TailscaleIPs ?? []
+            guard !(["127.0.0.1", "::1"] + own).contains(where: { someoneListens(at: $0, port: remotePort) }) else {
+                throw AccessError("Port \(remotePort) is used by another program on this Mac.")
+            }
         }
         try willAdd()
         _ = try run(cli, ["serve", "--bg", "--https=\(remotePort)", "http://127.0.0.1:\(localPort)"])
@@ -715,18 +718,19 @@ struct TSAccess: Sendable {
         _ = try run(cli, ["serve", "--https=\(remotePort)", "off"])
     }
 
-    private static func isFree(port: Int) -> Bool {
-        let fd = socket(AF_INET6, SOCK_STREAM, 0) // Takes the port for IPv4 as well.
-        guard fd >= 0, let port = in_port_t(exactly: port) else { return false }
+    /// Asked by connecting. Binding the port would not tell: connections that have just ended, as Tailscale's have
+    /// when the route was there a moment ago, are in the way of that, and a program on all of IPv4 is not.
+    private static func someoneListens(at address: String, port: Int) -> Bool {
+        var hints = addrinfo(), found: UnsafeMutablePointer<addrinfo>?
+        hints.ai_flags = AI_NUMERICHOST
+        hints.ai_socktype = SOCK_STREAM
+        guard getaddrinfo(address, String(port), &hints, &found) == 0, let found else { return false }
+        defer { freeaddrinfo(found) }
+        let fd = socket(found.pointee.ai_family, SOCK_STREAM, 0)
         defer { Darwin.close(fd) }
-        var address = sockaddr_in6()
-        address.sin6_family = sa_family_t(AF_INET6)
-        address.sin6_port = port.bigEndian
-        return withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in6>.size))
-            }
-        } == 0
+        var seconds: Int32 = 1
+        setsockopt(fd, IPPROTO_TCP, TCP_CONNECTIONTIMEOUT, &seconds, socklen_t(MemoryLayout<Int32>.size))
+        return Darwin.connect(fd, found.pointee.ai_addr, found.pointee.ai_addrlen) == 0
     }
 
     private static func run(
