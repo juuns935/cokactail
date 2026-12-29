@@ -6,6 +6,7 @@ import java.io.File
 import java.net.Socket
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.KeyStoreException
 import java.security.MessageDigest
 import java.security.Principal
 import java.security.PrivateKey
@@ -28,9 +29,11 @@ internal class Identity(private val file: File) {
         val now = Instant.now()
         context?.let { if (serves(certificate!!, names, now)) return it }
         val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        if (!keys.containsAlias(ALIAS)) makeKey()
+        // Whoever has accepted this key would not accept another. So one is made only if there is none: the
+        // keystore fails here if it cannot read the one there is, where containsAlias() says that there is none.
+        if (keys.getKey(ALIAS, null) == null) makeKey()
         val key = keys.getKey(ALIAS, null) as PrivateKey
-        val public = keys.getCertificate(ALIAS).publicKey
+        val public = keys.getCertificate(ALIAS)?.publicKey ?: throw KeyStoreException("The key of this device cannot be read")
         val current = runCatching { file.inputStream().use { CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate } }
             .getOrNull()?.takeIf { it.publicKey == public && serves(it, names, now) }
             ?: selfSigned(public, key, names, now).also { file.writeBytes(it.encoded) }

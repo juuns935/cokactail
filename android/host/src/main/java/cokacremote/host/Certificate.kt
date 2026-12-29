@@ -17,7 +17,7 @@ import java.time.format.DateTimeFormatter
 private val LIFE = Duration.ofDays(396)
 private val RENEW_BEFORE = Duration.ofDays(30)
 private val UTC_TIME = DateTimeFormatter.ofPattern("yyMMddHHmmss'Z'").withZone(ZoneOffset.UTC)
-private val IPV4 = Regex("""\d{1,3}(\.\d{1,3}){3}""")
+internal val IPV4 = Regex("""\d{1,3}(\.\d{1,3}){3}""")
 
 private const val SEQUENCE = 0x30
 private const val SET = 0x31

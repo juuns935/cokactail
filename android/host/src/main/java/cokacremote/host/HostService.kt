@@ -24,6 +24,7 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.security.GeneralSecurityException
+import java.security.ProviderException
 import javax.net.ssl.SSLContext
 
 private const val CHANNEL = "sharing"
@@ -150,6 +151,8 @@ class HostService : Service() {
                 problem = e.message
             } catch (e: GeneralSecurityException) {
                 problem = e.message
+            } catch (e: ProviderException) { // The keystore's way to say that it could not make a key.
+                problem = e.message
             }
         }
         refresh()
@@ -168,7 +171,7 @@ class HostService : Service() {
     }
 
     /** Whom the certificate is for. */
-    private fun names(link: Link) = (settings.origins + ownOrigin(link)).map { it.substringAfter("://").substringBefore(':') }.distinct()
+    private fun names(link: Link) = (settings.origins + ownOrigin(link)).map(::hostOf).distinct()
 
     /** After the user has set another password: nobody stays signed in. */
     internal fun passwordChanged() {

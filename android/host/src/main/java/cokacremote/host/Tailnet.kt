@@ -34,6 +34,8 @@ internal fun webOrigin(typed: String): String? {
     val text = typed.trim()
     val uri = runCatching { URI(if ("://" in text) text else "https://$text") }.getOrNull() ?: return null
     if (!uri.scheme.equals("https", ignoreCase = true) || uri.host == null || uri.userInfo != null) return null
+    if (uri.host.startsWith("[")) return null // This host listens on its IPv4 address only.
+    if (IPV4.matches(uri.host) && uri.host.split('.').any { it.length > 1 && it[0] == '0' }) return null // Another address in a browser.
     val port = when (uri.port) {
         -1 -> ":$PORT"
         443 -> ""
@@ -41,3 +43,6 @@ internal fun webOrigin(typed: String): String? {
     }
     return "https://${uri.host.lowercase()}$port"
 }
+
+/** The host name or address in such an origin, as a certificate has it. */
+internal fun hostOf(origin: String): String = origin.substringAfter("://").substringBefore(':').removeSuffix(".")
