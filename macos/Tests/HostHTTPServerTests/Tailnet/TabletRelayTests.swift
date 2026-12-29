@@ -225,17 +225,19 @@ final class TabletRelayTests: XCTestCase {
     }
 
     func testAMacThatGotAnotherNameKeepsItsRoute() async throws {
-        let port = try await turnOn()
+        // Not 7444, which Tailscale listens on where this very thing is turned on.
+        let route = localPort + 1
+        let port = try await turnOn(port: Int(route))
         // Tailscale itself listens on the port meanwhile, as it does on a Mac.
-        let served = TailHTTPServer(host: "127.0.0.1", port: 7444)
+        let served = TailHTTPServer(host: "127.0.0.1", port: route)
         let task = Task { try? await served.run { _ in HostResponse(status: 204, headers: [:]) } }
         try await served.waitUntilListening()
         tailscale.name = "new-mac.ts.net"
         try await relay.sync(macHost: "new-mac.ts.net")
-        XCTAssertEqual(try ask(on: port, ["Host": "new-mac.ts.net:7444"]).status, 200)
-        XCTAssertEqual(try ask(on: port).status, 403)
+        XCTAssertEqual(try ask(on: port, ["Host": "new-mac.ts.net:\(route)"]).status, 200)
+        XCTAssertEqual(try ask(on: port, ["Host": "mac.ts.net:\(route)"]).status, 403)
         try await relay.turnOff()
-        XCTAssertNil(tailscale.routes["7444"])
+        XCTAssertNil(tailscale.routes["\(route)"])
         await served.stop()
         task.cancel()
     }
@@ -588,7 +590,7 @@ final class TabletRelayTests: XCTestCase {
             let path = request.line.split(separator: " ")[1]
             XCTAssertTrue(path.hasPrefix("/api/") && !path.contains("/..") && !path.contains("?") && !path.contains("//"), request.line)
             XCTAssertNil(request.headers["cookie"])
-            XCTAssertEqual(Set(request.headers.keys).subtracting(["host", "accept", "accept-encoding", "accept-language", "connection", "user-agent"]), [], request.line)
+            XCTAssertEqual(Set(request.headers.keys).subtracting(["host", "connection", "content-length"]), [], request.line)
         }
     }
 
@@ -608,6 +610,9 @@ final class TabletRelayTests: XCTestCase {
         XCTAssertEqual(
             Set(reply.headers.keys).subtracting(["connection", "content-length"]),
             ["content-type", "cache-control", "x-frame-options", "x-content-type-options", "retry-after"])
+        // Nor inside of the one that may.
+        tablet.adds = ["Retry-After: 3\nSet-Cookie: sid=x"]
+        XCTAssertFalse(String(describing: try ask(on: port).headers).contains("sid=x"))
     }
 
     /// The page shows the reason of a 502 as this Mac's own words. The others would lead a browser on or upset Serve.
@@ -626,8 +631,24 @@ final class TabletRelayTests: XCTestCase {
         tablet.body = Data(repeating: 0x20, count: 512 * 1024 + 1)
         XCTAssertEqual(try ask(on: port).status, 502)
         tablet.body = nil
-        tablet.adds = ["Content-Length: 999999"] // More than ever comes.
+        // More than may come, more than ever comes, and none said.
+        for line in ["Content-Length: 999999", "Content-Length: 99999", "Content-Length: -1", "Transfer-Encoding: chunked, not Content-Length"] {
+            tablet.adds = [line]
+            XCTAssertEqual(try ask(on: port).status, 502, line)
+        }
+        tablet.adds = ["X: " + String(repeating: "x", count: 100_000)]
         XCTAssertEqual(try ask(on: port).status, 502)
+    }
+
+    func testAnAnswerThatGoesOnComingIsCutOff() async throws {
+        await relay.stop()
+        relay = makeRelay(timeout: 1)
+        let port = try await turnOn()
+        tablet.drips = true
+        let start = Date()
+        XCTAssertEqual(try ask(on: port).status, 502)
+        let took = Date().timeIntervalSince(start)
+        XCTAssertTrue((2.5...5).contains(took), "something came all the time, but three times the timeout is the most: \(took)")
     }
 
     /// Cookies and saved passwords go by the name of this Mac, so the device gets no say in what runs there.
@@ -662,17 +683,104 @@ final class TabletRelayTests: XCTestCase {
         XCTAssertEqual(tablet.requests.count, 0)
     }
 
-    func testAConnectionThatTheDeviceDroppedIsMadeAgain() async throws {
+    /// So none goes out on one that the device is about to close, and none has to be sent twice.
+    func testEveryRequestHasAConnectionOfItsOwn() async throws {
         let port = try await turnOn()
-        XCTAssertEqual(try ask(on: port).status, 200)
-        tablet.dropsNext = true
-        XCTAssertEqual(try ask("POST", "/api/auth/ping", on: port).status, 401)
-        // But a password that may have been counted already is not sent once more.
+        for count in 1...3 {
+            XCTAssertEqual(try ask(on: port).status, 200)
+            XCTAssertEqual(tablet.connections, count)
+        }
+        XCTAssertEqual(tablet.requests.last?.headers["connection"], "close")
+        // The device may have counted a password that it did not answer.
         tablet.dropsNext = true
         XCTAssertEqual(try ask("POST", "/api/auth/password", on: port, body: "wrong password").status, 502)
         log.flush(writingRepeats: true)
         XCTAssertTrue(log.tail(5).contains { $0.contains("login-error") && $0.contains("status=502") }, "\(log.tail(5))")
+        XCTAssertEqual(tablet.connections, 4)
         XCTAssertFalse(tablet.requests.contains { $0.line.contains("password") })
+    }
+
+    /// The device has room for 64 connections, for its own viewers too.
+    func testViewersCannotTakeAllConnectionsOfTheDevice() async throws {
+        await relay.stop()
+        relay = makeRelay(timeout: 2)
+        let port = try await turnOn()
+        tablet.silent = true
+        let clients = try requests(40, on: port)
+        try await wait { tablet.connections >= 16 }
+        XCTAssertEqual(try ask(on: port).status, 503)
+        XCTAssertEqual(tablet.connections, 16)
+        clients.forEach { $0.close() }
+        tablet.silent = false
+        try await wait { (try? ask(on: port).status) == 200 } // When those have ended.
+        XCTAssertEqual(try ask(on: port).status, 200)
+    }
+
+    /// The user may take another because the first does not answer.
+    func testAnotherDeviceDoesNotWaitForWhatTheFirstLeftOpen() async throws {
+        await relay.stop()
+        relay = makeRelay(timeout: 30)
+        let port = try await turnOn()
+        tablet.silent = true
+        let clients = try requests(16, on: port)
+        try await wait { tablet.requests.count == 16 }
+        tablet.silent = false
+        var other = try choice()
+        other.name = "other-tablet"
+        try await relay.turnOn(other, macHost: "mac.ts.net")
+        XCTAssertEqual(try ask(on: port).status, 200)
+        for client in clients { XCTAssertEqual(try client.response().status, 502) }
+    }
+
+    private func requests(_ count: Int, on port: UInt16) throws -> [TCPClient] {
+        try (0..<count).map { _ in
+            let client = try TCPClient(port: port)
+            try client.write("GET /api/status HTTP/1.1\r\nHost: mac.ts.net:7444\r\nX-Forwarded-For: 100.64.0.9\r\n\r\n")
+            return client
+        }
+    }
+
+    func testTurningItOffEndsWhatIsOpen() async throws {
+        await relay.stop()
+        relay = makeRelay(timeout: 30)
+        let port = try await turnOn()
+        tablet.silent = true
+        let clients = try requests(1, on: port)
+        try await wait { !tablet.requests.isEmpty }
+        let start = Date()
+        try await relay.turnOff()
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+        clients.forEach { $0.close() }
+    }
+
+    /// A viewer may still be sending when the user takes another device, or the password may be being looked at.
+    func testNothingGoesToADeviceThatIsNoLongerTheOne() async throws {
+        let port = try await turnOn()
+        let client = try TCPClient(port: port)
+        try client.write("POST /api/auth/password HTTP/1.1\r\nHost: mac.ts.net:7444\r\nOrigin: https://mac.ts.net:7444\r\nX-Forwarded-For: 100.64.0.9\r\nContent-Length: \(Self.password.utf8.count)\r\n\r\n")
+        try await Task.sleep(for: .milliseconds(300))
+        var other = try choice()
+        other.key = try XCTUnwrap(FakeIdentity().keyPrint)
+        try await relay.turnOn(other, macHost: "mac.ts.net")
+        try client.write(Self.password)
+        XCTAssertEqual(try client.response().status, 502)
+        XCTAssertEqual(tablet.connections, 0)
+    }
+
+    func testARequestCannotHoldAnother() async throws {
+        for (path, value) in [("/api/a", "x\r\nHost: y"), ("/api/a", "x\n"), ("/api/a HTTP/1.1\r\nHost: y", "x"), ("/api/a b", "x")] {
+            do {
+                _ = try await PinnedHTTP(host: "127.0.0.1", port: Int(tablet.port), timeout: 2) { _ in true }.send("GET", path, ["Content-Type": value])
+                XCTFail("sent \(path) \(value)")
+            } catch {}
+        }
+        XCTAssertEqual(tablet.connections, 0)
+
+        // What comes with a request that has no body would be the next request.
+        let port = try await turnOn()
+        XCTAssertEqual(try ask("GET", "/api/a", on: port, body: "POST /api/b HTTP/1.1\r\n\r\n").status, 200)
+        XCTAssertEqual(tablet.requests.map(\.line), ["GET /api/a HTTP/1.1"])
+        XCTAssertEqual(tablet.requests.first?.headers["content-length"], "0")
     }
 
     // MARK: - The device's key
@@ -883,6 +991,19 @@ final class TabletRelayTests: XCTestCase {
         XCTAssertTrue(reason.contains("does not answer") && reason.contains("Tailscale"), reason)
     }
 
+    /// Here something else has the port. It is the same when macOS does not let the two agree.
+    func testAViewerIsToldThatNoSecureConnectionCameAbout() async throws {
+        let port = try await turnOn()
+        tablet.speaksTLS = false
+        try await tablet.become(tablet.identity)
+        let reply = try ask(on: port)
+        XCTAssertEqual(reply.status, 502)
+        let reason = try XCTUnwrap(reply.json["error"] as? String)
+        XCTAssertTrue(reason.contains("my-tablet") && reason.contains("secure connection"), reason)
+        let korean = try XCTUnwrap(try ask(on: port, ["Accept-Language": "ko-KR"]).json["error"] as? String)
+        XCTAssertTrue(korean.contains("보안 연결"), korean)
+    }
+
     func testTheNameOfTheDeviceIsOnlyText() async throws {
         var named = try choice()
         named.name = #""><script>alert(1)</script>&"#
@@ -890,6 +1011,73 @@ final class TabletRelayTests: XCTestCase {
         let listening = await relay.listeningPort
         let page = text(try ask("GET", "/", on: try XCTUnwrap(listening)))
         XCTAssertTrue(page.contains(#"data-device="&quot;>&lt;script>alert(1)&lt;/script>&amp;" lang"#), page)
+    }
+
+    // MARK: - Inside of the app
+
+    /// macOS holds what the app asks another device to App Transport Security, but not what these tests ask
+    /// this Mac itself. So here the requests come from a bundle with the app's Info.plist, in which this Mac
+    /// is no longer an exception.
+    func testTheAppMayAskTheDevice() async throws {
+        let macos = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        var info = try XCTUnwrap(NSDictionary(contentsOf: macos.appendingPathComponent("Packaging/Info.plist")) as? [String: Any])
+        XCTAssertNil(info["NSAppTransportSecurity"], "it protects the other requests of the app")
+        info["NSAppTransportSecurity"] = ["NSAllowsLocalNetworking": false]
+        info["CFBundleIdentifier"] = "test.tablet-relay"
+
+        let contents = root.appendingPathComponent("Test.app/Contents"), app = contents.appendingPathComponent("MacOS/CokacRemote")
+        try FileManager.default.createDirectory(at: app.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try (info as NSDictionary).write(to: contents.appendingPathComponent("Info.plist"))
+        let main = root.appendingPathComponent("main.swift")
+        try Data("""
+            import Foundation
+            import Security
+            let port = Int(CommandLine.arguments[1])!
+            func ask(_ method: String, _ path: String, _ body: String = "", accept: Bool = true) async {
+                do {
+                    let http = PinnedHTTP(host: "127.0.0.1", port: port, timeout: 5) { _ in accept }
+                    print(path, try await http.send(method, path, body: Data(body.utf8)).status)
+                } catch { print(path, error) }
+            }
+            await ask("GET", "/api/status")
+            await ask("POST", "/api/auth/password", "\(Self.password)")
+            await ask("POST", "/api/offer", "v=0")
+            await ask("GET", "/another-key", accept: false)
+
+            // What macOS does not let through here. Without it the rest would show nothing.
+            final class Accepting: NSObject, URLSessionDelegate {
+                func urlSession(
+                    _ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+                ) { completionHandler(.useCredential, URLCredential(trust: challenge.protectionSpace.serverTrust!)) }
+            }
+            let session = URLSession(configuration: .ephemeral, delegate: Accepting(), delegateQueue: nil)
+            do {
+                _ = try await session.data(from: URL(string: "https://127.0.0.1:\\(port)/")!)
+                print("URLSession may")
+            } catch { print("URLSession", (error as NSError).code) }
+            """.utf8).write(to: main)
+        let source = macos.appendingPathComponent("Sources/CokacRemote/PinnedHTTP.swift")
+        let compiler = try run("/usr/bin/xcrun", "swiftc", "-o", app.path, main.path, source.path)
+        guard FileManager.default.isExecutableFile(atPath: app.path) else { return XCTFail(compiler) }
+        XCTAssertEqual(try run(app.path, "\(tablet.port)").split(separator: "\n"), [
+            "/api/status 200", "/api/auth/password 200", "/api/offer 200", "/another-key Untrusted()",
+            "URLSession \(URLError.secureConnectionFailed.rawValue)",
+        ])
+        XCTAssertEqual(tablet.requests.map(\.line), ["GET /api/status HTTP/1.1", "POST /api/auth/password HTTP/1.1", "POST /api/offer HTTP/1.1"])
+        XCTAssertEqual(tablet.requests.last?.body, "v=0")
+    }
+
+    private func run(_ program: String, _ arguments: String...) throws -> String {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: program)
+        process.arguments = arguments
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        defer { process.waitUntilExit() }
+        return String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     }
 
     // MARK: - The dialog
@@ -1086,9 +1274,11 @@ private final class FakeTablet: @unchecked Sendable {
     private let password = RemotePassword(record: RemotePassword.verifier(for: "correct horse")!)
     private var listener: NWListener?
     private var open: [NWConnection] = []
-    private var state = (requests: [Seen](), connections: 0, bytes: 0, silent: false, dropsNext: false, adds: [String](), status: 200, body: Data?.none)
+    private var state = (requests: [Seen](), connections: 0, bytes: 0, silent: false, drips: false, dropsNext: false, adds: [String](), status: 200, body: Data?.none)
     private(set) var identity: FakeIdentity
     private(set) var port: UInt16 = 0
+    /// Holds from the next `become`.
+    var speaksTLS = true
 
     init(_ identity: FakeIdentity) async throws {
         self.identity = identity
@@ -1100,6 +1290,8 @@ private final class FakeTablet: @unchecked Sendable {
     var bytes: Int { queue.sync { state.bytes } }
     var connections: Int { queue.sync { state.connections } }
     var silent: Bool { get { queue.sync { state.silent } } set { queue.sync { state.silent = newValue } } }
+    /// Its answers never end.
+    var drips: Bool { get { queue.sync { state.drips } } set { queue.sync { state.drips = newValue } } }
     var dropsNext: Bool { get { queue.sync { state.dropsNext } } set { queue.sync { state.dropsNext = newValue } } }
     /// What it answers outside of the sign-in.
     var adds: [String] { get { queue.sync { state.adds } } set { queue.sync { state.adds = newValue } } }
@@ -1125,7 +1317,7 @@ private final class FakeTablet: @unchecked Sendable {
     private func listen() async throws {
         let tls = NWProtocolTLS.Options()
         sec_protocol_options_set_local_identity(tls.securityProtocolOptions, try XCTUnwrap(identity.tls))
-        let parameters = NWParameters(tls: tls)
+        let parameters = NWParameters(tls: speaksTLS ? tls : nil)
         parameters.allowLocalEndpointReuse = true
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
         // The old listener may take a moment to let go of the port.
@@ -1159,6 +1351,7 @@ private final class FakeTablet: @unchecked Sendable {
         state.connections += 1
         open.append(connection)
         connection.start(queue: queue)
+        if !speaksTLS { connection.send(content: Data("HTTP/1.1 400 \r\n\r\n".utf8), completion: .idempotent) }
         read(connection, Data())
     }
 
@@ -1173,10 +1366,17 @@ private final class FakeTablet: @unchecked Sendable {
                     return connection.forceCancel()
                 }
                 self.state.requests.append(request)
-                if !self.state.silent { connection.send(content: self.answer(request), completion: .idempotent) }
+                if self.state.drips { self.drip(Data("HTTP/1.1 200 \r\ncontent-length: 999\r\n\r\n".utf8), on: connection) } else if !self.state.silent { connection.send(content: self.answer(request), completion: .idempotent) }
             }
             if complete || error != nil { connection.cancel() } else { self.read(connection, all) }
         }
+    }
+
+    private func drip(_ data: Data, on connection: NWConnection) {
+        connection.send(content: data, completion: .contentProcessed { [weak self] error in
+            guard error == nil else { return }
+            self?.queue.asyncAfter(deadline: .now() + 0.2) { self?.drip(Data("x".utf8), on: connection) }
+        })
     }
 
     private func next(_ data: inout Data) -> Seen? {

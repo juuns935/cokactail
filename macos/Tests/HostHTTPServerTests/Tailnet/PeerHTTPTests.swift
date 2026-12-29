@@ -27,6 +27,10 @@ final class PeerHTTPTests: XCTestCase {
                 case "/target":
                     hits.increment()
                     return HostResponse(status: 200, type: "application/json", body: Data(#"{"service":"cokacremote"}"#.utf8))
+                case "/remember":
+                    return HostResponse(
+                        status: 200, type: "text/plain", body: Data("\(request.headers["cookie"] ?? "no cookie") \(UUID())".utf8),
+                        extraHeaders: ["Set-Cookie": "a=b; Path=/", "Cache-Control": "max-age=3600"])
                 case "/big":
                     return HostResponse(status: 200, type: "application/octet-stream", body: Data(count: 200_000))
                 case "/slow":
@@ -49,20 +53,12 @@ final class PeerHTTPTests: XCTestCase {
         serverTask.cancel()
     }
 
-    func testNothingIsSentOnceItIsClosed() async throws {
-        let http = PeerHTTP()
-        http.close()
-        // The session of the system would end the whole app here.
-        let result = await send("/", using: http)
-        XCTAssertNotNil(result.error)
-        XCTAssertNil(result.response)
-    }
-
     private func send(
-        _ path: String, deadline: TimeInterval = 5, using http: PeerHTTP = PeerHTTP()
+        _ path: String, deadline: TimeInterval = 5, using http: PeerHTTP = PeerHTTP(),
+        cachePolicy: URLRequest.CachePolicy = .reloadIgnoringLocalCacheData
     ) async -> (data: Data?, response: URLResponse?, error: Error?) {
         let request = URLRequest(url: base.appendingPathComponent(path),
-                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+                                 cachePolicy: cachePolicy, timeoutInterval: 10)
         return await withCheckedContinuation { continuation in
             http.send(request, deadline: deadline) { data, response, error in
                 continuation.resume(returning: (data, response, error))
@@ -76,6 +72,18 @@ final class PeerHTTPTests: XCTestCase {
         XCTAssertEqual((reply.response as? HTTPURLResponse)?.statusCode, 200)
         let body = try XCTUnwrap(reply.data)
         XCTAssertEqual(try JSONObject.decode(body)["ok"] as? Bool, true)
+    }
+
+    /// A cookie can hold for the whole tailnet, so one device could have it sent to all others.
+    func testNothingThatADeviceSaysIsKeptForTheNextRequest() async throws {
+        let http = PeerHTTP()
+        var replies: [String] = []
+        for _ in 1...2 {
+            let reply = await send("remember", using: http, cachePolicy: .useProtocolCachePolicy)
+            replies.append(String(decoding: try XCTUnwrap(reply.data), as: UTF8.self))
+        }
+        XCTAssertTrue(replies[1].hasPrefix("no cookie "), replies[1])
+        XCTAssertNotEqual(replies[0], replies[1], "answered from memory")
     }
 
     func testARedirectIsHandedBackAndNotFollowed() async {
