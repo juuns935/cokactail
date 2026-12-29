@@ -448,6 +448,7 @@ final class TabletRelayTests: XCTestCase {
         for path in ["/none.js", "/settings.json", "/../settings.json", "/..%2F%CC%81x.js", "/web/app.js", "/api"] {
             XCTAssertEqual(try ask("GET", path, on: port).status, 404, path)
         }
+        XCTAssertNil(HostHTTPServer.staticResource(for: "/../\u{301}x.js"), "the host of this Mac asks nobody else")
         XCTAssertEqual(try ask("POST", "/", on: port).status, 405)
         XCTAssertEqual(tablet.requests.count, 0)
 
@@ -632,11 +633,13 @@ final class TabletRelayTests: XCTestCase {
 
     func testAViewerIsToldThatTheDeviceDoesNotAnswer() async throws {
         await relay.stop()
-        relay = makeRelay(timeout: 1)
+        relay = makeRelay(timeout: 2)
         let port = try await turnOn()
         tablet.silent = true
+        let start = Date()
         let reply = try ask(on: port)
         XCTAssertEqual(reply.status, 502)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5, "only an answer that goes on coming may take three times as long")
         let reason = try XCTUnwrap(reply.json["error"] as? String)
         XCTAssertTrue(reason.contains("does not answer") && reason.contains("Tailscale"), reason)
     }

@@ -124,10 +124,10 @@ def run_password_checks(ws_url, web_dir, handler):
         title = "document.getElementById('connectionTitle')"
         PasswordHandler.off = True
         cdp.call('Page.reload', session_id=session)
-        wait(f"{title}.checkVisibility() && {title}.textContent === 'Couldn’t connect to the remote desktop.'")
+        wait(f"{title}?.checkVisibility() && {title}.textContent === 'Couldn’t connect to the remote desktop.'")
         PasswordHandler.device = 'my-tablet'
         cdp.call('Page.reload', session_id=session)
-        wait(f"{title}.checkVisibility() && {title}.textContent === 'my-tablet does not answer.'")
+        wait(f"{title}?.checkVisibility() && {title}.textContent === 'my-tablet does not answer.'")
         PasswordHandler.off = False
         cdp.evaluate("document.getElementById('reconnect').click()", session)
         wait(card)
@@ -137,17 +137,18 @@ def run_password_checks(ws_url, web_dir, handler):
         wait(f"!{error}.hidden && {error}.textContent === 'my-tablet does not answer.'")
         # The device cannot have the page ask in any other way, such as for the password of the Mac to unlock it.
         PasswordHandler.first = ({'error': 'x', 'authRequired': True}, 401)
+        cdp.evaluate("window.old = true", session)
         cdp.call('Page.reload', session_id=session)
-        wait(card)
+        wait(f"!window.old && {card}")
         wait(whose)
         PasswordHandler.first = ({'sessionLocked': True, 'canUnlock': True}, 200)
         cdp.call('Page.reload', session_id=session)
-        wait(f"{title}.checkVisibility() && {title}.textContent.startsWith('The host is locked.')")
+        wait(f"{title}?.checkVisibility() && {title}.textContent.startsWith('The host is locked.')")
         assert not cdp.evaluate("document.getElementById('unlockForm').checkVisibility()", session), 'Asked for a password to unlock'
         # Nor put its own words in the title, as a host that updates itself may.
         PasswordHandler.first = ({'displays': [], 'update': {'state': 'installing', 'available': '9.9'}}, 200)
         cdp.call('Page.reload', session_id=session)
-        wait(f"{title}.checkVisibility() && {title}.textContent.startsWith('No display')")
+        wait(f"{title}?.checkVisibility() && {title}.textContent.startsWith('No display')")
         # Nor can it get at the keyboard, clipboard or files of the viewer: an Android device can only be watched.
         PasswordHandler.first = None
         PasswordHandler.granted.clear()
