@@ -69,7 +69,7 @@ That is about the host, the computer you connect to:
 
 The device you connect from can be anything with a browser and Tailscale, including Windows, Linux, iOS and Android.
 
-An Android tablet or phone can also be the host, but only to be watched so far: see [android/host](android/host/README.md). There is no release of it yet.
+An Android tablet or phone can also be the host, but only to be watched so far, best [under the address of a Mac](android/host/README.md#through-a-mac-without-the-warning): see [android/host](android/host/README.md). There is no release of it yet.
 
 TailRemote, the project this is forked from, also has a Linux host. Its source was removed from this repository in 1.3.0; it is in upstream TailRemote, and in this repository's history up to the tag `cokacremote-v1.1.0`.
 

@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { api, deviceBehindMac } from './api.js';
 import { displayModeControls, getDisplayModeVersion, resolveOfferMaxSize, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { localizeError, onLanguageChange, t } from './i18n.js';
 import { el, formatNetworkPath, renderStreamPanel, segmentedField } from './panel-stream.js';
@@ -622,7 +622,8 @@ export function initConnectionAuth({ showConnection, getHost, load }) {
   const unlockForm = $('unlockForm');
   const unlockInput = $('unlockInput');
   const showLocked = (canUnlock = getHost()?.canUnlock) => {
-    if (!canUnlock) { showConnection(t('conn.sessionLocked'), true); return; }
+    // A password to unlock would be taken for that of the Mac, and an Android host has no use for one.
+    if (!canUnlock || deviceBehindMac()) { showConnection(t('conn.sessionLocked'), true); return; }
     showConnection(t('unlock.title'));
     unlockForm.classList.remove('invalid');
     unlockInput.removeAttribute('aria-invalid');

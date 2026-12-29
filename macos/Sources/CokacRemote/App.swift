@@ -10,6 +10,9 @@ enum CokacRemoteApp {
         if CommandLine.arguments.contains("--daemon") {
             OldRootParts.runAsDaemon()
         }
+        if CommandLine.arguments.dropFirst().first == TabletRelay.guardArgument {
+            TabletRelay.runAsGuard()
+        }
         if CokacRemoteCLI.shouldHandle(CommandLine.arguments) {
             CokacRemoteCLI.run(CommandLine.arguments)
         }
@@ -29,6 +32,9 @@ enum CokacRemoteApp {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let host = HostController()
     private let updater: AppUpdater
+    private let relay = TabletRelay(webRoot: AppDelegate.webRoot, accessLog: .shared)
+    private var relaySync: Task<Void, Never>?
+    private static let webRoot = Bundle.main.resourceURL!.appendingPathComponent("Web")
     var statusItem: NSStatusItem!
 
     init(updater: AppUpdater? = nil) {
@@ -104,11 +110,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if !uiTestMode { OldRootParts.removeInBackground() }
 
-        let resources = Bundle.main.resourceURL!.appendingPathComponent("Web")
         host.directConfig.enabled = false
         let transfer = host.transfer
         server = HostHTTPServer(
-            webRoot: resources,
+            webRoot: Self.webRoot,
             port: serverPort,
             handler: { [host] request in
                 await host.handle(request)
@@ -288,6 +293,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
         }
+        // Waited for, but not for long: the relay's guard does what is left.
+        let relayQuit = DispatchSemaphore(value: 0)
+        Task.detached { [relay] in
+            await relay.quit()
+            relayQuit.signal()
+        }
+        _ = relayQuit.wait(timeout: .now() + 5)
     }
 
     private func connectTailnet() async {
@@ -313,6 +325,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             await server.setRemoteURL(access.url)
             host.access = access
             host.networkError = access.online ? nil : TSAccess.AccessError.reconnecting.errorDescription
+            if access.online, let macHost = access.url.host {
+                // Not waited for: this host must not depend on it.
+                relaySync?.cancel()
+                relaySync = Task { [relay] in
+                    // Tried again, as the next of these calls may be days away.
+                    for pause in [5, 60, 0] {
+                        do { return try await relay.sync(macHost: macHost) }
+                        catch { NSLog("CokacRemote Android device: %@", error.localizedDescription) }
+                        guard pause > 0, (try? await Task.sleep(for: .seconds(pause))) != nil else { return }
+                    }
+                }
+            }
         } catch is CancellationError {
             return isTailnetOnline
         } catch {
@@ -393,6 +417,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: AppLanguage.t("menu.open"), action: #selector(openMainWindow), keyEquivalent: ",").target = self
         menu.addItem(withTitle: AppLanguage.t("menu.password"), action: #selector(changePassword), keyEquivalent: "").target = self
+        menu.addItem(withTitle: AppLanguage.t("menu.tablet"), action: #selector(openTabletRelay), keyEquivalent: "").target = self
         if host.networkError != nil {
             menu.addItem(withTitle: AppLanguage.t("menu.connectTailscale"), action: #selector(connectAgain), keyEquivalent: "").target = self
         }
@@ -449,6 +474,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             break
         }
+    }
+
+    @objc private func openTabletRelay() {
+        Task { await TabletRelayDialog.show(relay: relay, peers: host.access?.peers ?? [], macHost: host.access?.url.host) }
     }
 
     @objc private func checkForUpdates() {

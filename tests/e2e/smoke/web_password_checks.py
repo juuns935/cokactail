@@ -18,6 +18,9 @@ def run_password_checks(ws_url, web_dir, handler):
     class PasswordHandler(handler):
         logins = []
         granted = []
+        device = ''  # The Android device that a Mac opens under its own name.
+        off = False
+        first = None  # What /api/status says before the sign-in, in place of asking for it.
 
         def allowed(self):
             return self.headers.get('X-CokacRemote-Session') == SESSION
@@ -25,7 +28,21 @@ def run_password_checks(ws_url, web_dir, handler):
         def refuse(self):
             self._send_json({'error': 'Password required.', 'code': 'password-required', 'authRequired': True}, 401)
 
+        def device_off(self):  # What a Mac answers for an Android device behind it.
+            self._send_json({'error': 'my-tablet does not answer.'}, 502)
+
         def do_GET(self):
+            if self.device and (self.path == '/' or self.path.startswith('/display/')):
+                page = (web_dir / 'index.html').read_text().replace('<html', f'<html data-device="{self.device}"', 1).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Content-Length', str(len(page)))
+                self.end_headers()
+                return self.wfile.write(page)
+            if self.path == '/api/status' and self.off:
+                return self.device_off()
+            if self.path == '/api/status' and self.first:
+                return self._send_json(*self.first)
             if self.path.startswith('/api/') and not self.allowed():
                 return self.refuse()
             if self.allowed():
@@ -38,6 +55,8 @@ def run_password_checks(ws_url, web_dir, handler):
                 self.logins.append(password)
                 if password == '맞는 비밀번호':
                     return self._send_json({'session': SESSION})
+                if password == 'device off':
+                    return self.device_off()
                 return self._send_json({'error': 'Incorrect password.', 'code': 'password-invalid'}, 401)
             if self.path == '/api/auth/logout':
                 return self._send_json({})
@@ -91,15 +110,56 @@ def run_password_checks(ws_url, web_dir, handler):
         submit('wrong')
         wait(f"!{error}.hidden && {error}.textContent === 'Incorrect password.'")
         wait(card)
+        submit('device off')  # Of a host of its own that is not the Mac's to explain.
+        wait(f"!{error}.hidden && {error}.textContent === 'Login failed. Check the HTTPS connection.'")
+        wait(card)
         submit('맞는 비밀번호')
         wait("document.getElementById('passwordForm').hidden && !document.getElementById('passwordForm').checkVisibility()")
-        assert PasswordHandler.logins == ['wrong', '맞는 비밀번호'], PasswordHandler.logins
+        assert PasswordHandler.logins == ['wrong', 'device off', '맞는 비밀번호'], PasswordHandler.logins
         wait(lambda: '/api/status' in PasswordHandler.granted)
         # A reload must ask again: the grant lives in this page only.
         cdp.call('Page.reload', session_id=session)
         wait(card)
+        # The page of a Mac for the Android device behind it says why there is no answer, and whose password it wants.
+        title = "document.getElementById('connectionTitle')"
+        PasswordHandler.off = True
+        cdp.call('Page.reload', session_id=session)
+        wait(f"{title}?.checkVisibility() && {title}.textContent === 'Couldn’t connect to the remote desktop.'")
+        PasswordHandler.device = 'my-tablet'
+        cdp.call('Page.reload', session_id=session)
+        wait(f"{title}?.checkVisibility() && {title}.textContent === 'my-tablet does not answer.'")
+        PasswordHandler.off = False
+        cdp.evaluate("document.getElementById('reconnect').click()", session)
+        wait(card)
+        whose = f"{title}.textContent === 'Enter the password of my-tablet, not that of the Mac'"
+        wait(whose)
+        submit('device off')
+        wait(f"!{error}.hidden && {error}.textContent === 'my-tablet does not answer.'")
+        submit('wrong')
+        wait(f"!{error}.hidden && {error}.textContent === 'Incorrect password. That of the Mac is never sent to my-tablet, which needs a different one.'")
+        # The device cannot have the page ask in any other way, such as for the password of the Mac to unlock it.
+        PasswordHandler.first = ({'error': 'x', 'authRequired': True}, 401)
+        cdp.evaluate("window.old = true", session)
+        cdp.call('Page.reload', session_id=session)
+        wait(f"!window.old && {card}")
+        wait(whose)
+        PasswordHandler.first = ({'sessionLocked': True, 'canUnlock': True}, 200)
+        cdp.call('Page.reload', session_id=session)
+        wait(f"{title}?.checkVisibility() && {title}.textContent.startsWith('The host is locked.')")
+        assert not cdp.evaluate("document.getElementById('unlockForm').checkVisibility()", session), 'Asked for a password to unlock'
+        # Nor put its own words in the title, as a host that updates itself may.
+        PasswordHandler.first = ({'displays': [], 'update': {'state': 'installing', 'available': '9.9'}}, 200)
+        cdp.call('Page.reload', session_id=session)
+        wait(f"{title}?.checkVisibility() && {title}.textContent.startsWith('No display')")
+        # Nor choose its name there, or get at the keyboard, clipboard or files of the viewer: it can only be watched.
+        screen = {'id': '1', 'name': 'Screen', 'width': 1440, 'height': 900, 'pixelWidth': 1440, 'pixelHeight': 900, 'primary': True}
+        PasswordHandler.first = ({'name': 'Enter the Mac password', 'platform': 'android', 'displays': [screen], 'viewOnly': False}, 200)
+        for device, name in (('my-tablet', 'my-tablet'), ('', 'Enter the Mac password')):  # Any other host is taken at its word.
+            PasswordHandler.device = device
+            cdp.call('Page.reload', session_id=session)
+            wait(f"document.title.startsWith('{name}') && document.getElementById('viewOnly').hidden === {'false' if device else 'true'}")
         with diag.lock:
-            unexpected = [e for e in diag.http_errors if not e.startswith(f'HTTP 401 {url}api/')]
+            unexpected = [e for e in diag.http_errors if not e.startswith((f'HTTP 401 {url}api/', f'HTTP 502 {url}api/'))]
             assert not (diag.console_errors or diag.page_errors or unexpected), (
                 diag.console_errors, diag.page_errors, unexpected)
         print('web_smoke.py: password card focus, rejection, login, session header, reload PASS')

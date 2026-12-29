@@ -686,6 +686,53 @@ struct TSAccess: Sendable {
         return TSAccess(url: validated.url, addresses: validated.addresses, peers: validated.peers, online: validated.online)
     }
 
+    /// Makes `https://<host>:<remotePort>` lead to a port of this Mac, unless something else has that
+    /// port. `willAdd` is called only if the route is not there yet: what was, is not ours to remove.
+    static func addServeRoute(
+        cli: String, host: String, remotePort: Int, localPort: UInt16, willAdd: () throws -> Void
+    ) throws {
+        let config = try JSONObject.decode(run(cli, ["serve", "status", "--json"]))
+        guard try evaluateServeConfig(
+            config, authority: "\(host):\(remotePort)", remotePort: remotePort, localPort: localPort
+        ) == .needsConfigure else { return }
+        // Serve would take the requests from a program that listens there itself. If this route is there under
+        // an earlier name of this Mac, that program is Tailscale.
+        if (config["TCP"] as? [String: Any])?[String(remotePort)] == nil {
+            let own = try State(data: run(cli, ["status", "--json"])).`Self`?.TailscaleIPs ?? []
+            guard !(["127.0.0.1", "::1"] + own).contains(where: { someoneListens(at: $0, port: remotePort) }) else {
+                throw AccessError("Port \(remotePort) is used by another program on this Mac.")
+            }
+        }
+        try willAdd()
+        _ = try run(cli, ["serve", "--bg", "--https=\(remotePort)", "http://127.0.0.1:\(localPort)"])
+    }
+
+    /// Takes that route away, unless something else is there by now. One under an earlier name of this
+    /// Mac stays, as the command does not find it. Nobody can reach that name any more.
+    static func removeServeRoute(cli: String, remotePort: Int, localPort: UInt16) throws {
+        guard let own = try State(data: run(cli, ["status", "--json"])).`Self`?.url?.host else {
+            throw AccessError("Tailscale is not connected.")
+        }
+        let config = try JSONObject.decode(run(cli, ["serve", "status", "--json"]))
+        guard let entry = (config["Web"] as? [String: Any])?["\(own):\(remotePort)"], isOwnServeWebEntry(entry, localPort: localPort) else { return }
+        _ = try run(cli, ["serve", "--https=\(remotePort)", "off"])
+    }
+
+    /// Asked by connecting. Binding the port would not tell: connections that have just ended, as Tailscale's have
+    /// when the route was there a moment ago, are in the way of that, and a program on all of IPv4 is not.
+    private static func someoneListens(at address: String, port: Int) -> Bool {
+        var hints = addrinfo(), found: UnsafeMutablePointer<addrinfo>?
+        hints.ai_flags = AI_NUMERICHOST
+        hints.ai_socktype = SOCK_STREAM
+        guard getaddrinfo(address, String(port), &hints, &found) == 0, let found else { return false }
+        defer { freeaddrinfo(found) }
+        let fd = socket(found.pointee.ai_family, SOCK_STREAM, 0)
+        defer { Darwin.close(fd) }
+        var seconds: Int32 = 1
+        setsockopt(fd, IPPROTO_TCP, TCP_CONNECTIONTIMEOUT, &seconds, socklen_t(MemoryLayout<Int32>.size))
+        return Darwin.connect(fd, found.pointee.ai_addr, found.pointee.ai_addrlen) == 0
+    }
+
     private static func run(
         _ executable: String,
         _ arguments: [String],
