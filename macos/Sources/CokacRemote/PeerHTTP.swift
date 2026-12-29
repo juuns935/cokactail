@@ -36,6 +36,8 @@ final class PeerHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         super.init()
         let config = URLSessionConfiguration.ephemeral
         config.connectionProxyDictionary = [:]
+        config.httpCookieStorage = nil
+        config.urlCache = nil
         session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }
 
