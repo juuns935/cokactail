@@ -299,12 +299,12 @@ class HostTest {
         val provider = context.packageManager.resolveContentProvider("${context.packageName}.certificate", 0)!!
         assertFalse(provider.exported)
         // The shell stands for an app that was not picked.
-        val (out, _, error) = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val (out, input, error) = InstrumentationRegistry.getInstrumentation().uiAutomation
             .executeShellCommandRwe("content read --uri content://${context.packageName}.certificate/CokacRemote.crt")
-            .map { ParcelFileDescriptor.AutoCloseInputStream(it) }
-        val refusal = error.use { String(it.readBytes()) }
+        input.close() // Android waits for this before it ends the others.
+        val refusal = ParcelFileDescriptor.AutoCloseInputStream(error).use { String(it.readBytes()) }
         assertTrue(refusal, "Permission Denial" in refusal)
-        assertEquals(0, out.use { it.readBytes() }.size)
+        assertEquals(0, ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes() }.size)
     }
 
     // The screen

@@ -48,6 +48,7 @@ class HostCertificateTest {
     @Test fun `a host shows the authority behind its certificate`() {
         assertEquals(host.chain, found(shown))
         assertEquals(host.chain, found(shown, address))
+        assertEquals("the same name, in full", host.chain, found(shown, "$name."))
     }
 
     @Test fun `the user is not asked about what does not hang together`() {

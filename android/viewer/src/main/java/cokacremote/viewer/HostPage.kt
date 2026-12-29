@@ -252,6 +252,7 @@ internal class HostPage(
             if (request.isForMainFrame) listener?.onFailed("HTTP ${response.statusCode}")
         }
 
+        @SuppressLint("WebViewClientOnReceivedSslError") // Goes on only with what the user accepted for this very host.
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             val ofHost = originOf(error.url) == origin
             if (ofHost && isAccepted(error.certificate)) return handler.proceed()

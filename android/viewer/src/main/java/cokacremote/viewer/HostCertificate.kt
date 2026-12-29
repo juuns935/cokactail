@@ -38,7 +38,7 @@ internal fun vouches(authority: List<X509Certificate>, certificate: X509Certific
             },
         )
         // 7 is an address, 2 a name. Such a host names itself in full, without a wildcard.
-        listOf(if (IPV4.matches(host)) 7 else 2, host) in certificate.subjectAlternativeNames.orEmpty() &&
+        listOf(if (IPV4.matches(host)) 7 else 2, host.removeSuffix(".")) in certificate.subjectAlternativeNames.orEmpty() &&
             TLS_SERVER in certificate.extendedKeyUsage.orEmpty()
     } catch (_: Exception) {
         // Anybody can be answering, with anything.

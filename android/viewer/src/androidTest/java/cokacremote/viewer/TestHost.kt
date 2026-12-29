@@ -28,6 +28,9 @@ class TestHost(private val assets: AssetManager, https: Boolean = false) : Close
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val url = "${if (https) "https" else "http"}://localhost:${server.localPort}/"
 
+    /** How long it lets one wait for its certificate. */
+    @Volatile var delayMs = 0L
+
     /** Whose certificate it shows, if any. */
     @Volatile var tls: SSLContext? = if (https) certified else null
 
@@ -56,6 +59,7 @@ class TestHost(private val assets: AssetManager, https: Boolean = false) : Close
     override fun close() = server.close()
 
     private fun secured(socket: Socket): Socket {
+        Thread.sleep(delayMs)
         val sockets = tls?.socketFactory ?: return socket
         return (sockets.createSocket(socket, "localhost", socket.port, true) as SSLSocket).apply { useClientMode = false }
     }

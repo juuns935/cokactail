@@ -50,6 +50,9 @@ class MainActivity : Activity(), HostPage.Listener {
     private var onceInFront: (() -> Unit)? = null
     private var confirming: CancellationSignal? = null
 
+    /** Whether a host is being asked for its certificates, to ask the user about them. */
+    private var lookingUp = false
+
     /** The host whose certificate was refused last. */
     private var refused = ""
 
@@ -149,9 +152,9 @@ class MainActivity : Activity(), HostPage.Listener {
         renewForm()
     }
 
-    /** Not while the user compares a fingerprint, as the question would be gone. */
+    /** Not while there is, or will be, a fingerprint to compare: the question would be gone. */
     private fun renewForm() {
-        if (formIsOld && page == null && certificateDialog?.isShowing != true) recreate()
+        if (formIsOld && page == null && !lookingUp && certificateDialog?.isShowing != true) recreate()
     }
 
     override fun onDestroy() {
@@ -257,12 +260,16 @@ class MainActivity : Activity(), HostPage.Listener {
             return offerToForget()
         }
         disconnect(getString(R.string.error_unreachable, getString(R.string.error_certificate)))
+        lookingUp = true
         thread(name = "certificates") {
             val uri = URI(url)
             // Whatever goes wrong with what the host shows, there is nothing to ask about then.
             val authority = runCatching { authorityOf(certificatesOf(uri.host, if (uri.port < 0) 443 else uri.port), uri.host, Instant.now()) }
-                .getOrNull() ?: return@thread
-            runOnUiThread { if (!isDestroyed && page == null && pageUrl == url) askAbout(url, authority) }
+                .getOrNull()
+            runOnUiThread {
+                lookingUp = false
+                if (authority != null && !isDestroyed && page == null && pageUrl == url) askAbout(url, authority) else renewForm()
+            }
         }
     }
 

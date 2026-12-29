@@ -891,6 +891,14 @@ class ViewerTest {
         waitForQuestion(authority)
     }
 
+    @Test fun turningTheTabletMeanwhileKeepsTheQuestion() {
+        ownHost.delayMs = 3_000
+        connectTo(ownHost)
+        whileTurned {
+            waitForQuestion(authority)
+        }
+    }
+
     @Test fun turningTheTabletKeepsTheQuestion() {
         connectTo(ownHost)
         waitForQuestion(authority)
