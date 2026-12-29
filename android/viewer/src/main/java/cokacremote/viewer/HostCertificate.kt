@@ -1,6 +1,5 @@
 package cokacremote.viewer
 
-import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.cert.CertPathValidator
@@ -22,17 +21,15 @@ private val IPV4 = Regex("""\d{1,3}(\.\d{1,3}){3}""")
  * do not vouch for it. Whether that is the right root only the user can tell, by its [fingerprint].
  */
 internal fun authorityOf(shown: List<X509Certificate>, host: String, now: Instant): List<X509Certificate>? {
-    val root = shown.lastOrNull() ?: return null
+    if (shown.size < 2) return null
+    val root = shown.last()
     if (root.basicConstraints < 0 || runCatching { root.verify(root.publicKey) }.isFailure) return null
     return shown.drop(1).takeIf { vouches(it, shown[0], host, now) }
 }
 
 /** Whether these authorities, the root last, vouch for the certificate as this host's, now. */
-internal fun vouches(authority: List<X509Certificate>, certificate: X509Certificate, host: String, now: Instant): Boolean {
-    // 7 is an address, 2 a name. Such a host names itself in full, without a wildcard.
-    if (listOf(if (IPV4.matches(host)) 7 else 2, host) !in certificate.subjectAlternativeNames.orEmpty()) return false
-    if (TLS_SERVER !in certificate.extendedKeyUsage.orEmpty()) return false
-    return try {
+internal fun vouches(authority: List<X509Certificate>, certificate: X509Certificate, host: String, now: Instant): Boolean =
+    try {
         CertPathValidator.getInstance("PKIX").validate(
             CertificateFactory.getInstance("X.509").generateCertPath(listOf(certificate) + authority.dropLast(1)),
             PKIXParameters(setOf(TrustAnchor(authority.last(), null))).apply {
@@ -40,11 +37,13 @@ internal fun vouches(authority: List<X509Certificate>, certificate: X509Certific
                 date = Date.from(now)
             },
         )
-        true
-    } catch (_: GeneralSecurityException) {
+        // 7 is an address, 2 a name. Such a host names itself in full, without a wildcard.
+        listOf(if (IPV4.matches(host)) 7 else 2, host) in certificate.subjectAlternativeNames.orEmpty() &&
+            TLS_SERVER in certificate.extendedKeyUsage.orEmpty()
+    } catch (_: Exception) {
+        // Anybody can be answering, with anything.
         false
     }
-}
 
 /** As CokacRemote Host shows it. */
 internal fun fingerprint(certificate: X509Certificate): String =

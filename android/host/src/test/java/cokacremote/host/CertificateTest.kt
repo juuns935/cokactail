@@ -16,6 +16,8 @@ import java.security.cert.TrustAnchor
 import java.security.cert.X509Certificate
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 
 class CertificateTest {
@@ -82,14 +84,17 @@ class CertificateTest {
             assertTrue("the names are binding", "2.5.29.30" in certificate.criticalExtensionOIDs)
             for (name in names) assertTrue(name, permits(certificate, name))
         }
+        assertArrayEquals("the same names, for those who heed them in a root", issuer.getExtensionValue("2.5.29.30"), root.getExtensionValue("2.5.29.30"))
         root.verify(root.publicKey)
-        assertEquals("CN=CokacRemote tablet 2026-12-29", root.subjectX500Principal.name)
+        // The day and time tell it from one that was made before.
+        val made = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault()).format(now)
+        assertEquals("CN=CokacRemote tablet $made", root.subjectX500Principal.name)
         assertNotEquals(root.subjectX500Principal, issuer.subjectX500Principal)
     }
 
     @Test fun `a long name fits`() {
         val long = "a".repeat(63) + ".tailnet.ts.net"
-        val (issuer, root) = makeAuthority(names + long, pair(), signer.public, now)
+        val (issuer, root) = makeAuthority(listOf(long) + names, pair(), signer.public, now)
         // RFC 5280 allows 64 characters.
         for (one in listOf(issuer, root)) assertTrue(one.subjectX500Principal.name.removePrefix("CN=").length <= 64)
         assertTrue(permits(issuer, long))
@@ -121,17 +126,15 @@ class CertificateTest {
 
     @Test fun `no certificate outlives its authority`() {
         val late = issuer.notAfter.toInstant().minus(Duration.ofDays(60))
-        assertTrue(isCurrent(issuer, late))
         assertEquals(issuer.notAfter, issue(names, late).notAfter)
         assertEquals(root.notAfter, issuer.notAfter)
     }
 
-    @Test fun `an authority is current until a month before its end`() {
+    @Test fun `the last certificate of an authority is used to its end`() {
         val end = issuer.notAfter.toInstant()
-        assertTrue(isCurrent(issuer, now))
-        assertTrue(isCurrent(issuer, end.minus(Duration.ofDays(31))))
-        assertFalse(isCurrent(issuer, end.minus(Duration.ofDays(29))))
-        assertFalse("from a clock that was wrong", isCurrent(issuer, now.minus(Duration.ofDays(30))))
+        val last = issue(names, end.minus(Duration.ofDays(60)))
+        assertTrue(serves(last, issuer, names, end.minus(Duration.ofDays(1))))
+        assertFalse(serves(last, issuer, names, end.plus(Duration.ofDays(1))))
     }
 
     @Test fun `it is renewed a month before its end and when the names change`() {

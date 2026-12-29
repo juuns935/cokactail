@@ -239,6 +239,11 @@ internal class HostPage(
             return true
         }
 
+        /** The page tells the app about itself, but one of somebody else need not. */
+        override fun onPageCommitVisible(view: WebView, url: String) {
+            if (authority != null && originOf(url) == origin) isFromTheHost()
+        }
+
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (request.isForMainFrame) listener?.onFailed(error.description.toString())
         }

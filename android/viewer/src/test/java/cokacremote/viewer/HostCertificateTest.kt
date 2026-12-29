@@ -8,11 +8,15 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetAddress
+import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.Signature
+import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.time.Duration
 import java.time.Instant
+import java.util.HexFormat
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -29,8 +33,9 @@ class HostCertificateTest {
     private fun pair() = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
 
     private inner class Authority(private val now: Instant = this.now) {
-        private val signer = pair()
-        val chain = makeAuthority(listOf(address, name), pair(), signer.public, now)
+        val signer = pair()
+        val root = pair()
+        val chain = makeAuthority(listOf(address, name), root, signer.public, now)
         fun issue(vararg names: String = arrayOf(address, name), at: Instant = now) =
             issue(names.toList(), server.public, chain[0], signer.private, at)
     }
@@ -49,6 +54,8 @@ class HostCertificateTest {
         val other = Authority()
         assertNull("nothing", found(emptyList()))
         assertNull("a certificate alone", found(shown.take(1)))
+        assertNull("an authority alone", found(host.chain.takeLast(1)))
+        assertFalse("nobody", vouches(emptyList(), shown[0], name, now))
         assertNull("no root", found(shown.take(2)))
         assertNull("the root of another", found(shown.take(2) + other.chain[1]))
         assertNull("another issuer", found(listOf(shown[0], other.chain[0], host.chain[1])))
@@ -56,7 +63,28 @@ class HostCertificateTest {
         assertNull("another name", found(shown, "mac.tailnet.ts.net"))
         assertNull("another address", found(shown, "100.101.102.104"))
         assertNull("a year later", found(shown, at = now.plus(Duration.ofDays(400))))
-        assertNull("not a certificate for servers", found(listOf(host.chain[0], host.chain[1])))
+        assertNull("an authority as a server", found(listOf(host.chain[0], host.chain[1])))
+        val noAuthority = changed(host.chain[1], "0101FF020101", "010100020101", host.root)
+        assertEquals(-1, noAuthority.basicConstraints)
+        assertNull("a root that is no authority", found(listOf(shown[0], host.chain[0], noAuthority)))
+        val forClients = changed(shown[0], "2B06010505070301", "2B06010505070302", host.signer)
+        assertNull("not a certificate for servers", found(listOf(forClients) + host.chain))
+    }
+
+    /** The certificate with other bytes in it, signed again. */
+    private fun changed(certificate: X509Certificate, from: String, to: String, signer: KeyPair): X509Certificate {
+        val hex = HexFormat.of().withUpperCase()
+        fun der(tag: String, content: String) = "${tag}82%04X".format(content.length / 2) + content
+        val old = hex.formatHex(certificate.tbsCertificate)
+        assertTrue(from in old)
+        val body = old.replace(from, to)
+        val signature = Signature.getInstance(certificate.sigAlgName).run {
+            initSign(signer.private)
+            update(hex.parseHex(body))
+            hex.formatHex(sign())
+        }
+        val whole = der("30", body + "300A06082A8648CE3D040302" + der("03", "00$signature"))
+        return CertificateFactory.getInstance("X.509").generateCertificate(hex.parseHex(whole).inputStream()) as X509Certificate
     }
 
     @Test fun `an accepted host is known by its authority`() {

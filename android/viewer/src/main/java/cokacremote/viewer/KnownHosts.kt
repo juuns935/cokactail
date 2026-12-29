@@ -37,11 +37,7 @@ internal class KnownHosts(context: Context) {
         if (!entries.contains(origin)) entries.edit().putString(origin, "").apply()
     }
 
-    fun hasAccepted(): Boolean = entries.all.values.any { it != "" }
-
-    fun keepOnly(origins: List<String>) = entries.edit().apply { (entries.all.keys - origins.toSet()).forEach(::remove) }.apply()
-
-    fun clear() = entries.edit().clear().apply()
+    fun forget(origin: String) = entries.edit().remove(origin).apply()
 }
 
 /** Asks a host for its certificates and for nothing else: as this trusts none, there is no connection. */

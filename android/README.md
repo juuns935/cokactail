@@ -38,6 +38,12 @@ every saved password; so does taking the screen lock off, and the password of a 
 leaves the last five. Whoever can unlock the tablet can then control the host. How they are protected is in
 [SECURITY.md](../SECURITY.md#passwords-saved-in-the-android-viewer).
 
+**A tablet as the host.** The [host app](host/README.md) for Android vouches for itself, with a certificate that
+Android cannot verify. The first time you connect, this app shows its fingerprint. Compare it with the one in the
+host app, and press *The same, connect* if they are the same. This is asked once for each address, also when the
+host renews its certificate every year. If the host shows another certificate later, the app does not connect and
+says so. After you have made a new certificate on the host, press *Forget the certificate of this host* and connect again.
+
 **Layout.** *Automatic* opens the desktop layout if a keyboard and a mouse or trackpad are attached when
 you connect. Attaching them later changes nothing until the next connection. The desktop layout has no
 on-screen keyboard.
@@ -97,6 +103,7 @@ The app's identity is set in one place, `viewerApplicationId` in `gradle.propert
 |---|---|
 | `HostAddress.kt` | What counts as a host's address, and the list of recent ones |
 | `HostPage.kt` | The page of one host: what may load, keys, clipboard |
+| `HostCertificate.kt`, `KnownHosts.kt` | Whether a host that vouches for itself is the one the user accepted |
 | `Downloads.kt` | Saves a file of the host to Downloads |
 | `MainActivity.kt` | The first screen, full screen, keyboard capture, errors, the confirmation for saved passwords |
 | `SavedPasswords.kt` | Encrypts the passwords of hosts and keeps them |

@@ -23,11 +23,12 @@
     <string name="error_webview">이 태블릿의 Android System WebView가 너무 오래되었습니다. 업데이트한 뒤 다시 시도하세요.</string>
     <string name="error_unreachable">호스트를 열지 못했습니다. 이 태블릿의 Tailscale이 켜져 있는지, 호스트가 실행 중인지 확인하세요.\n(%1$s)</string>
     <string name="error_certificate">호스트의 인증서를 확인할 수 없음</string>
-    <string name="error_certificate_changed">연결을 막았습니다. 이 호스트가 전에 받아들인 것과 다른 인증서나 지금은 쓸 수 없는 인증서를 보냈습니다. 다른 누군가가 이 주소로 응답하는 것일 수 있습니다. 호스트에서 새 인증서를 직접 만든 때에만 아래에서 받아들인 인증서를 지우고, 다시 연결해 지문을 확인하세요.</string>
+    <string name="error_certificate_changed">연결을 막았습니다. 이 호스트가 전에 받아들인 것과 다른 인증서나 지금은 쓸 수 없는 인증서를 보냈습니다. 다른 누군가가 이 주소로 응답하는 것일 수 있습니다. 호스트에서 새 인증서를 직접 만든 때에만 아래에서 옛 인증서를 지우고, 다시 연결해 지문을 확인하세요.</string>
+    <string name="error_certificate_unverified">연결을 막았습니다. 전에는 안드로이드가 이 호스트를 확인할 수 있었지만, 지금 보낸 인증서는 확인할 수 없습니다. 기간이 지났거나 다른 누군가가 응답하는 것일 수 있습니다. 이 주소를 이제 안드로이드용 CokacRemote Host가 쓰는 때에만 아래에서 인증서를 지우고 다시 연결하세요.</string>
     <string name="certificate_question">%1$s 호스트는 자체 인증서를 씁니다. 안드로이드는 이 호스트가 진짜인지 확인할 수 없습니다. 그 기기의 CokacRemote Host 앱에 나오는 지문과 처음부터 끝까지 같은지 확인하세요.\n\n%2$s\n\n다르면 다른 누군가가 응답하는 것이니 연결하지 마세요.</string>
     <string name="certificate_same">같음, 연결</string>
     <string name="certificate_differs">연결 안 함</string>
-    <string name="forget_certificates">받아들인 인증서 지우기</string>
+    <string name="forget_certificate">이 호스트의 인증서 지우기</string>
     <string name="error_crashed">페이지가 연달아 두 번 멈췄습니다. 다시 연결해 보세요.</string>
     <string name="page_reopened">안드로이드가 페이지를 닫아 다시 열었습니다. 대개 메모리가 부족할 때 생깁니다.</string>
 

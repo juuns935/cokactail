@@ -11,6 +11,8 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.PowerManager
 import android.os.SystemClock
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.InputDevice
 import android.view.View
 import android.view.ViewGroup
@@ -48,6 +50,9 @@ class MainActivity : Activity(), HostPage.Listener {
     private var onceInFront: (() -> Unit)? = null
     private var confirming: CancellationSignal? = null
 
+    /** The host whose certificate was refused last. */
+    private var refused = ""
+
     private val preferences by lazy { getSharedPreferences("viewer", MODE_PRIVATE) }
     private val form by lazy { findViewById<View>(R.id.form) }
     private val container by lazy { findViewById<ViewGroup>(R.id.page_container) }
@@ -56,7 +61,7 @@ class MainActivity : Activity(), HostPage.Listener {
     private val layoutChoice by lazy { findViewById<RadioGroup>(R.id.layout_choice) }
     private val captureKeys by lazy { findViewById<CheckBox>(R.id.capture_keys) }
     private val savePassword by lazy { findViewById<CheckBox>(R.id.save_password) }
-    private val forgetCertificates by lazy { findViewById<Button>(R.id.forget_certificates) }
+    private val forgetCertificate by lazy { findViewById<Button>(R.id.forget_certificate) }
     private val passwords by lazy { SavedPasswords(this) }
     private val knownHosts by lazy { KnownHosts(this) }
 
@@ -78,10 +83,16 @@ class MainActivity : Activity(), HostPage.Listener {
         address.setOnEditorActionListener { _, _, _ -> submit(); true }
         findViewById<Button>(R.id.connect).setOnClickListener { submit() }
         showHosts()
-        offerToForget(knownHosts.hasAccepted())
-        forgetCertificates.setOnClickListener {
-            knownHosts.clear()
-            offerToForget(false)
+        address.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(typed: Editable) = offerToForget()
+            override fun beforeTextChanged(old: CharSequence, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(new: CharSequence, start: Int, before: Int, count: Int) = Unit
+        })
+        offerToForget()
+        forgetCertificate.setOnClickListener {
+            knownHosts.forget(typedOrigin())
+            refused = ""
+            offerToForget()
             say("")
         }
 
@@ -134,7 +145,13 @@ class MainActivity : Activity(), HostPage.Listener {
      */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (page == null) recreate() else formIsOld = true
+        formIsOld = true
+        renewForm()
+    }
+
+    /** Not while the user compares a fingerprint, as the question would be gone. */
+    private fun renewForm() {
+        if (formIsOld && page == null && certificateDialog?.isShowing != true) recreate()
     }
 
     override fun onDestroy() {
@@ -157,7 +174,6 @@ class MainActivity : Activity(), HostPage.Listener {
             .putBoolean("captureKeys", captureKeys.isChecked)
             .apply()
         passwords.keepOnly(hosts().map(::originOf))
-        knownHosts.keepOnly(hosts().map(::originOf))
         showHosts()
         connect(url, wantsDesktop())
     }
@@ -200,7 +216,7 @@ class MainActivity : Activity(), HostPage.Listener {
         onRemoteShown(false)
         showPage(false)
         // Not at once: a page that crashed is opened again right after this.
-        if (formIsOld) container.post { if (page == null) recreate() }
+        container.post(::renewForm)
     }
 
     private fun showPage(shown: Boolean) {
@@ -230,16 +246,22 @@ class MainActivity : Activity(), HostPage.Listener {
     override fun onUnknownHost() {
         val url = pageUrl
         val origin = originOf(url)
-        if (knownHosts.authority(origin) != null) {
-            disconnect(getString(R.string.error_certificate_changed))
-            return offerToForget(true)
+        val reason = when {
+            knownHosts.authority(origin) != null -> R.string.error_certificate_changed
+            knownHosts.wasVerified(origin) -> R.string.error_certificate_unverified
+            else -> null
+        }
+        if (reason != null) {
+            disconnect(getString(reason))
+            refused = origin
+            return offerToForget()
         }
         disconnect(getString(R.string.error_unreachable, getString(R.string.error_certificate)))
-        if (knownHosts.wasVerified(origin)) return offerToForget(true)
         thread(name = "certificates") {
             val uri = URI(url)
-            val shown = runCatching { certificatesOf(uri.host, if (uri.port < 0) 443 else uri.port) }.getOrDefault(emptyList())
-            val authority = authorityOf(shown, uri.host, Instant.now()) ?: return@thread
+            // Whatever goes wrong with what the host shows, there is nothing to ask about then.
+            val authority = runCatching { authorityOf(certificatesOf(uri.host, if (uri.port < 0) 443 else uri.port), uri.host, Instant.now()) }
+                .getOrNull() ?: return@thread
             runOnUiThread { if (!isDestroyed && page == null && pageUrl == url) askAbout(url, authority) }
         }
     }
@@ -251,15 +273,20 @@ class MainActivity : Activity(), HostPage.Listener {
             .setMessage(getString(R.string.certificate_question, URI(url).host, fingerprint(authority.last())))
             .setPositiveButton(R.string.certificate_same) { _, _ ->
                 knownHosts.accept(originOf(url), authority)
-                offerToForget(true)
+                offerToForget()
                 connect(url, pageDesktop)
             }
             .setNegativeButton(R.string.certificate_differs, null)
+            .setOnDismissListener { container.post(::renewForm) }
             .show()
     }
 
-    private fun offerToForget(offered: Boolean) {
-        forgetCertificates.visibility = if (offered) View.VISIBLE else View.GONE
+    private fun typedOrigin(): String = normalizeHost(address.text.toString())?.let(::originOf).orEmpty()
+
+    private fun offerToForget() {
+        val origin = typedOrigin()
+        val offered = origin.isNotEmpty() && (origin == refused || knownHosts.authority(origin) != null)
+        forgetCertificate.visibility = if (offered) View.VISIBLE else View.GONE
     }
 
     override fun onCrashed() {

@@ -197,13 +197,18 @@ class HostTest {
         assertEquals(listOf(first, Identity.root), shown().run { listOf(first(), last()) })
 
         val nextYear = Instant.now().plus(Duration.ofDays(370))
-        Identity.tls(listOf(TestVpn.V4, NAME), nextYear)
+        Identity.tls(nextYear) { listOf(TestVpn.V4, NAME) }
         val renewed = keys.getCertificate("host") as X509Certificate
         assertNotEquals(first, renewed)
         renewed.checkValidity(Date.from(nextYear))
         renewed.verify(shown()[1].publicKey)
         assertEquals(first.publicKey, renewed.publicKey)
         assertEquals("nothing to install again", root, installed())
+        trusted(root, TestVpn.V4, NAME)
+
+        // As after a restart, when it has to come from the keystore.
+        Identity::class.java.getDeclaredField("known").apply { isAccessible = true }.set(Identity, null)
+        assertEquals(root, Identity.root)
         trusted(root, TestVpn.V4, NAME)
     }
 

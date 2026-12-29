@@ -6,6 +6,7 @@ import java.net.Socket
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.KeyStoreException
 import java.security.Principal
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
@@ -26,30 +27,42 @@ private const val ROOT = "root"
 internal object Identity {
     private val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-    /** Issuer and root, once made. Where that was cut short there is only what Android itself gives a new key. */
-    private var authority = keys.getCertificateChain(ISSUER)?.map { it as X509Certificate }?.takeIf { it.size == 2 }
+    private var known: List<X509Certificate>? = null
     private var served: X509Certificate? = null
     private var context: SSLContext? = null
 
-    /** What the user installs on other devices; null until the host was first shared. */
-    @get:Synchronized val root: X509Certificate? get() = authority?.last()
+    /**
+     * Issuer and root; null if there are none. The keystore says that it has no certificates also when it cannot read them,
+     * but fails when it cannot read a key. A key without both of them is one that [newAuthority] did not get to finish.
+     */
+    private fun authority(): List<X509Certificate>? {
+        if (known == null && keys.getKey(ISSUER, null) != null) {
+            val stored = keys.getCertificateChain(ISSUER) ?: throw KeyStoreException("The certificates of this device cannot be read")
+            known = stored.map { it as X509Certificate }.takeIf { it.size == 2 }
+        }
+        return known
+    }
 
-    /** Those of the names for which the root is no good, as [forget] would change; none while there is no root. */
-    @Synchronized fun missing(names: List<String>, now: Instant = Instant.now()): List<String> {
-        val issuer = authority?.first() ?: return emptyList()
-        return if (isCurrent(issuer, now)) names.filterNot { permits(issuer, it) } else names
+    /** What the user installs on other devices; null until the host was first shared. */
+    @get:Synchronized val root: X509Certificate? get() = runCatching { authority() }.getOrNull()?.last()
+
+    /** Those of the names for which the root is no good; none while there is no root. */
+    @Synchronized fun missing(names: List<String>): List<String> {
+        val issuer = runCatching { authority() }.getOrNull()?.first() ?: return emptyList()
+        return names.filterNot { permits(issuer, it) }
     }
 
     /** Has another authority made the next time. No device trusts this host then before the user installs the new root. */
     @Synchronized fun forget() {
         keys.deleteEntry(ISSUER)
-        authority = null
+        known = null
         context = null
     }
 
     /** TLS as these names. An authority is made if there is none, but never in place of one that is installed elsewhere. */
-    @Synchronized fun tls(names: List<String>, now: Instant = Instant.now()): SSLContext {
-        val authority = authority ?: newAuthority(names, now)
+    @Synchronized fun tls(now: Instant = Instant.now(), wanted: () -> List<String>): SSLContext {
+        val names = wanted() // Not before it is this one's turn: they may be new, and the authority given up for them.
+        val authority = authority() ?: newAuthority(names, now)
         val issuer = authority.first()
         // One name too many, and other devices refuse the certificate for all of them.
         val allowed = names.filter { permits(issuer, it) }.ifEmpty { names }
@@ -66,11 +79,13 @@ internal object Identity {
 
     private fun newAuthority(names: List<String>, now: Instant): List<X509Certificate> {
         val issuer = newKey(ISSUER, KeyProperties.DIGEST_SHA256)
-        val made = makeAuthority(names, newKey(ROOT, KeyProperties.DIGEST_SHA256), issuer.public, now)
-        // First of all: once the authority counts, the key of its root is gone for good.
-        keys.deleteEntry(ROOT)
+        val made = try {
+            makeAuthority(names, newKey(ROOT, KeyProperties.DIGEST_SHA256), issuer.public, now)
+        } finally {
+            keys.deleteEntry(ROOT) // Before the authority counts, so that there never is one whose root still has a key.
+        }
         keys.setKeyEntry(ISSUER, issuer.private, null, made.toTypedArray())
-        authority = made
+        known = made
         return made
     }
 

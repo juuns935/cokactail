@@ -72,7 +72,7 @@ class ViewerTest {
         scenario.close()
         host.close()
         secureHosts.forEach(TestHost::close)
-        KnownHosts(app).clear()
+        app.getSharedPreferences("certificates", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     private fun <T> onActivity(run: (MainActivity) -> T): T {
@@ -347,6 +347,7 @@ class ViewerTest {
         val client = page.webViewClient
         page.webViewClient = object : WebViewClient() {
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) = handler.proceed()
+            override fun onPageCommitVisible(view: WebView, url: String) = client.onPageCommitVisible(view, url)
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) =
                 client.onRenderProcessGone(view, detail)
         }
@@ -811,7 +812,10 @@ class ViewerTest {
 
     private fun newOwnHost() = TestHost(instrumentation.context.assets, https = true).also { it.tls = authority.tls(); secureHosts += it }
 
-    private fun connectTo(host: TestHost, path: String = "") = onActivity { it.connect(host.url + path, desktop = true) }
+    private fun connectTo(host: TestHost, path: String = "") = onActivity {
+        it.findViewById<TextView>(R.id.address).text = host.url
+        it.connect(host.url + path, desktop = true)
+    }
 
     private fun waitForSignIn() = waitForPage("document.getElementById('passwordForm')?.hidden === false")
 
@@ -846,8 +850,8 @@ class ViewerTest {
         }
     }
 
-    private fun forgetCertificates() = onActivity {
-        val button = it.findViewById<View>(R.id.forget_certificates)
+    private fun forgetCertificate() = onActivity {
+        val button = it.findViewById<View>(R.id.forget_certificate)
         assertEquals(View.VISIBLE, button.visibility)
         button.performClick()
         assertEquals(View.GONE, button.visibility)
@@ -880,10 +884,21 @@ class ViewerTest {
         onActivity {
             assertNull(it.page)
             assertEquals(unverified, it.findViewById<TextView>(R.id.message).text.toString())
-            assertFalse(KnownHosts(it).hasAccepted())
+            assertNull(KnownHosts(it).authority(originOf(ownHost.url)))
+            assertEquals("there is nothing to forget", View.GONE, it.findViewById<View>(R.id.forget_certificate).visibility)
         }
         connectTo(ownHost)
         waitForQuestion(authority)
+    }
+
+    @Test fun turningTheTabletKeepsTheQuestion() {
+        connectTo(ownHost)
+        waitForQuestion(authority)
+        whileTurned {
+            waitForQuestion(authority)
+            answer(DialogInterface.BUTTON_NEGATIVE)
+            waitUntil("the form fits") { addressHasRoom() }
+        }
     }
 
     @Test fun anAcceptedHostCannotShowAnotherCertificate() {
@@ -899,7 +914,7 @@ class ViewerTest {
 
         ownHost.tls = other.tls()
         assertRefused(ownHost, changed)
-        forgetCertificates()
+        forgetCertificate()
         connectTo(ownHost)
         waitForQuestion(other)
     }
@@ -907,16 +922,18 @@ class ViewerTest {
     // WebView does not tell the app when it lets a page pass, as with a certificate that Android verifies.
     @Test fun anAcceptedHostCannotShowACertificateThatPassesWithoutTheApp() {
         onActivity { KnownHosts(it).accept(originOf(secureHost.url), authority.chain) }
-        openSecure(secureHost.url)
-        waitUntil("the page is closed") { onActivity { it.page } == null }
-        onActivity { assertEquals(changed, it.findViewById<TextView>(R.id.message).text.toString()) }
+        for (page in listOf("", "silent.html")) {
+            openSecure(secureHost.url + page)
+            waitUntil("the page is closed") { onActivity { it.page } == null }
+            onActivity { assertEquals(changed, it.findViewById<TextView>(R.id.message).text.toString()) }
+        }
     }
 
     @Test fun aHostWhoseCertificatePassedIsNeverAskedAbout() {
         openSignIn(ownHost)
         waitUntil("the app remembers it") { KnownHosts(app).wasVerified(originOf(ownHost.url)) }
-        assertRefused(ownHost, unverified)
-        forgetCertificates()
+        assertRefused(ownHost, app.getString(R.string.error_certificate_unverified))
+        forgetCertificate()
         connectTo(ownHost)
         waitForQuestion(authority)
     }

@@ -12,6 +12,7 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
@@ -23,8 +24,8 @@ private val RENEW_BEFORE = Duration.ofDays(30)
 private val EARLIER = Duration.ofDays(1)
 // ponytail: this form of a time ends with 2049, RFC 5280 has another for what comes after.
 private val UTC_TIME = DateTimeFormatter.ofPattern("yyMMddHHmmss'Z'").withZone(ZoneOffset.UTC)
-private val DAY = DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneOffset.UTC)
-private val IPV4 = Regex("""\d{1,3}(\.\d{1,3}){3}""")
+private val MADE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
+internal val IPV4 = Regex("""\d{1,3}(\.\d{1,3}){3}""")
 
 private const val SEQUENCE = 0x30
 private const val SET = 0x31
@@ -45,8 +46,8 @@ private const val NAME_CONSTRAINTS = "2.5.29.30"
  */
 internal fun makeAuthority(names: List<String>, root: KeyPair, issuer: PublicKey, now: Instant): List<X509Certificate> {
     val (hosts, addresses) = names.partition { !IPV4.matches(it) }
-    // The user finds it by this name among the others on a device, also next to an older one.
-    val name = "CokacRemote ${(hosts + addresses)[0].let { if (it in hosts) it.substringBefore('.') else it }.take(30)} ${DAY.format(now)}"
+    // The user finds it by this name on a device, also next to an older one. With " issuer" it is 64 characters at most, as it has to be.
+    val name = "CokacRemote ${(hosts + addresses)[0].let { if (it in hosts) it.substringBefore('.') else it }.take(28)} ${MADE.format(now)}"
     // Where one kind of name is not mentioned, all of that kind are allowed. Nobody has either of these.
     val allowed = der(0xA0, *(hosts.ifEmpty { listOf("invalid") } + addresses.ifEmpty { listOf("0.0.0.0") }).map(::subtree).toTypedArray())
     val from = now.minus(EARLIER)
@@ -78,15 +79,15 @@ internal fun permits(authority: X509Certificate, name: String): Boolean =
     // No name contains such an entry by chance: its second and third byte are not of a host name.
     String(subtree(name), Charsets.ISO_8859_1) in String(authority.getExtensionValue(NAME_CONSTRAINTS) ?: ByteArray(0), Charsets.ISO_8859_1)
 
-/** Whether a certificate is good for a while yet. */
-internal fun isCurrent(certificate: X509Certificate, now: Instant): Boolean =
-    now.isAfter(certificate.notBefore.toInstant()) && now.plus(RENEW_BEFORE).isBefore(certificate.notAfter.toInstant())
-
-/** Whether the certificate is current, from this issuer and for exactly these names. */
-internal fun serves(certificate: X509Certificate, issuer: X509Certificate, names: List<String>, now: Instant): Boolean =
-    isCurrent(certificate, now) &&
+/** Whether the certificate is from this issuer, for exactly these names, and good for a while yet. */
+internal fun serves(certificate: X509Certificate, issuer: X509Certificate, names: List<String>, now: Instant): Boolean {
+    val end = certificate.notAfter.toInstant()
+    // One that ends with its issuer has no better successor.
+    val renewal = if (certificate.notAfter == issuer.notAfter) end else end.minus(RENEW_BEFORE)
+    return now.isAfter(certificate.notBefore.toInstant()) && now.isBefore(renewal) &&
         certificate.subjectAlternativeNames.orEmpty().map { it[1] }.toSet() == names.toSet() &&
         runCatching { certificate.verify(issuer.publicKey) }.isSuccess
+}
 
 /** Other devices show the same for the certificate. */
 internal fun fingerprint(certificate: X509Certificate): String = sha256(certificate.encoded).joinToString(":") { "%02X".format(it) }
