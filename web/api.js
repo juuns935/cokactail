@@ -66,6 +66,12 @@ export function getClientId(storage) {
   return id;
 }
 
+// The Android device whose host a Mac opens under its own name. The page is the Mac's, what it asks for goes
+// to the device.
+export const deviceBehindMac = () => document.documentElement.dataset.device;
+// Only the Mac answers with a 502 there, and says why the device does not.
+export const isWordOfMac = (status) => status === 502 && Boolean(deviceBehindMac());
+
 // An authenticated connection belongs to this page only. Reloading or opening
 // another tab must never restore it from a shared browser profile.
 let session = '';
@@ -94,7 +100,7 @@ export async function login(password) {
   const data = await response.json();
   if (!response.ok || !/^[0-9a-f]{64}$/.test(data.session || '')) {
     throw Object.assign(new Error('Login failed'), {
-      code: data.code, wait: Number(response.headers.get('Retry-After')) || 1, reason: data.code ? '' : data.error,
+      code: data.code, wait: Number(response.headers.get('Retry-After')) || 1, reason: isWordOfMac(response.status) ? data.error : '',
     });
   }
   if (generation !== attempt) return false;

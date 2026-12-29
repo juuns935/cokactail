@@ -162,12 +162,21 @@ actor TabletRelay {
         let next = TailHTTPServer(host: "127.0.0.1", port: localPort)
         server = next
         Task { try? await next.run { [weak self] in await self?.answer($0) ?? .error("Not available.", status: 503) } }
-        try await next.waitUntilListening()
+        do {
+            try await next.waitUntilListening()
+        } catch {
+            if server === next {
+                server = nil
+                // Another program has the port. It must not get what viewers send here.
+                try? dropRoute(all: true)
+            }
+            throw error
+        }
     }
 
-    /// Takes away the route that an earlier setting has left, if this relay had made it.
-    private func dropRoute() throws {
-        guard let old = SettingsStore.readDictionary(from: settingsURL)["tabletRelayRoute"] as? Int, old != tablet?.port else { return }
+    /// Takes away the route that an earlier setting has left, or `all`, if this relay had made it.
+    private func dropRoute(all: Bool = false) throws {
+        guard let old = SettingsStore.readDictionary(from: settingsURL)["tabletRelayRoute"] as? Int, all || old != tablet?.port else { return }
         try TSAccess.removeServeRoute(cli: tailscale(), remotePort: old, localPort: localPort)
         try SettingsStore.update(at: settingsURL) { $0["tabletRelayRoute"] = nil }
     }
@@ -316,8 +325,11 @@ actor TabletRelay {
                     return continuation.resume(returning: .failure(error ?? URLError(.badServerResponse)))
                 }
                 // Always data, whatever the device calls it: a page from there would run under this Mac's name.
+                // A 502 is this Mac's own word, and what is neither an answer nor an error leads elsewhere.
+                let status = response.statusCode
+                let fits = status == 200 || (400...599).contains(status) && status != 502
                 continuation.resume(returning: .success(HostResponse(
-                    status: response.statusCode, type: "application/json", body: body,
+                    status: fits ? status : 500, type: "application/json", body: body,
                     extraHeaders: response.value(forHTTPHeaderField: "Retry-After").map { ["Retry-After": $0] } ?? [:])))
             }
         }

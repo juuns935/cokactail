@@ -215,6 +215,8 @@ actor TailHTTPServer {
         try await withCheckedThrowingContinuation { waiters.append($0) }
     }
     func run(onListening: @escaping @Sendable () async throws -> Void = {}, handler: @escaping Handler) async throws {
+        // Stopped before it began. Nobody would stop it again.
+        guard !stopping else { throw CancellationError() }
         do {
             let parameters = NWParameters.tcp
             parameters.defaultProtocolStack.applicationProtocols.insert(NWProtocolFramer.Options(definition: HTTPStream.definition), at: 0)

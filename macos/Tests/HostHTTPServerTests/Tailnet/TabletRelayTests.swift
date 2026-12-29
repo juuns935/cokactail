@@ -114,6 +114,16 @@ final class TabletRelayTests: XCTestCase {
         }
     }
 
+    func testAServerThatWasStoppedBeforeItRanDoesNotListen() async throws {
+        let server = TailHTTPServer(host: "127.0.0.1", port: localPort)
+        await server.stop()
+        let task = Task { try? await server.run { _ in HostResponse(status: 204, headers: [:]) } }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertThrowsError(try TCPClient(port: localPort))
+        await server.stop()
+        await task.value
+    }
+
     func testItListensOnThisMacOnly() async throws {
         let port = try await turnOn()
         for address in DirectNetwork.interfaces().map(\.address) where !address.hasPrefix("127.") {
@@ -240,6 +250,28 @@ final class TabletRelayTests: XCTestCase {
         XCTAssertNil(tailscale.routes["7444"])
     }
 
+    /// Tailscale would hand passwords to whatever has the local port.
+    func testTheRouteGoesWhenAnotherProgramHasTheLocalPort() async throws {
+        _ = try await turnOn()
+        await relay.stop() // The app ends, the route stays.
+        XCTAssertNotNil(tailscale.routes["7444"])
+        let other = TailHTTPServer(host: "127.0.0.1", port: localPort)
+        let task = Task { try? await other.run { _ in HostResponse(status: 204, headers: [:]) } }
+        try await other.waitUntilListening()
+
+        relay = makeRelay()
+        let error = await failure { try await self.relay.sync(macHost: "mac.ts.net") }
+        XCTAssertNotNil(error)
+        XCTAssertNil(tailscale.routes["7444"])
+
+        await other.stop()
+        await task.value
+        try await relay.sync(macHost: "mac.ts.net")
+        XCTAssertNotNil(tailscale.routes["7444"])
+        let port = await relay.listeningPort
+        XCTAssertEqual(try ask(on: try XCTUnwrap(port)).status, 200)
+    }
+
     func testAnotherPortTakesThePlaceOfTheFirst() async throws {
         _ = try await turnOn()
         let port = try await turnOn(port: 7555)
@@ -319,6 +351,61 @@ final class TabletRelayTests: XCTestCase {
         XCTAssertFalse(tablet.requests.contains { $0.line.hasPrefix("POST /api/auth/password ") })
     }
 
+    func testOnlyTheApiReachesTheDevice() async throws {
+        let port = try await turnOn()
+        for target in [
+            "/", "/x", "/api", "/API/status", "/apix/status", "/x/api/status", "/%2Fapi/status", "/;/api/status", "/.%2Fapi/status",
+            "/api%2Fstatus", "/api/..%2Fx", "/api/%2e%2e/x", "/api/status?next=/../x", "/api/status%3Fa=b", "/api/%5C..%5Cx", "/api/a%0D%0Ab",
+        ] {
+            _ = try ask("GET", target, on: port, ["Cookie": "sid=mac"])
+        }
+        XCTAssertFalse(tablet.requests.isEmpty)
+        for request in tablet.requests {
+            let path = request.line.split(separator: " ")[1]
+            XCTAssertTrue(path.hasPrefix("/api/") && !path.contains("/../") && !path.contains("?"), request.line)
+            XCTAssertNil(request.headers["cookie"])
+            XCTAssertEqual(Set(request.headers.keys).subtracting(["host", "accept", "accept-encoding", "accept-language", "connection", "user-agent"]), [], request.line)
+        }
+    }
+
+    /// These would hold for everything under the name of this Mac, or lead elsewhere.
+    func testNoHeaderOfTheDeviceGetsOut() async throws {
+        let port = try await turnOn()
+        tablet.adds = [
+            "Set-Cookie: sid=x; Domain=ts.net; Path=/", "Clear-Site-Data: \"*\"", "Strict-Transport-Security: max-age=0", "Service-Worker-Allowed: /",
+            "Location: https://evil.example/", "Refresh: 0; url=https://evil.example/", "Link: </x.js>; rel=preload", "Alt-Svc: h2=\"evil.example:443\"",
+            "Access-Control-Allow-Origin: *", "Access-Control-Allow-Credentials: true", "Content-Security-Policy: sandbox", "Cache-Control: public, max-age=9999",
+            "Retry-After: 3",
+        ]
+        let reply = try ask(on: port)
+        XCTAssertEqual(reply.status, 200)
+        XCTAssertEqual(reply.headers["retry-after"], "3")
+        XCTAssertEqual(reply.headers["cache-control"], "no-store")
+        XCTAssertEqual(
+            Set(reply.headers.keys).subtracting(["connection", "content-length"]),
+            ["content-type", "cache-control", "x-frame-options", "x-content-type-options", "retry-after"])
+    }
+
+    /// The page shows the reason of a 502 as this Mac's own words. The others would lead a browser on or upset Serve.
+    func testTheDeviceCannotAnswerInTheNameOfThisMac() async throws {
+        let port = try await turnOn()
+        for (status, expected) in [(502, 500), (204, 500), (304, 500), (301, 500), (307, 500), (503, 503), (409, 409), (401, 401)] {
+            tablet.status = status
+            XCTAssertEqual(try ask(on: port).status, expected, "\(status)")
+        }
+    }
+
+    func testAnAnswerWithoutAnEndIsCutOff() async throws {
+        await relay.stop()
+        relay = makeRelay(timeout: 1)
+        let port = try await turnOn()
+        tablet.body = Data(repeating: 0x20, count: 512 * 1024 + 1)
+        XCTAssertEqual(try ask(on: port).status, 502)
+        tablet.body = nil
+        tablet.adds = ["Content-Length: 999999"] // More than ever comes.
+        XCTAssertEqual(try ask(on: port).status, 502)
+    }
+
     /// Cookies and saved passwords go by the name of this Mac, so the device gets no say in what runs there.
     func testThePageComesFromThisMacAndTheDeviceOnlyAnswersIt() async throws {
         let port = try await turnOn()
@@ -394,7 +481,7 @@ final class TabletRelayTests: XCTestCase {
 
     func testCookiesStayOnTheirSide() async throws {
         let port = try await turnOn()
-        tablet.setsCookie = "__Secure-tr_download=tablet; Path=/api/files/download; Secure"
+        tablet.adds = ["Set-Cookie: __Secure-tr_download=tablet; Path=/api/files/download; Secure"]
         let reply = try ask(on: port, ["Cookie": "__Secure-tr_download=mac; sid=other-service; tr_direct=x"])
         XCTAssertEqual(reply.status, 200)
         XCTAssertNil(tablet.requests.first?.headers["cookie"])
@@ -697,7 +784,7 @@ private final class FakeTablet: @unchecked Sendable {
     private let password = RemotePassword(record: RemotePassword.verifier(for: "correct horse")!)
     private var listener: NWListener?
     private var open: [NWConnection] = []
-    private var state = (requests: [Seen](), connections: 0, bytes: 0, silent: false, dropsNext: false, cookie: String?.none)
+    private var state = (requests: [Seen](), connections: 0, bytes: 0, silent: false, dropsNext: false, adds: [String](), status: 200, body: Data?.none)
     private(set) var identity: FakeIdentity
     private(set) var port: UInt16 = 0
 
@@ -712,7 +799,10 @@ private final class FakeTablet: @unchecked Sendable {
     var connections: Int { queue.sync { state.connections } }
     var silent: Bool { get { queue.sync { state.silent } } set { queue.sync { state.silent = newValue } } }
     var dropsNext: Bool { get { queue.sync { state.dropsNext } } set { queue.sync { state.dropsNext = newValue } } }
-    var setsCookie: String? { get { queue.sync { state.cookie } } set { queue.sync { state.cookie = newValue } } }
+    /// What it answers outside of the sign-in.
+    var adds: [String] { get { queue.sync { state.adds } } set { queue.sync { state.adds = newValue } } }
+    var status: Int { get { queue.sync { state.status } } set { queue.sync { state.status = newValue } } }
+    var body: Data? { get { queue.sync { state.body } } set { queue.sync { state.body = newValue } } }
 
     func become(_ next: FakeIdentity) async throws {
         stop()
@@ -804,7 +894,8 @@ private final class FakeTablet: @unchecked Sendable {
 
     private func answer(_ request: Seen) -> Data {
         let parts = request.line.split(separator: " ").map(String.init)
-        var status = 200, body = Data(Self.page.utf8), more = state.cookie.map { "set-cookie: \($0)\r\n" } ?? ""
+        var status = state.status, body = state.body ?? Data(Self.page.utf8), more = state.adds.map { $0 + "\r\n" }.joined()
+        if [204, 304].contains(status) { body = Data() }
         if parts[1].hasPrefix("/api/auth/") {
             // To the device every viewer has the address of the Mac.
             let reply = password.route(peer: "100.64.0.1", method: parts[0], path: parts[1],
@@ -813,6 +904,6 @@ private final class FakeTablet: @unchecked Sendable {
             body = reply?.body ?? Data()
             if let wait = reply?.headers["retry-after"] { more += "retry-after: \(wait)\r\n" }
         }
-        return Data("HTTP/1.1 \(status) \r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: \(body.count)\r\n\(more)\r\n".utf8) + body
+        return Data("HTTP/1.1 \(status) \r\ncontent-type: text/html; charset=utf-8\r\n\(more.contains("Content-Length") ? "" : "content-length: \(body.count)\r\n")\(more)\r\n".utf8) + body
     }
 }

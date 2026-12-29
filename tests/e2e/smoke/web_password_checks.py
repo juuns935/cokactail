@@ -18,7 +18,9 @@ def run_password_checks(ws_url, web_dir, handler):
     class PasswordHandler(handler):
         logins = []
         granted = []
+        device = ''  # The Android device that a Mac opens under its own name.
         off = False
+        first = None  # What /api/status says before the sign-in, in place of asking for it.
 
         def allowed(self):
             return self.headers.get('X-CokacRemote-Session') == SESSION
@@ -30,8 +32,17 @@ def run_password_checks(ws_url, web_dir, handler):
             self._send_json({'error': 'my-tablet does not answer.'}, 502)
 
         def do_GET(self):
+            if self.path == '/' and self.device:
+                page = (web_dir / 'index.html').read_text().replace('<html', f'<html data-device="{self.device}"', 1).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Content-Length', str(len(page)))
+                self.end_headers()
+                return self.wfile.write(page)
             if self.path == '/api/status' and self.off:
                 return self.device_off()
+            if self.path == '/api/status' and self.first:
+                return self._send_json(*self.first)
             if self.path.startswith('/api/') and not self.allowed():
                 return self.refuse()
             if self.allowed():
@@ -99,8 +110,8 @@ def run_password_checks(ws_url, web_dir, handler):
         submit('wrong')
         wait(f"!{error}.hidden && {error}.textContent === 'Incorrect password.'")
         wait(card)
-        submit('device off')
-        wait(f"!{error}.hidden && {error}.textContent === 'my-tablet does not answer.'")
+        submit('device off')  # Of a host of its own that is not the Mac's to explain.
+        wait(f"!{error}.hidden && {error}.textContent === 'Login failed. Check the HTTPS connection.'")
         wait(card)
         submit('맞는 비밀번호')
         wait("document.getElementById('passwordForm').hidden && !document.getElementById('passwordForm').checkVisibility()")
@@ -113,11 +124,26 @@ def run_password_checks(ws_url, web_dir, handler):
         title = "document.getElementById('connectionTitle')"
         PasswordHandler.off = True
         cdp.call('Page.reload', session_id=session)
+        wait(f"{title}.checkVisibility() && {title}.textContent === 'Couldn’t connect to the remote desktop.'")
+        PasswordHandler.device = 'my-tablet'
+        cdp.call('Page.reload', session_id=session)
         wait(f"{title}.checkVisibility() && {title}.textContent === 'my-tablet does not answer.'")
         PasswordHandler.off = False
-        cdp.evaluate("document.documentElement.dataset.device = 'my-tablet'; document.getElementById('reconnect').click()", session)
+        cdp.evaluate("document.getElementById('reconnect').click()", session)
         wait(card)
-        wait(f"{title}.textContent === 'Enter the password of my-tablet, not that of the Mac'")
+        whose = f"{title}.textContent === 'Enter the password of my-tablet, not that of the Mac'"
+        wait(whose)
+        submit('device off')
+        wait(f"!{error}.hidden && {error}.textContent === 'my-tablet does not answer.'")
+        # The device cannot have the page ask in any other way, such as for the password of the Mac to unlock it.
+        PasswordHandler.first = ({'error': 'x', 'authRequired': True}, 401)
+        cdp.call('Page.reload', session_id=session)
+        wait(card)
+        wait(whose)
+        PasswordHandler.first = ({'sessionLocked': True, 'canUnlock': True}, 200)
+        cdp.call('Page.reload', session_id=session)
+        wait(f"{title}.checkVisibility() && {title}.textContent.startsWith('The host is locked.')")
+        assert not cdp.evaluate("document.getElementById('unlockForm').checkVisibility()", session), 'Asked for a password to unlock'
         with diag.lock:
             unexpected = [e for e in diag.http_errors if not e.startswith((f'HTTP 401 {url}api/', f'HTTP 502 {url}api/'))]
             assert not (diag.console_errors or diag.page_errors or unexpected), (

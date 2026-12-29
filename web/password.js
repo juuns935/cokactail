@@ -1,10 +1,10 @@
-import { login, logout, sessionHeaders } from './api.js';
+import { deviceBehindMac, login, logout, sessionHeaders } from './api.js';
 import { getLanguage, t } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
 
 export function needsPassword(code) {
-  return Boolean(code?.startsWith('password-')) || Object.keys(sessionHeaders()).length > 0;
+  return Boolean(deviceBehindMac() || code?.startsWith('password-')) || Object.keys(sessionHeaders()).length > 0;
 }
 
 // Password strings are bundled here because locale packs are fetched by hash.
@@ -16,8 +16,7 @@ export function initPasswordAuth({ showConnection, load }) {
     ko = getLanguage() === 'ko';
     logout();
     const label = ko ? '비밀번호' : 'Password';
-    // Set by a Mac that opens an Android device under its own name.
-    const { device } = document.documentElement.dataset;
+    const device = deviceBehindMac();
     if (device) showConnection(ko ? `${device}의 비밀번호를 입력하세요. Mac의 비밀번호가 아닙니다` : `Enter the password of ${device}, not that of the Mac`);
     else showConnection(ko ? '원격 접속 비밀번호를 입력하세요' : 'Enter the remote password');
     $('passwordForm').hidden = false;
