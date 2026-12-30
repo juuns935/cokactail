@@ -1,4 +1,4 @@
-export const I18N_VERSION = 'e5f921367fd6';
+export const I18N_VERSION = '4c980583e379';
 
 export const SUPPORTED_LOCALES = [
   'en',
