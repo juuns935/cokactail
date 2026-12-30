@@ -27,7 +27,8 @@ viewer app does not accept such a certificate yet.
 
 While the screen is shared, Android shows a note that says who is watching and has a *Stop* button,
 unless you refused notifications. The app itself shows the same.
-*Who connected* in the app shows the last lines of the access log.
+*Who connected* in the app shows the last lines of the access log. When the app ended while
+it shared the screen, the log says why after the next start (`app-ended`).
 
 ### Through a Mac, without the warning
 

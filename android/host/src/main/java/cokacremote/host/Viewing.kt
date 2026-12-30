@@ -82,15 +82,24 @@ internal class Viewing(
     }
 
     /** Begins to share the screen, as the user has just allowed. */
-    fun share(projection: MediaProjection) {
+    fun share(consent: () -> MediaProjection?) {
+        leave("sharing stopped")
         capture?.end()
-        capture = ScreenCapture(projection, handler) {
-            capture = null
-            sharing = false
-            leave("sharing stopped")
-            onChange()
+        capture = try {
+            ScreenCapture(checkNotNull(consent()), handler, screenSize(), density()) { unshare("sharing stopped") }
+        } catch (e: RuntimeException) { // Android has several for a consent that it no longer takes.
+            log.add("sharing-failed", "error" to e.javaClass.simpleName)
+            null
         }
-        sharing = true
+        sharing = capture != null
+        onChange()
+    }
+
+    /** The user has to start the sharing again: the app and whoever wants to watch say so. */
+    private fun unshare(reason: String) {
+        capture = null
+        sharing = false
+        leave(reason)
         onChange()
     }
 
@@ -137,7 +146,7 @@ internal class Viewing(
         val sdp = request.optString("sdp").ifEmpty { throw Refusal(400, "Invalid offer payload.") }
         val wish = Wish(request.optInt("fps"), Size(0, 0), DEFAULT_MBIT * MBIT).changed(request)
         if (request.optString("displayID", DISPLAY_ID) != DISPLAY_ID) throw Refusal(404, "This display is unavailable.")
-        val screen = capture ?: throw Refusal(409, "The screen is not shared. Open CokacRemote Host on the device and start sharing.")
+        val screen = capture ?: throw Refusal(409, "The screen is not shared. Open CokacRemote Host on the device and start sharing again.", "not-shared")
         val tailscale = link() ?: throw Refusal(503, "Tailscale is reconnecting...")
         val codec = request.optString("codec").ifEmpty { "auto" }.let { if (it == "auto") request.optString("preferredCodec") else it }
         val next = try {
@@ -211,6 +220,8 @@ internal class Viewing(
 
     @Suppress("DEPRECATION") // What takes its place wants a window, and there is none.
     private fun screenSize() = Point().also(display::getRealSize).let { Size(it.x, it.y) }
+
+    private fun density() = context.resources.configuration.densityDpi
 
     /** What the viewer asked for. */
     private class Wish(val fps: Int, val most: Size, val bitrate: Int) {
@@ -317,12 +328,17 @@ internal class Viewing(
             h265 = stats.h265
             try {
                 encoder = VideoEncoder(h265, stats.h264Profile, next, wish.fps, bitrate, handler, ::onFrame) { end("encoder failed") }
-            } catch (e: RuntimeException) { // MediaCodec has several for a size or a rate it cannot do.
+            } catch (e: Exception) { // MediaCodec has several for a size or a rate it cannot do, and one when it is not there.
                 return end("encoder failed: ${e.javaClass.simpleName}")
             }
-            screen.show(next, context.resources.configuration.densityDpi) {
-                again = 0
-                due()
+            try {
+                screen.show(next, density()) {
+                    again = 0
+                    due()
+                }
+            } catch (e: RuntimeException) {
+                screen.end()
+                return unshare("sharing failed: ${e.javaClass.simpleName}")
             }
             key()
         }

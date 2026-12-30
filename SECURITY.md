@@ -49,7 +49,7 @@ The [Android host](android/host/README.md) shows the screen and takes no input, 
 - **Nothing without a password but the page itself**: the routes for peer discovery, reverse control and relayed wake do not exist there.
 - **What runs**: nothing until you start it on the device, and Android asks then. While it runs there is a note that names the address of the viewer and has a button to stop, unless notifications were refused; the app shows the same. With `appops set … PROJECT_MEDIA allow` Android no longer asks, and the screen stays shared while the device is locked: whoever has the remote password can then see the lock screen and what appears on it.
 - **Input is not read**: what a viewer sends on the input channel is dropped in the native code, unless it asks for a new picture.
-- **Access log**: in the app's private storage, shown under *Who connected*. It has the same entries, without the names of devices. At about 1 MB it is set aside, and the one set aside before is deleted. Removing the app removes both.
+- **Access log**: in the app's private storage, shown under *Who connected*. It has the same entries, without the names of devices, and says when Android no longer accepted the consent to share the screen (`sharing-failed`) and why the app ended while it was in use (`app-ended`, with the reason and the time that Android gives). At about 1 MB it is set aside, and the one set aside before is deleted. Removing the app removes both.
 
 ### An Android device opened through a Mac
 

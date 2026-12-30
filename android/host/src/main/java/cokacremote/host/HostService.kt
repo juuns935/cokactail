@@ -1,6 +1,8 @@
 package cokacremote.host
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.app.ActivityManager.RunningAppProcessInfo
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -25,6 +27,9 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.ProviderException
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import javax.net.ssl.SSLContext
 
 private const val CHANNEL = "sharing"
@@ -97,15 +102,15 @@ class HostService : Service() {
         val consent = intent?.getParcelableExtra(CONSENT, Intent::class.java)
         if (consent != null) startForeground(NOTE, note(getString(R.string.state_waiting)), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         // Without a password nothing listens.
-        val projection = consent?.takeIf { settings.password != null }
-            ?.let { getSystemService(MediaProjectionManager::class.java).getMediaProjection(Activity.RESULT_OK, it) }
-        if (projection == null) { // "Stop" on the note comes here too.
+        if (consent == null || settings.password == null) { // "Stop" on the note comes here too.
             stopSelf()
             return START_NOT_STICKY
         }
         val starts = running == null
         running = this
-        handler.post { viewing.share(projection) }
+        handler.post {
+            viewing.share { getSystemService(MediaProjectionManager::class.java).getMediaProjection(Activity.RESULT_OK, consent) }
+        }
         if (starts) {
             log.add("host-started", "version" to packageManager.getPackageInfo(packageName, 0).versionName!!)
             getSystemService(ConnectivityManager::class.java).registerNetworkCallback(
@@ -227,7 +232,25 @@ class HostService : Service() {
         private var opened: AccessLog? = null
 
         /** One for the process, as two would write over each other. */
-        @Synchronized fun accessLog(context: Context): AccessLog =
-            opened ?: AccessLog(File(context.filesDir, "access.log")).also { opened = it }
+        @Synchronized fun accessLog(context: Context): AccessLog = opened ?: run {
+            val file = File(context.filesDir, "access.log")
+            val written = file.lastModified()
+            AccessLog(file).also {
+                opened = it
+                noteEnd(context, it, written)
+            }
+        }
+
+        /** Writes why the app ended the last time, unless the log has that already. */
+        private fun noteEnd(context: Context, log: AccessLog, written: Long) {
+            // What Android ends in the background was not sharing the screen.
+            val last = context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(context.packageName, 0, 0)
+                .firstOrNull { it.processName == context.packageName && it.importance <= RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE }
+            if (last == null || last.timestamp <= written) return
+            val at = Instant.ofEpochMilli(last.timestamp).truncatedTo(ChronoUnit.SECONDS).atZone(ZoneId.systemDefault()).toOffsetDateTime()
+            // Only toString() has the names of the reasons.
+            val reason = last.toString().substringAfter(" reason=").substringBefore(" status=")
+            log.add("app-ended", "at" to at, "reason" to reason, "description" to last.description.orEmpty())
+        }
     }
 }
