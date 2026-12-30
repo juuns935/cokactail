@@ -57,6 +57,7 @@
   "unlock.failed": "无法解锁，请重试。",
   "unlock.unavailable": "请在主机上解锁桌面。",
   "conn.sessionLocked": "主机已锁屏。请在主机上解锁，然后重新连接。",
+  "conn.notShared": "屏幕未共享。请在设备上打开 CokacRemote Host 并重新开始共享。",
   "conn.reverseControl": "{name} 正在控制此设备。切换后将断开对方的远程连接。",
   "conn.kept": "已保留现有连接。",
   "toolbar.aria": "桌面控制栏",

@@ -5,6 +5,7 @@
     <string name="stop">중지</string>
     <string name="save">저장</string>
     <string name="saved">저장했습니다.</string>
+    <string name="saved_password">저장했습니다. 새 비밀번호로 정해졌습니다.</string>
 
     <string name="state_off">꺼져 있습니다. 아무도 접속할 수 없습니다.</string>
     <string name="state_waiting">Tailscale을 기다리는 중입니다. 아무도 접속할 수 없습니다.</string>
@@ -16,6 +17,7 @@
     <string name="password_label">원격 비밀번호(8~1024바이트). 보는 쪽에서 매번 입력해야 합니다.</string>
     <string name="password_hint">아직 정하지 않았습니다</string>
     <string name="password_hint_set">정해져 있습니다. 바꾸려면 새로 입력하세요.</string>
+    <string name="change_password">비밀번호 바꾸기</string>
     <string name="addresses_label">브라우저에서 이 기기를 열 때 쓸 수 있는 주소를 한 줄에 하나씩 적으세요. 이 기기의 Tailscale IP 주소는 항상 됩니다.</string>
     <string name="addresses_hint">my-tablet.tailnet.ts.net</string>
     <string name="fingerprint">인증서의 SHA-256 지문: %1$s</string>

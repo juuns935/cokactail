@@ -57,6 +57,7 @@
   "unlock.failed": "ロック解除できませんでした。もう一度お試しください。",
   "unlock.unavailable": "ホストでデスクトップのロックを解除してください。",
   "conn.sessionLocked": "ホストがロックされています。ホストでロック解除してから再接続してください。",
+  "conn.notShared": "画面が共有されていません。デバイスで CokacRemote Host を開いて共有をもう一度開始してください。",
   "conn.reverseControl": "{name} がこのデバイスを操作中です。切り替えると現在のリモートセッションが切断されます。",
   "conn.kept": "既存の接続を維持しました。",
   "toolbar.aria": "デスクトップコントロール",

@@ -3,15 +3,20 @@ package cokacremote.host
 import android.app.NotificationManager
 import android.app.UiAutomation
 import android.content.Intent
+import android.hardware.display.DisplayManager
+import android.media.projection.MediaProjectionManager
 import android.net.http.SslError
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.Display
+import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.SslErrorHandler
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -42,6 +47,14 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
+
+/** Gets an answer that the activity itself does not see. */
+@Suppress("DEPRECATION") // What takes its place is in a library.
+class Asker : android.app.Fragment() {
+    @Volatile var answer: Intent? = null
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(request: Int, result: Int, data: Intent?) { answer = data }
+}
 
 /**
  * The host as it is installed, reached through a VPN interface with addresses of Tailscale. What
@@ -197,13 +210,7 @@ class HostTest {
     @Test fun theScreenIsWatchedInABrowser() {
         start()
         val page = page()
-        waitFor("the password form", { page.js("document.getElementById('connectionTitle').textContent") }) {
-            page.js("!document.getElementById('passwordForm').hidden") == "true"
-        }
-        page.js("(window.RTCPeerConnection = class extends RTCPeerConnection { constructor(...a) { super(...a); window.pc = this; } }, 1)")
-        page.js("document.getElementById('passwordInput').value = '$PASSWORD'")
-        page.js("document.getElementById('passwordForm').requestSubmit()")
-        waitFor("a picture that moves", { page.js(ABOUT) + "\n" + page.received() + "\n" + log.readLines().takeLast(5) }) { page.frames() > 5 }
+        page.watch()
         // The page connects again when a slow emulator takes too long for the first picture.
         val sessions = sessions()
         assertEquals("true", page.js("!document.getElementById('viewOnly').hidden"))
@@ -237,6 +244,30 @@ class HostTest {
         waitFor("the end of the session") { log.readLines().last().endsWith("reason=\"sign-in ended\"") }
     }
 
+    @Test fun theScreenIsHeldAndNotTakenWhileNobodyWatches() {
+        start()
+        // Android takes a consent for five minutes only, so this cannot wait until someone watches.
+        waitFor("the display, without a picture", { "$captured" }) { captured?.state == Display.STATE_OFF }
+        val page = page()
+        repeat(2) {
+            page.watch()
+            waitFor("the display to be on", { "$captured" }) { captured?.state == Display.STATE_ON }
+            page.js("(location.reload(), 1)")
+            waitFor("the end of the pictures", { "$captured" }) { captured?.state == Display.STATE_OFF }
+        }
+    }
+
+    @Test fun aConsentThatIsNoLongerGoodEndsOnlyTheSharing() {
+        val consent = consent()
+        fun share() = context.startForegroundService(Intent(context, HostService::class.java).putExtra(HostService.CONSENT, consent))
+        share()
+        waitFor("the host", ::state) { "Ready at" in state() }
+        share() // Android takes each only once.
+        waitFor("the end of the sharing", ::state) { "no longer shared" in state() }
+        val answer = ask("POST", "/api/offer", session(), body = JSONObject().put("sdp", offer("video")).put("fps", 60).toString())
+        assertEquals(answer.text, listOf(409, "not-shared"), listOf(answer.status, answer.json.getString("code")))
+    }
+
     @Test fun theAnswerNamesNoAddressButTailscales() {
         start()
         val answer = ask("POST", "/api/offer", session(), body = JSONObject().put("sdp", offer("video", "audio")).put("fps", 60).put("displayID", "main").toString())
@@ -245,6 +276,39 @@ class HostTest {
         assertTrue(sdp, "H264/90000" in sdp && "opus/48000" in sdp)
         val addresses = Regex("""a=candidate:\S+ \d+ udp \d+ (\S+)""", RegexOption.IGNORE_CASE).findAll(sdp).map { it.groupValues[1] }.toSet()
         assertEquals(sdp, setOf(TestVpn.V4, TestVpn.V6), addresses)
+    }
+
+    // What the app itself shows
+
+    @Test fun whoWatchesSeesThisAppUnlessAPasswordIsTyped() {
+        start()
+        // Android blacks out a window with a field for a password while the screen is shared.
+        fun hidden() = context.packageName in shell("dumpsys window").substringAfter("Packages that should block screen capture", "").substringBefore("ScreenRecordingCallbackController")
+        for (typing in listOf(false, true, false)) {
+            waitFor("the window to be hidden: $typing") { hidden() == typing }
+            SystemClock.sleep(1000)
+            assertEquals(typing, hidden())
+            open().onActivity { it.findViewById<Button>(R.id.change_password).performClick() }
+        }
+    }
+
+    @Test fun theAppSaysThatAPasswordWasSaved() {
+        HostSettings(context).password = null
+        val said = mutableListOf<Any>()
+        fun look() = open().onActivity { activity ->
+            said.clear()
+            for (id in listOf(R.id.password, R.id.change_password)) said += activity.findViewById<View>(id).isShown
+            said += activity.findViewById<TextView>(R.id.message).text.toString()
+        }
+        look()
+        assertEquals("the field is there when there is no password yet", listOf(true, false, ""), said)
+        open().onActivity {
+            it.findViewById<EditText>(R.id.password).setText("a new password")
+            it.findViewById<Button>(R.id.save).performClick()
+        }
+        waitFor("the word that it was saved", { "$said" }) { look(); said == listOf(false, true, context.getString(R.string.saved_password)) }
+        start()
+        assertEquals(200, signIn("a new password").status)
     }
 
     // What Android asks the user
@@ -274,6 +338,21 @@ class HostTest {
     }
 
     private fun state() = HostService.running?.state ?: "off"
+
+    /** What Android puts the pictures of the screen on. It is off when there is nowhere to put them. */
+    private val captured get() = context.getSystemService(DisplayManager::class.java).displays.find { it.name == "CokacRemote" }
+
+    /** The consent to share the screen, before the app has used it. */
+    private fun consent(): Intent {
+        val asker = Asker()
+        @Suppress("DEPRECATION")
+        open().onActivity {
+            it.fragmentManager.beginTransaction().add(asker, null).commitNow()
+            asker.startActivityForResult(it.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), 1)
+        }
+        waitFor("the consent") { asker.answer != null }
+        return asker.answer!!
+    }
 
     private fun press(id: String): Boolean {
         val root: AccessibilityNodeInfo = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow ?: return false
@@ -349,6 +428,17 @@ class HostTest {
         }
         waitFor("the page") { view.js("document.readyState") == "\"complete\"" }
         return view
+    }
+
+    /** Signs in and waits for the screen. */
+    private fun WebView.watch() {
+        waitFor("the password form", { js("document.getElementById('connectionTitle').textContent") }) {
+            js("!!document.getElementById('passwordForm') && !document.getElementById('passwordForm').hidden") == "true"
+        }
+        js("(window.RTCPeerConnection = class extends RTCPeerConnection { constructor(...a) { super(...a); window.pc = this; } }, 1)")
+        js("document.getElementById('passwordInput').value = '$PASSWORD'")
+        js("document.getElementById('passwordForm').requestSubmit()")
+        waitFor("a picture that moves", { js(ABOUT) + "\n" + received() + "\n" + log.readLines().takeLast(5) }) { frames() > 5 }
     }
 
     private fun WebView.isWide() = js("video.videoWidth > video.videoHeight", "const video = document.querySelector('video');") == "true"

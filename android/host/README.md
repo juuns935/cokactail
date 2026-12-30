@@ -27,7 +27,8 @@ viewer app does not accept such a certificate yet.
 
 While the screen is shared, Android shows a note that says who is watching and has a *Stop* button,
 unless you refused notifications. The app itself shows the same.
-*Who connected* in the app shows the last lines of the access log.
+*Who connected* in the app shows the last lines of the access log. When the app ended while
+it shared the screen, the log says why after the next start (`app-ended`).
 
 ### Through a Mac, without the warning
 
@@ -76,7 +77,8 @@ adb shell appops set io.github.juuns935.cokacremote.host PROJECT_MEDIA allow    
   cannot turn the screen on.
 - **Sound**: only that of apps which allow it, and only what Android counts as media, games or
   undescribed. Calls, alarms, notifications and protected films are missing. The device goes on playing it.
-- Protected windows, such as those of banking apps, are black.
+- Protected windows, such as those of banking apps, are black. From Android 15 on, so is a window while it
+  shows a field for a password, as some pages of the Settings app do and this app does while you change its own.
 - Tailscale has to give the device an IPv4 and an IPv6 address, which it does by default. That is how the
   app tells it from other VPNs and phone networks, some of which use the same IPv4 range.
 - The browser reaches the host by IPv4 only.
