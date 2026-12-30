@@ -57,6 +57,7 @@
   "unlock.failed": "Impossible de déverrouiller. Réessayez.",
   "unlock.unavailable": "Déverrouillez ce bureau sur l’hôte.",
   "conn.sessionLocked": "L’hôte est verrouillé. Déverrouillez-le sur l’hôte, puis reconnectez-vous.",
+  "conn.notShared": "L’écran n’est pas partagé. Ouvrez CokacRemote Host sur l’appareil et relancez le partage.",
   "conn.reverseControl": "{name} contrôle cet appareil. Basculer déconnectera sa session à distance.",
   "conn.kept": "Connexion existante conservée.",
   "toolbar.aria": "Contrôles du bureau",

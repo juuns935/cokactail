@@ -57,6 +57,7 @@
   "unlock.failed": "Não foi possível desbloquear. Tente novamente.",
   "unlock.unavailable": "Desbloqueie este desktop no host.",
   "conn.sessionLocked": "O host está bloqueado. Desbloqueie no host e conecte novamente.",
+  "conn.notShared": "A tela não está sendo compartilhada. Abra o CokacRemote Host no dispositivo e inicie o compartilhamento novamente.",
   "conn.reverseControl": "{name} está controlando este dispositivo. Alternar encerrará as sessões remotas dele.",
   "conn.kept": "Conexão atual mantida.",
   "toolbar.aria": "Controles da área de trabalho",

@@ -57,6 +57,7 @@
   "unlock.failed": "Entsperren fehlgeschlagen. Versuche es erneut.",
   "unlock.unavailable": "Entsperre diesen Desktop am Host.",
   "conn.sessionLocked": "Der Host ist gesperrt. Entsperre ihn am Host und verbinde dich erneut.",
+  "conn.notShared": "Der Bildschirm ist nicht freigegeben. Öffne CokacRemote Host auf dem Gerät und starte die Freigabe erneut.",
   "conn.reverseControl": "{name} steuert dieses Gerät. Beim Wechseln werden die aktiven Sitzungen getrennt.",
   "conn.kept": "Bestehende Verbindung beibehalten.",
   "toolbar.aria": "Desktop-Steuerung",
