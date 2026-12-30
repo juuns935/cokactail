@@ -9,12 +9,14 @@ import android.net.http.SslError
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.Display
+import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.SslErrorHandler
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -274,6 +276,39 @@ class HostTest {
         assertTrue(sdp, "H264/90000" in sdp && "opus/48000" in sdp)
         val addresses = Regex("""a=candidate:\S+ \d+ udp \d+ (\S+)""", RegexOption.IGNORE_CASE).findAll(sdp).map { it.groupValues[1] }.toSet()
         assertEquals(sdp, setOf(TestVpn.V4, TestVpn.V6), addresses)
+    }
+
+    // What the app itself shows
+
+    @Test fun whoWatchesSeesThisAppUnlessAPasswordIsTyped() {
+        start()
+        // Android blacks out a window with a field for a password while the screen is shared.
+        fun hidden() = context.packageName in shell("dumpsys window").substringAfter("Packages that should block screen capture", "").substringBefore("ScreenRecordingCallbackController")
+        for (typing in listOf(false, true, false)) {
+            waitFor("the window to be hidden: $typing") { hidden() == typing }
+            SystemClock.sleep(1000)
+            assertEquals(typing, hidden())
+            open().onActivity { it.findViewById<Button>(R.id.change_password).performClick() }
+        }
+    }
+
+    @Test fun theAppSaysThatAPasswordWasSaved() {
+        HostSettings(context).password = null
+        val said = mutableListOf<Any>()
+        fun look() = open().onActivity { activity ->
+            said.clear()
+            for (id in listOf(R.id.password, R.id.change_password)) said += activity.findViewById<View>(id).isShown
+            said += activity.findViewById<TextView>(R.id.message).text.toString()
+        }
+        look()
+        assertEquals("the field is there when there is no password yet", listOf(true, false, ""), said)
+        open().onActivity {
+            it.findViewById<EditText>(R.id.password).setText("a new password")
+            it.findViewById<Button>(R.id.save).performClick()
+        }
+        waitFor("the word that it was saved", { "$said" }) { look(); said == listOf(false, true, context.getString(R.string.saved_password)) }
+        start()
+        assertEquals(200, signIn("a new password").status)
     }
 
     // What Android asks the user

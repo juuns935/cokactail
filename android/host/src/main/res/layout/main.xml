@@ -44,13 +44,22 @@
             android:labelFor="@id/password"
             android:text="@string/password_label" />
 
+        <!-- Android blacks out the window in every shared picture of the screen while this can be seen. -->
         <EditText
             android:id="@+id/password"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:importantForAutofill="no"
             android:inputType="textPassword"
-            android:minHeight="48dp" />
+            android:minHeight="48dp"
+            android:saveEnabled="false"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/change_password"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/change_password" />
 
         <TextView
             android:layout_width="match_parent"

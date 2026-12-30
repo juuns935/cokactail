@@ -6,6 +6,7 @@
     <string name="stop">Stop</string>
     <string name="save">Save</string>
     <string name="saved">Saved.</string>
+    <string name="saved_password">Saved. The new password is set.</string>
 
     <string name="state_off">Off. Nobody can connect.</string>
     <string name="state_waiting">Waiting for Tailscale. Nobody can connect.</string>
@@ -17,6 +18,7 @@
     <string name="password_label">Remote password (8 to 1024 bytes). Every viewer has to enter it.</string>
     <string name="password_hint">Not set yet</string>
     <string name="password_hint_set">Set. Type a new one to change it.</string>
+    <string name="change_password">Change the password</string>
     <string name="addresses_label">Addresses under which a browser may open this device, one on each line. Its own Tailscale IP address is always allowed.</string>
     <string name="addresses_hint">my-tablet.tailnet.ts.net</string>
     <string name="fingerprint">SHA-256 fingerprint of the certificate: %1$s</string>
