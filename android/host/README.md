@@ -111,7 +111,8 @@ adb shell appops set io.github.juuns935.cokacremote.host PROJECT_MEDIA allow    
 
 - One viewer at a time. A new one takes the place of the one before, which is told so.
 - **Control**: there is no pointer on the device, so nothing happens on hovering or on a right click, and there
-  is no zooming with two fingers. Whoever touches the device itself ends what the viewer is dragging.
+  is no zooming with two fingers. Whoever touches the device itself ends what the viewer is dragging. The wheel
+  moves a finger: over something that does not scroll, Android can take a long turn of it for a hold.
 - After a restart, or when Android has ended the app, sharing has to be started on the device again.
 - While the screen is off, the viewer keeps the last picture and says that the screen is off. The host
   cannot turn the screen on, and neither can someone who controls the device.

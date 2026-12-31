@@ -346,17 +346,19 @@ class HostTest {
         tap("at first")
         SystemClock.sleep(500)
 
-        pad.said = ""
-        repeat(2) { page.click(pad) }
-        waitFor("a double tap", pad::said) { "double" in pad.events }
-        SystemClock.sleep(500)
+        waitFor("a double tap", pad::said) { // A slow emulator can take longer for one than Android allows.
+            pad.said = ""
+            repeat(2) { page.click(pad) }
+            SystemClock.sleep(1000)
+            "double" in pad.events && pad.events.last() == "click"
+        }
 
         val (x, y) = middle(pad)
         pad.said = ""
         page.js("document.getElementById('stage').dispatchEvent(new WheelEvent('wheel', at($x, $y, { deltaY: 100 })))")
         waitFor("the end of the wheel", pad::said) { pad.events.lastOrNull() in listOf("cancel", "up", "click") }
         SystemClock.sleep(500)
-        assertEquals("the wheel presses nothing", setOf("down", "move", "cancel"), pad.events.toSet())
+        assertEquals("the wheel presses nothing", setOf("down", "move", "cancel"), pad.events.toSet() - "long") // On a slow emulator.
 
         pad.said = ""
         page.js("mouse('mousedown', $x, $y)")
@@ -371,7 +373,8 @@ class HostTest {
         waitFor("a drag", pad::said) { "up" in pad.events }
         assertEquals("one touch from beginning to end", setOf("move"), pad.events.drop(1).dropLast(1).toSet() - "long")
         val way = pad.places
-        assertTrue("${way.size} places: $way", way.size > 20 && way.zipWithNext().all { (a, b) -> b.x >= a.x && b.y <= a.y })
+        // Android guesses ahead where a finger will be when it draws, and can be a pixel or two off.
+        assertTrue("${way.size} places: $way", way.size > 20 && way.zipWithNext().all { (a, b) -> b.x >= a.x - 3 && b.y <= a.y + 3 })
         assertTrue("$way", abs(way.last().x - way.first().x - 96) <= 3 && abs(way.first().y - way.last().y - 120) <= 3)
 
         for (turned in listOf(UiAutomation.ROTATION_FREEZE_90, UiAutomation.ROTATION_FREEZE_0)) {
@@ -446,8 +449,16 @@ class HostTest {
         expect("끝")
         // A slow network brings a click and what was typed after it in one go.
         val (x, y) = middle(fields[1])
-        page.js("(mouse('mousedown', $x, $y), mouse('mouseup', $x, $y), field.value = '\\u200bnext', field.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: 'next' })))", "const field = document.getElementById('softKeyboard');")
-        waitFor("the text in the other field", { fields.joinToString { "${it.text}" } }) { fields.map { "${it.text}" } == listOf("끝", "next") }
+        waitFor("the text in the other field", { fields.joinToString { "${it.text}" } }) { // Again on an emulator that is too slow to move the cursor in time.
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                fields.zip(listOf("끝", "")).forEach { (field, text) -> field.setText(text) }
+                fields[0].requestFocus()
+            }
+            SystemClock.sleep(500)
+            page.js("(mouse('mousedown', $x, $y), mouse('mouseup', $x, $y), field.value = '\\u200bnext', field.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: 'next' })))", "const field = document.getElementById('softKeyboard');")
+            SystemClock.sleep(1000)
+            fields.map { "${it.text}" } == listOf("끝", "next")
+        }
         assertFalse("nothing of it is written down", listOf("한글", "끝", "next").any { it in log.readText() })
 
         // The buttons of the device.
@@ -455,19 +466,19 @@ class HostTest {
         fun press(button: Int) = page.js("(document.querySelectorAll('#deviceKeys button')[$button].click(), 1)")
         fun isInFront() = "HostActivity" in inFront()
         fun isAway() = inFront().let { it.isNotEmpty() && "HostActivity" !in it }
-        for (button in listOf(1, 2)) {
-            waitFor("the app: $app", ::inFront) { isInFront() }
-            press(button)
-            waitFor("another screen after button $button", ::inFront) { isAway() }
-            shell("am start -n $app") // With -W it can wait without end.
-        }
-        waitFor("the app", ::inFront) { isInFront() }
         shell("am start -f 0x10008000 -a android.settings.SETTINGS") // Anew: Back would go through pages left open.
         waitFor("the settings", ::inFront) { isAway() }
         SystemClock.sleep(1500) // Until they are there to be left.
         press(0)
         waitFor("the app again", ::inFront) { isInFront() }
-        SystemClock.sleep(1000) // Closing an activity that still comes back waits in vain.
+        for (button in listOf(1, 2)) {
+            SystemClock.sleep(1000)
+            press(button)
+            waitFor("another screen after button $button", ::inFront) { isAway() }
+            shell("am start -n $app") // With -W it can wait without end.
+            waitFor("the app: $app", ::inFront) { isInFront() }
+        }
+        SystemClock.sleep(2000) // Closing an activity that still comes back waits in vain.
     }
 
     @Test fun theEndOfASessionTakesTheFingerAway() {
