@@ -131,22 +131,41 @@ def run_android_control_check(cdp: Any, base_url: str, status_state: dict[str, A
         # The clipboard of the viewer stays out of it: the device pastes what it has itself.
         key("v", "KeyV", 86, "", 2)
         expect("Control and V", ["down KeyV 2", "up KeyV"])
+        # Chromium on Android never says that Meta is held.
+        typed = js("""(() => {
+          const field = document.getElementById('softKeyboard');
+          const fire = (type, key, code) => field.dispatchEvent(new KeyboardEvent(type, { key, code, bubbles: true, cancelable: true }));
+          fire('keydown', 'Meta', 'MetaLeft');
+          const typed = fire('keydown', 'v', 'KeyV');
+          fire('keyup', 'v', 'KeyV'); fire('keyup', 'Meta', 'MetaLeft');
+          return typed;
+        })()""")
+        expect("Meta and V", ["down MetaLeft 8", "down KeyV 8", "up KeyV 8", "up MetaLeft"])
+        if typed:
+            raise RuntimeError("Meta and V also types a letter")
         for index, code in enumerate(("BrowserBack", "BrowserHome", "AppSwitch")):
             js(f"document.querySelectorAll('#deviceKeys button')[{index}].click()")
             expect(code, _tap(code))
         key("b", "KeyB", 66, "b")
         expect("Letters after a button", ["text b"])
 
-        # The user of the device takes control away, and gives it again.
+        # The user of the device takes control away, and gives it again. A key let go in between is not held after that.
+        control = {"key": "Control", "code": "ControlLeft", "windowsVirtualKeyCode": 17}
+        cdp.call("Input.dispatchKeyEvent", {"type": "rawKeyDown", "modifiers": 2, **control}, session_id=sid)
+        expect("Control goes down", ["down ControlLeft 2"])
         for view_only in (True, False):
             status_state["viewOnly"] = view_only
             js("window.__same = window.__directInputCh; window.__directInputCh.onmessage({ data: 'status-changed' })")
             wait_until(lambda: js(f"document.getElementById('viewOnly').hidden === {'false' if view_only else 'true'}"), "The page did not follow the device")
             if js(f"{SHOWN}('deviceKeys')") != [not view_only] or not js("window.__same === window.__directInputCh"):
                 raise RuntimeError("The buttons did not follow the device, or the session began again")
+            if view_only:
+                js(SENT)  # What is let go because of it.
+                cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", **control}, session_id=sid)
             key("c", "KeyC", 67, "c")
+            key("ArrowLeft", "ArrowLeft", 37)
             click(*js(middle))
-            expect(f"View only: {view_only}", [] if view_only else ["text c", "press 0", "release"])
+            expect(f"View only: {view_only}", [] if view_only else ["text c", *_tap("ArrowLeft"), "press 0", "release"])
         if not js("""(() => {
           const transfer = new DataTransfer();
           transfer.items.add(new File(['x'], 'x.txt'));

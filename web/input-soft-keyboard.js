@@ -111,9 +111,9 @@ export function isAndroidTouchDevice(touchViewer) {
 }
 
 /** Whether a key writes something, by itself or as part of a composition. */
-export function isTextKey({ key, ctrlKey, altKey, metaKey, isComposing, keyCode }) {
+export function isTextKey({ key, isComposing, keyCode }, modifiers) {
   if (isComposing || keyCode === 229 || key === 'Process' || key === 'Dead') return true;
-  return key?.length === 1 && !metaKey && (!ctrlKey || altKey); // AltGr is Control and Alt on Windows.
+  return key?.length === 1 && !(modifiers & 8) && (!(modifiers & 2) || Boolean(modifiers & 4)); // AltGr is Control and Alt on Windows.
 }
 
 const androidControlKeyCodes = new Map([

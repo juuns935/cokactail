@@ -482,7 +482,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   function hardwareKey(event) {
     // Leave the browser its own shortcuts when the host takes no keys.
     if (getHost?.()?.viewOnly) return;
-    if (event.type === 'keydown' && typesText() && isTextKey(event)) return;
+    if (event.type === 'keydown' && typesText() && isTextKey(event, rawEventModifiers(event))) return;
     const down = event.type === 'keydown';
     const code = keyResolver.resolveEvent(event, (prev) => {
       if (held.delete(prev)) {

@@ -503,6 +503,7 @@ function startViewer() {
   async function refreshStatus(activeSession) {
     const status = await api('/api/status').catch(() => null);
     if (!status || getCurrent() !== activeSession) return;
+    if (status.viewOnly) input?.releaseAll?.(false); // From now on the page does not see what is let go.
     host = status;
     refreshBadges();
     refreshTouchMode();
