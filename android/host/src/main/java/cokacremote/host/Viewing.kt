@@ -27,6 +27,7 @@ private const val DEFAULT_MBIT = 25
 private const val FIRST_BITRATE = 4 * MBIT
 private const val KEY_GAP_MS = 300L
 private const val CONNECT_MS = 15_000L
+private const val SILENT_MS = 4000L
 private const val LONGEST_MS = 12 * 3600 * 1000L // A sign-in ends then at the latest.
 
 /**
@@ -39,6 +40,7 @@ internal class Viewing(
     private val auth: Auth,
     private val log: AccessLog,
     private val link: () -> Link?,
+    private val mayControl: () -> Boolean,
     private val onChange: () -> Unit,
 ) : Screen {
     private val displays = context.getSystemService(DisplayManager::class.java)
@@ -47,6 +49,7 @@ internal class Viewing(
     private var capture: ScreenCapture? = null
     private var viewer: Viewer? = null
     private var screenOn = isOn()
+    private var controls = mayControl()
 
     /** The address of who watches now. */
     @Volatile var watchedBy: String? = null
@@ -64,13 +67,13 @@ internal class Viewing(
                 screenOn = !screenOn
                 viewer?.tellScreen()
             }
-            viewer?.fit()
+            viewer?.turn()
         }
     }
 
     private val watch = object : Runnable {
         override fun run() {
-            viewer?.check()
+            check()
             log.flush()
             handler.postDelayed(this, 1000)
         }
@@ -103,6 +106,19 @@ internal class Viewing(
         onChange()
     }
 
+    /** Ends the session if the sign-in no longer holds. */
+    fun check() {
+        viewer?.check()
+    }
+
+    /** After the user has allowed viewers to control the device, or no longer does. */
+    fun controlChanged() {
+        if (controls == mayControl()) return
+        controls = !controls
+        log.add(if (controls) "control-on" else "control-off")
+        viewer?.controlChanged()
+    }
+
     /** Ends the session, if there is one. */
     fun leave(reason: String) {
         viewer?.end(reason)
@@ -122,7 +138,7 @@ internal class Viewing(
         JSONObject()
             .put("name", Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL)
             .put("platform", "android")
-            .put("viewOnly", true)
+            .put("viewOnly", !mayControl())
             .put("sameDevice", false)
             .put("screenRecording", sharing)
             .put("audio", mayHear())
@@ -239,9 +255,10 @@ internal class Viewing(
     private inner class Viewer(
         val grant: Long, val peer: String, private val screen: ScreenCapture, tailscale: Link,
         var wish: Wish, h265: Boolean, request: JSONObject,
-    ) {
+    ) : Native.Listener {
         val id = UUID.randomUUID().toString()
-        val rtc = Rtc(::onEvent, tailscale, h265, request.optInt("hevcMaxDeltaBytes").coerceAtLeast(0), wish.bitrate)
+        private val control = Control(context, handler, screenSize()) { viewer === this && !ended && mayControl() && auth.live(grant) }
+        val rtc = Rtc(this, tailscale, h265, request.optInt("hevcMaxDeltaBytes").coerceAtLeast(0), wish.bitrate)
         private val h265Level = request.optInt("hevcLevel")
         private val since = SystemClock.elapsedRealtime()
         private var encoder: VideoEncoder? = null
@@ -250,8 +267,12 @@ internal class Viewing(
         private var sound: AudioCapture? = null
         private var bitrate = FIRST_BITRATE
         private var connected = false
-        private var ended = false
+        @Volatile private var ended = false
         private var encoded = 0
+
+        // When the viewer last said anything.
+        private var heard = 0L
+        private var heardAt = 0L
 
         // When a picture was drawn last, and what is still to be drawn.
         private var drawnAt = 0L
@@ -264,13 +285,14 @@ internal class Viewing(
             viewer = this
             watchedBy = peer
             awake.acquire(LONGEST_MS)
-            log.add("session-start", "id" to id.take(8), "peer" to peer)
+            log.add("session-start", "id" to id.take(8), "peer" to peer, "control" to mayControl())
             onChange()
         }
 
         fun end(reason: String) {
             if (ended) return
             ended = true
+            control.letGo()
             handler.removeCallbacks(settle)
             sound?.close()
             encoder?.close()
@@ -285,12 +307,33 @@ internal class Viewing(
         }
 
         fun check() {
-            if (!auth.live(grant)) end("sign-in ended")
-            else if (!connected && SystemClock.elapsedRealtime() - since > CONNECT_MS) end("never connected")
+            val now = SystemClock.elapsedRealtime()
+            if (!auth.live(grant)) return end("sign-in ended")
+            if (!connected && now - since > CONNECT_MS) return end("never connected")
+            val all = rtc.stats.reports + control.taken
+            if (all != heard) {
+                heard = all
+                heardAt = now
+            } else if (now - heardAt > SILENT_MS) {
+                control.letGo() // The session may come back, but nobody knows when a finger that is down would be lifted.
+            }
         }
 
+        fun controlChanged() {
+            if (!mayControl()) control.letGo()
+            rtc.text("status-changed")
+        }
+
+        /** The screen has another size, or may have. */
+        fun turn() {
+            control.resize(screenSize())
+            fit()
+        }
+
+        override fun onInput(message: ByteArray) = control.take(message)
+
         // Comes from a thread of tailrtc, which end() waits for: so it is only handed on.
-        private fun onEvent(event: Int, value: Int) {
+        override fun onEvent(event: Int, value: Int) {
             handler.post {
                 if (ended) return@post
                 when (event) {
@@ -301,7 +344,10 @@ internal class Viewing(
                     }
                     Native.DISCONNECTED -> end("disconnected")
                     Native.KEY_FRAME -> key()
-                    Native.CHANNEL_OPEN -> tellScreen()
+                    Native.CHANNEL_OPEN -> {
+                        tellScreen()
+                        rtc.text("status-changed") // It may have, since the page asked.
+                    }
                     Native.BITRATE -> {
                         // Room for the bursts of the encoder, as on a Mac.
                         bitrate = maxOf(value / 5 * 4, MBIT / 4)

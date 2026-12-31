@@ -30,6 +30,7 @@ namespace {
 
 constexpr uint32_t kAudioFrame = 960;  // 20 ms, the only length TailOpus takes
 constexpr uint32_t kMinBitrate = 300000;
+constexpr size_t kMaxInput = 8192;  // more than any input that a page sends
 
 // The numbers of Native.Event.
 enum Event { kConnected, kDisconnected, kKeyFrame, kBitrate, kChannelOpen };
@@ -39,6 +40,7 @@ pthread_key_t g_attached;
 jclass g_auth_reply;
 jmethodID g_new_auth_reply;
 jmethodID g_on_event;
+jmethodID g_on_input;
 
 struct Rtc {
     tailrtc_t *rtc = nullptr;
@@ -89,23 +91,41 @@ void fail(JNIEnv *env, const char *what, int code) {
 }
 
 // tailrtc calls from its own thread, which Java learns about at the first call.
-void tell(void *user_data, Event event, jint value = 0) {
+JNIEnv *java() {
     JNIEnv *env = nullptr;
     if (g_vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK) {
-        if (g_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+        if (g_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return nullptr;
         pthread_setspecific(g_attached, g_vm);
     }
+    return env;
+}
+
+void forget_exception(JNIEnv *env) {
+    if (!env->ExceptionCheck()) return;
+    env->ExceptionDescribe();
+    env->ExceptionClear();
+}
+
+void tell(void *user_data, Event event, jint value = 0) {
+    JNIEnv *env = java();
+    if (!env) return;
     env->CallVoidMethod(static_cast<Rtc *>(user_data)->listener, g_on_event, static_cast<jint>(event), value);
-    if (env->ExceptionCheck()) {
-        env->ExceptionDescribe();
-        env->ExceptionClear();
-    }
+    forget_exception(env);
 }
 
 void on_message(void *user_data, const uint8_t *data, size_t len) {
-    // The host is view only: a key, a pointer or a clipboard ends here, unread.
     static const char kRequest[] = "request-keyframe";
-    if (len == sizeof(kRequest) - 1 && memcmp(data, kRequest, len) == 0) tell(user_data, kKeyFrame);
+    if (len == sizeof(kRequest) - 1 && memcmp(data, kRequest, len) == 0) return tell(user_data, kKeyFrame);
+    if (len > kMaxInput) return;
+    JNIEnv *env = java();
+    if (!env) return;
+    // This thread never returns to Java, so nothing else would free the array.
+    if (jbyteArray message = env->NewByteArray(static_cast<jsize>(len))) {
+        env->SetByteArrayRegion(message, 0, static_cast<jsize>(len), reinterpret_cast<const jbyte *>(data));
+        env->CallVoidMethod(static_cast<Rtc *>(user_data)->listener, g_on_input, message);
+        env->DeleteLocalRef(message);
+    }
+    forget_exception(env);
 }
 
 uint64_t now_ns() {
@@ -133,7 +153,8 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     g_auth_reply = static_cast<jclass>(env->NewGlobalRef(reply));
     g_new_auth_reply = env->GetMethodID(reply, "<init>", "(IJILjava/lang/String;)V");
     g_on_event = env->GetMethodID(listener, "onEvent", "(II)V");
-    if (!g_new_auth_reply || !g_on_event) return JNI_ERR;
+    g_on_input = env->GetMethodID(listener, "onInput", "([B)V");
+    if (!g_new_auth_reply || !g_on_event || !g_on_input) return JNI_ERR;
     if (pthread_key_create(&g_attached, [](void *) { g_vm->DetachCurrentThread(); }) != 0) return JNI_ERR;
     return JNI_VERSION_1_6;
 }
@@ -296,7 +317,7 @@ NATIVE(jlongArray, rtcStats)(JNIEnv *env, jobject, jlong handle) {
     const long profile = strtol(std::string(stats.negotiated_profile_level_id).substr(0, 2).c_str(), nullptr, 16);
     const jlong values[] = {
         stats.negotiated_codec == TAILRTC_CODEC_H265, profile, stats.audio_enabled,
-        static_cast<jlong>(stats.frames_sent), static_cast<jlong>(stats.audio_packets_sent),
+        static_cast<jlong>(stats.frames_sent), static_cast<jlong>(stats.audio_packets_sent), static_cast<jlong>(stats.rtcp_rr_received),
     };
     jlongArray all = env->NewLongArray(static_cast<jsize>(std::size(values)));
     if (all) env->SetLongArrayRegion(all, 0, static_cast<jsize>(std::size(values)), values);

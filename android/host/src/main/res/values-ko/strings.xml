@@ -11,8 +11,16 @@
     <string name="state_waiting">Tailscale을 기다리는 중입니다. 아무도 접속할 수 없습니다.</string>
     <string name="state_ready">접속할 수 있습니다: %1$s</string>
     <string name="state_watched">%1$s에서 이 화면을 보고 있습니다.</string>
+    <string name="state_controlled">%1$s에서 이 화면을 보고 있으며 기기를 조종할 수 있습니다.</string>
     <string name="state_not_shared">화면 공유가 끝났습니다. 중지한 다음 다시 시작하세요.</string>
     <string name="state_problem">Tailscale 네트워크에서 접속을 받을 수 없습니다: %1$s</string>
+
+    <string name="control">보는 쪽에서 이 기기를 조종하도록 허용</string>
+    <string name="control_off">보는 쪽에서는 화면을 볼 수만 있습니다.</string>
+    <string name="control_on">원격 비밀번호로 접속한 사람은 이 기기를 터치하고 글자를 입력할 수 있습니다.</string>
+    <string name="control_lacks">안드로이드 접근성 설정에서 CokacRemote Host도 켜야 조종할 수 있습니다. 그전에는 화면을 볼 수만 있습니다. 켤 수 없다고 나오면 CokacRemote Host의 앱 정보를 열고 위쪽 메뉴에서 제한된 설정을 허용한 다음 다시 켜세요.</string>
+    <string name="control_settings">접근성 설정 열기</string>
+    <string name="input_service">앱에서 \u201c보는 쪽에서 이 기기를 조종하도록 허용\u201d이 켜져 있는 동안, 원격 비밀번호로 접속한 사람을 대신해 터치하고 글자를 입력합니다. 화면 내용은 읽을 수 없습니다.</string>
 
     <string name="password_label">원격 비밀번호(8~1024바이트). 보는 쪽에서 매번 입력해야 합니다.</string>
     <string name="password_hint">아직 정하지 않았습니다</string>

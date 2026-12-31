@@ -33,5 +33,17 @@
             android:name=".HostService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <!-- Off until the user switches it on in Android's accessibility settings. -->
+        <service
+            android:name=".InputService"
+            android:exported="false"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/input_service" />
+        </service>
     </application>
 </manifest>

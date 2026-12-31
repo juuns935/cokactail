@@ -85,7 +85,7 @@ class HostService : Service() {
         log = accessLog(this)
         identity = Identity(File(filesDir, "certificate.der"))
         Password.replace(settings.password)
-        viewing = Viewing(this, handler, Password, log, { link }, ::refresh)
+        viewing = Viewing(this, handler, Password, log, { link }, ::mayControl, ::refresh)
         routes = HostRoutes(::origins, Password, log, viewing) { name ->
             try {
                 assets.open(name).use { it.readBytes() }
@@ -182,7 +182,10 @@ class HostService : Service() {
     internal fun passwordChanged() {
         Password.replace(settings.password)
         log.add("password-changed")
+        handler.post(viewing::check)
     }
+
+    private fun mayControl() = settings.control && InputService.running != null
 
     internal val state: String
         get() {
@@ -192,7 +195,7 @@ class HostService : Service() {
                 !viewing.sharing -> getString(R.string.state_not_shared)
                 problem != null -> getString(R.string.state_problem, problem)
                 at == null || server == null -> getString(R.string.state_waiting)
-                watcher != null -> getString(R.string.state_watched, watcher)
+                watcher != null -> getString(if (mayControl()) R.string.state_controlled else R.string.state_watched, watcher)
                 else -> getString(R.string.state_ready, ownOrigin(at))
             }
         }
@@ -228,6 +231,15 @@ class HostService : Service() {
 
         /** Called on any thread when what the service says about itself has changed. */
         @Volatile var onChange: (() -> Unit)? = null
+
+        /** After the user has allowed or forbidden control, in the app or in Android's settings. */
+        fun controlChanged() {
+            val host = running ?: return onChange?.invoke() ?: Unit
+            host.handler.post {
+                host.viewing.controlChanged()
+                host.refresh()
+            }
+        }
 
         private var opened: AccessLog? = null
 

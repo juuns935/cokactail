@@ -7,10 +7,12 @@ import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
+import android.widget.Switch
 import android.widget.TextView
 import kotlin.concurrent.thread
 
@@ -25,6 +27,7 @@ class HostActivity : Activity() {
     private lateinit var addresses: EditText
     private lateinit var message: TextView
     private lateinit var toggle: Button
+    private lateinit var control: Switch
     private lateinit var log: TextView
 
     override fun onCreate(state: Bundle?) {
@@ -36,6 +39,7 @@ class HostActivity : Activity() {
         addresses = findViewById(R.id.addresses)
         message = findViewById(R.id.message)
         toggle = findViewById(R.id.toggle)
+        control = findViewById(R.id.control)
         log = findViewById(R.id.log)
         if (state == null) addresses.setText(settings.origins.joinToString("\n"))
         changePassword.setOnClickListener {
@@ -45,6 +49,13 @@ class HostActivity : Activity() {
         }
         findViewById<Button>(R.id.save).setOnClickListener { save() }
         toggle.setOnClickListener { if (HostService.running == null) start() else stopService(Intent(this, HostService::class.java)) }
+        control.setOnCheckedChangeListener { _, on ->
+            if (on == settings.control) return@setOnCheckedChangeListener
+            settings.control = on
+            HostService.controlChanged()
+            show()
+        }
+        findViewById<Button>(R.id.control_settings).setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         findViewById<Button>(R.id.show_log).setOnClickListener {
             log.visibility = if (log.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             show()
@@ -71,6 +82,10 @@ class HostActivity : Activity() {
             text = print?.let { getString(R.string.fingerprint, it) }
             visibility = if (print == null) View.GONE else View.VISIBLE
         }
+        control.isChecked = settings.control
+        val lacks = settings.control && InputService.running == null
+        findViewById<TextView>(R.id.control_note).setText(if (lacks) R.string.control_lacks else if (settings.control) R.string.control_on else R.string.control_off)
+        findViewById<View>(R.id.control_settings).visibility = if (lacks) View.VISIBLE else View.GONE
         val isSet = settings.password != null
         password.setHint(if (isSet) R.string.password_hint_set else R.string.password_hint)
         if (!isSet) password.visibility = View.VISIBLE

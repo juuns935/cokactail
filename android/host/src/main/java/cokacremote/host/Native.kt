@@ -10,8 +10,11 @@ internal object Native {
     }
 
     /** Called on a thread of tailrtc, which must not wait: hand the event over and return. */
-    fun interface Listener {
+    interface Listener {
         fun onEvent(event: Int, value: Int)
+
+        /** What the page sent, whatever it is. */
+        fun onInput(message: ByteArray)
     }
 
     const val CONNECTED = 0
@@ -69,6 +72,9 @@ internal class Rtc(listener: Native.Listener, link: Link, h265: Boolean, maxDelt
         val sound = values[2] == 1L
         val frames = values[3]
         val soundPackets = values[4]
+
+        /** What the viewer says about the picture, about once a second. */
+        val reports = values[5]
     }
 
     val stats get() = Stats(Native.rtcStats(handle))
