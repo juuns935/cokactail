@@ -18,7 +18,9 @@ import android.os.Handler
  * The screen as pictures. The last one is kept: Android makes a new one only when something on the
  * screen changes, but a viewer can need it at any time. Everything here runs on [handler].
  */
-internal class ScreenCapture(val projection: MediaProjection, private val handler: Handler, private val onEnd: () -> Unit) {
+internal class ScreenCapture(
+    val projection: MediaProjection, private val handler: Handler, size: Size, density: Int, private val onEnd: () -> Unit,
+) {
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var image: Image? = null
@@ -36,6 +38,16 @@ internal class ScreenCapture(val projection: MediaProjection, private val handle
 
     init {
         projection.registerCallback(callback, handler)
+        // Now, as Android takes a consent only in its first five minutes, and once. Without a surface
+        // the display is off, and nothing is captured. It stays when a viewer leaves.
+        try {
+            display = projection.createVirtualDisplay(
+                "CokacRemote", size.width, size.height, density, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, null, null, handler,
+            ) ?: throw IllegalStateException("no display")
+        } catch (e: RuntimeException) {
+            end()
+            throw e
+        }
     }
 
     /** Takes pictures of this size from now on, starting with the screen as it is. */
@@ -47,16 +59,8 @@ internal class ScreenCapture(val projection: MediaProjection, private val handle
         val next = ImageReader.newInstance(size.width, size.height, PixelFormat.RGBA_8888, 3, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE)
         next.setOnImageAvailableListener(::take, handler)
         reader = next
-        // There is one display for each consent, so it stays when a viewer leaves.
-        val there = display
-        if (there == null) {
-            display = projection.createVirtualDisplay(
-                "CokacRemote", size.width, size.height, density, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, next.surface, null, handler,
-            )
-        } else {
-            there.resize(size.width, size.height, density)
-            there.surface = next.surface
-        }
+        display?.resize(size.width, size.height, density)
+        display?.surface = next.surface
         before?.close()
     }
 

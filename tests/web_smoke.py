@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 if __package__:
+    from .e2e.smoke.web_android_checks import run_android_control_check
     from .e2e.smoke.web_auth_checks import AuthSmokeHTTPHandler, run_auth_checks
     from .e2e.smoke.web_password_checks import run_password_checks
     from .e2e.smoke.cdp import CDPClient
@@ -34,6 +35,7 @@ if __package__:
     from .e2e.smoke.web_trackpad_checks import run_trackpad_bottom_check
     from .e2e.smoke.web_harness import MOCK_STATUS, Diagnostics, find_chrome, launch_chrome, run_presentation_watchdog_check, run_swap_ctrl_cmd_check
 else:
+    from e2e.smoke.web_android_checks import run_android_control_check
     from e2e.smoke.web_auth_checks import AuthSmokeHTTPHandler, run_auth_checks
     from e2e.smoke.web_password_checks import run_password_checks
     from e2e.smoke.cdp import CDPClient
@@ -705,6 +707,7 @@ def main() -> int:
             run_direct_touch_pan_and_drag_check(cdp, f"http://127.0.0.1:{port}", status_state, wait_until)
             run_folder_drop_error_check(cdp, f"http://127.0.0.1:{port}", status_state, wait_until)
             run_view_only_check(cdp, f"http://127.0.0.1:{port}", status_state, wait_until)
+            run_android_control_check(cdp, f"http://127.0.0.1:{port}", status_state, wait_until)
             run_desktop_and_orientation_checks(cdp, f"http://127.0.0.1:{port}", status_state, mode_requests, wait_until, win_modes)
             run_trackpad_bottom_check(cdp, f"http://127.0.0.1:{port}", status_state, wait_until)
 

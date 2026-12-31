@@ -110,6 +110,12 @@ export function isAndroidTouchDevice(touchViewer) {
   );
 }
 
+/** Whether a key writes something, by itself or as part of a composition. */
+export function isTextKey({ key, isComposing, keyCode }, modifiers) {
+  if (isComposing || keyCode === 229 || key === 'Process' || key === 'Dead') return true;
+  return key?.length === 1 && !(modifiers & 8) && (!(modifiers & 2) || Boolean(modifiers & 4)); // AltGr is Control and Alt on Windows.
+}
+
 const androidControlKeyCodes = new Map([
   ['Backspace', 'Backspace'],
   ['Enter', 'Enter'],
@@ -375,14 +381,17 @@ export function installSoftKeyboard({
   onBeforePaste,
   onRemoteClipboardAction,
   onHardwareKey,
+  typesText = () => false,
   onProxyBlur,
   isCapturingPaste,
 }) {
   const spacer = '\u200b';
   const androidProxy = isAndroidTouchDevice(touchViewer);
+  const takesFocus = () => androidProxy || typesText(); // Of the stage, for all that is typed.
   let compositionTimer = 0;
   let compositionCancelled = false;
   let composing = false;
+  let sent = 0; // How much of what is in the field has gone already.
   let softKbOpen = false;
   let switchingMode = false;
   let proxyRefocusTimer = 0;
@@ -395,6 +404,7 @@ export function installSoftKeyboard({
   }
 
   function resetField() {
+    sent = 0;
     softKeyboard.value = spacer;
     if (typeof softKeyboard.setSelectionRange === 'function') {
       softKeyboard.setSelectionRange(1, 1);
@@ -402,7 +412,7 @@ export function installSoftKeyboard({
   }
 
   function focusProxy() {
-    if (!androidProxy || !softKeyboard || softKbOpen || isCapturingPaste?.()) return false;
+    if (!takesFocus() || !softKeyboard || softKbOpen || isCapturingPaste?.()) return false;
     const panelEl = document.getElementById?.('panel');
     const connEl = document.getElementById?.('connection');
     if (panelEl?.open || (connEl && !connEl.hidden)) return false;
@@ -428,16 +438,19 @@ export function installSoftKeyboard({
     if (softKeyboard) resetField();
   }
 
-  if (androidProxy && softKeyboard) {
-    setInputMode('none');
-    resetField();
+  if (softKeyboard) {
+    if (androidProxy) {
+      setInputMode('none');
+      resetField();
+    }
     stage.addEventListener('focus', () => {
       if (!softKbOpen && !isCapturingPaste?.()) focusProxy();
     });
   }
 
-  function flushText() {
-    const value = softKeyboard.value.replace(/^\u200b/, '');
+  function flushText(keep = false) {
+    const typed = softKeyboard.value.replace(/^\u200b/, '');
+    const value = typed.slice(sent);
     if (value) {
       const mods = latched.size ? modifiers() : 0;
       const shortcut = mods ? resolveSoftShortcut(value, mods) : null;
@@ -477,7 +490,16 @@ export function installSoftKeyboard({
         if (latched.size) clearLatched?.();
       }
     }
-    resetField();
+    if (keep) sent = typed.length;
+    else resetField();
+  }
+
+  /** Sends what an input method has finished ahead of what comes next: a key, or the syllable after it. */
+  function flushFinished(keep) {
+    if (!compositionTimer || !typesText()) return;
+    clearTimeout(compositionTimer);
+    compositionTimer = 0;
+    flushText(keep);
   }
 
   softKeyboard.addEventListener('beforeinput', (event) => {
@@ -504,6 +526,7 @@ export function installSoftKeyboard({
     compositionCancelled = false;
   });
   softKeyboard.addEventListener('compositionstart', () => {
+    flushFinished(true); // To empty the field now would end the composition that begins.
     composing = true;
     compositionCancelled = false;
   });
@@ -534,8 +557,9 @@ export function installSoftKeyboard({
   });
   softKeyboard.addEventListener('blur', (event) => {
     if (switchingMode) return;
+    if (typesText()) flushText(); // A click elsewhere takes nothing back that was typed.
     cancelSoftKeyboard();
-    if (androidProxy) {
+    if (takesFocus()) {
       if (softKbOpen) {
         softKbOpen = false;
         setInputMode('none');
@@ -547,8 +571,9 @@ export function installSoftKeyboard({
       }
     }
   });
-  if (androidProxy && onHardwareKey) {
+  if (onHardwareKey) {
     const onProxyKey = (event) => {
+      if (!takesFocus()) return;
       const isModKey =
         event.key === 'Shift' || event.key === 'Control' || event.key === 'Alt' || event.key === 'Meta';
       if (event.type === 'keydown' && !isModKey) {
@@ -564,6 +589,7 @@ export function installSoftKeyboard({
           return;
         }
       }
+      if (event.type === 'keydown') flushFinished();
       onHardwareKey(event);
       if (event.type === 'keydown' && !isModKey && !event.repeat && event.defaultPrevented && latched.size) {
         clearLatched?.();

@@ -6,17 +6,27 @@
     <string name="stop">Stop</string>
     <string name="save">Save</string>
     <string name="saved">Saved.</string>
+    <string name="saved_password">Saved. The new password is set.</string>
 
     <string name="state_off">Off. Nobody can connect.</string>
     <string name="state_waiting">Waiting for Tailscale. Nobody can connect.</string>
     <string name="state_ready">Ready at %1$s</string>
     <string name="state_watched">%1$s is watching this screen.</string>
+    <string name="state_controlled">%1$s is watching this screen and can control the device.</string>
     <string name="state_not_shared">The screen is no longer shared. Stop, then start again.</string>
     <string name="state_problem">Cannot listen on the Tailscale network: %1$s</string>
+
+    <string name="control">Let viewers control this device</string>
+    <string name="control_off">Viewers can only watch.</string>
+    <string name="control_on">Whoever signs in with the remote password can touch and type here.</string>
+    <string name="control_lacks">Viewers can only watch until you also switch on CokacRemote Host in Android\'s accessibility settings. If Android refuses, open the app info of CokacRemote Host, allow restricted settings in the menu at the top, and try again.</string>
+    <string name="control_settings">Open the accessibility settings</string>
+    <string name="input_service">Touches and types for viewers who signed in with the remote password, while \u201cLet viewers control this device\u201d is on in the app. It cannot read the screen.</string>
 
     <string name="password_label">Remote password (8 to 1024 bytes). Every viewer has to enter it.</string>
     <string name="password_hint">Not set yet</string>
     <string name="password_hint_set">Set. Type a new one to change it.</string>
+    <string name="change_password">Change the password</string>
     <string name="addresses_label">Addresses under which a browser may open this device, one on each line. Its own Tailscale IP address is always allowed.</string>
     <string name="addresses_hint">my-tablet.tailnet.ts.net</string>
     <string name="fingerprint">SHA-256 fingerprint of the certificate: %1$s</string>

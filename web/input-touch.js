@@ -33,6 +33,7 @@ export function installTouchInput({
   onBeforePaste,
   onRemoteClipboardAction,
   onHardwareKey,
+  typesText,
   onProxyBlur,
   isCapturingPaste,
 }) {
@@ -751,6 +752,7 @@ export function installTouchInput({
     onBeforePaste,
     onRemoteClipboardAction,
     onHardwareKey,
+    typesText,
     onProxyBlur,
     isCapturingPaste,
   });

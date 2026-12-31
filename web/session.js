@@ -1,5 +1,5 @@
 import { codecName, createHevcFallbackTracker, createJitterBufferController, hasMain10HEVC, hevcMaxDeltaBytes, shouldPreferHdr, setViewerOffer, sortVideoCodecs, supportsEfficientHEVC } from './codec.js';
-import { api, getClientId, sessionHeaders } from './api.js';
+import { api, getClientId, isWordOfMac, sessionHeaders } from './api.js';
 import { resolveOfferMaxSize } from './display-mode.js';
 import { t } from './i18n.js';
 import { inputSender } from './input.js';
@@ -31,6 +31,7 @@ export function initSession({
   scheduleHide,
   onFirstFrame,
   onDisplayChange,
+  onStatusChange,
   onSessionReady,
   getInput,
   getTransfer,
@@ -51,6 +52,7 @@ export function initSession({
   let disconnectTimer = null;
   let autoReconnectAttempts = 0;
   let autoReconnectStartedAt = 0;
+  let wordOfMac = ''; // Why the device behind the Mac was not there the last time.
   let pendingReconnect = false;
   let suppressAutoReconnect = false;
   let startupRecoveryAttempts = 0;
@@ -106,6 +108,12 @@ export function initSession({
     }
   }
 
+  function showWordOfMac() {
+    if (!wordOfMac) return;
+    $('connectionSub').textContent = wordOfMac;
+    $('connectionSub').hidden = false;
+  }
+
   function scheduleAutoReconnect(fallbackMessage) {
     if (ov()?.hostUpdating || suppressAutoReconnect || !getDisplay()) return false;
     clearTimeout(autoReconnectTimer);
@@ -132,6 +140,7 @@ export function initSession({
     autoReconnectAttempts++;
     const host = getHost();
     ov()?.showConnection(host?.name ? t('conn.connectingTo', { name: host.name }) : t('conn.connecting'), false);
+    showWordOfMac();
     autoReconnectTimer = setTimeout(() => {
       autoReconnectTimer = null;
       if (!ov()?.hostUpdating && !suppressAutoReconnect && getDisplay()) connect();
@@ -280,6 +289,7 @@ export function initSession({
       $('connectionSub').hidden = false;
     } else {
       ov()?.showConnection(t('conn.connectingTo', { name: host.name }));
+      showWordOfMac();
     }
     try {
       const preferences = videoPreferences();
@@ -313,7 +323,7 @@ export function initSession({
       };
       channel.onclose = channel.onerror = recoverInput;
       session.stopInputRecovery = () => { channel.onclose = channel.onerror = null; };
-      ov()?.startSlowConnectDiag(session);
+      if (!wordOfMac) ov()?.startSlowConnectDiag(session); // It would take the place of that word.
       const onDisplayConfigChanged = onDisplayChange(session);
       const directionSwitched = (reason = t('conn.directionSwitched')) => {
         if (current !== session) return;
@@ -350,6 +360,10 @@ export function initSession({
         }
         if (data === 'display-configuration-changed') {
           await onDisplayConfigChanged();
+          return;
+        }
+        if (data === 'status-changed') {
+          await onStatusChange(session);
           return;
         }
         if (data === 'screen-off' || data === 'screen-on') {
@@ -632,6 +646,11 @@ export function initSession({
       session.offerMaxSize = maxSize ? { maxWidth: maxSize.maxWidth, maxHeight: maxSize.maxHeight } : null;
       session.fps = request.fps;
       const answer = await api('/api/offer', 'POST', request);
+      if (wordOfMac) {
+        wordOfMac = '';
+        $('connectionSub').hidden = true;
+        ov()?.startSlowConnectDiag(session);
+      }
       session.id = answer.sessionID;
       if (generation !== version) {
         retire(session);
@@ -647,6 +666,7 @@ export function initSession({
       retire(current);
       current = null;
       resetRemoteCursor();
+      wordOfMac = isWordOfMac(error.status) ? error.detail : '';
       if (error.status === 401 || error.authRequired) {
         suppressAutoReconnect = true;
         clearAutoReconnect(true);
@@ -664,12 +684,12 @@ export function initSession({
       } else if (error.status && error.status >= 400 && error.status < 500) {
         suppressAutoReconnect = true;
         clearAutoReconnect(true);
-        ov()?.showConnection(t('conn.failed'), true, {
+        ov()?.showConnection(error.code === 'not-shared' ? error.message : t('conn.failed'), true, {
           context: 'WebRTC signaling',
           error: error.detail || error.message || `HTTP ${error.status}`,
         });
       } else if (!scheduleAutoReconnect(error.detail || error.message)) {
-        ov()?.showConnection(t('conn.failed'), true, {
+        ov()?.showConnection(wordOfMac || t('conn.failed'), true, {
           context: 'WebRTC signaling',
           error: error.detail || error.message || String(error),
         });

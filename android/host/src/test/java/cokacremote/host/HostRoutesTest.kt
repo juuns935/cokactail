@@ -35,6 +35,7 @@ class HostRoutesTest {
         override fun status() = JSONObject().put("name", "Tablet")
         override fun offer(grant: Long, peer: String, request: JSONObject): JSONObject {
             asked += "offer $grant $peer ${request.optString("sdp")}"
+            if (request.has("late")) throw Refusal(409, "The screen is not shared.", "not-shared")
             return JSONObject().put("sessionID", "s1").put("sdp", "answer")
         }
         override fun end(grant: Long, id: String) { asked += "end $grant $id" }
@@ -100,6 +101,13 @@ class HostRoutesTest {
         assertEquals(emptyList<String>(), auth.asked)
         assertEquals(emptyList<String>(), screen.asked)
         assertEquals(200, ask("POST", "/api/offer", origin = OWN.uppercase()).status)
+    }
+
+    @Test fun `a refusal says why, and in a word for the page where it has one`() {
+        val late = ask("POST", "/api/offer", body = """{"late":true}""")
+        assertEquals(409, late.status)
+        assertEquals(listOf("The screen is not shared.", "not-shared"), late.json().run { listOf(getString("error"), getString("code")) })
+        assertEquals("""{"error":"Session closed."}""", String(ask("POST", "/api/sessions/s1/stream").body))
     }
 
     @Test fun `without a sign-in there is nothing but the page`() {

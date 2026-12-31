@@ -20,6 +20,8 @@ def run_password_checks(ws_url, web_dir, handler):
         granted = []
         device = ''  # The Android device that a Mac opens under its own name.
         off = False
+        offer = None  # What /api/offer says, in place of taking it, and after how many seconds.
+        offers = 0
         first = None  # What /api/status says before the sign-in, in place of asking for it.
 
         def allowed(self):
@@ -60,6 +62,11 @@ def run_password_checks(ws_url, web_dir, handler):
                 return self._send_json({'error': 'Incorrect password.', 'code': 'password-invalid'}, 401)
             if self.path == '/api/auth/logout':
                 return self._send_json({})
+            if self.path == '/api/offer' and self.offer:
+                body, status, delay = self.offer
+                type(self).offers += 1
+                time.sleep(delay)
+                return self._send_json(body, status)
             if not self.allowed():
                 return self.refuse()
             super().do_POST()
@@ -151,15 +158,30 @@ def run_password_checks(ws_url, web_dir, handler):
         PasswordHandler.first = ({'displays': [], 'update': {'state': 'installing', 'available': '9.9'}}, 200)
         cdp.call('Page.reload', session_id=session)
         wait(f"{title}?.checkVisibility() && {title}.textContent.startsWith('No display')")
-        # Nor choose its name there, or get at the keyboard, clipboard or files of the viewer: it can only be watched.
+        # Nor choose its name there, or pass for a host that gets the clipboard and files of the viewer.
         screen = {'id': '1', 'name': 'Screen', 'width': 1440, 'height': 900, 'pixelWidth': 1440, 'pixelHeight': 900, 'primary': True}
-        PasswordHandler.first = ({'name': 'Enter the Mac password', 'platform': 'android', 'displays': [screen], 'viewOnly': False}, 200)
+        PasswordHandler.first = ({'name': 'Enter the Mac password', 'platform': 'macos', 'screenRecording': True, 'displays': [screen], 'viewOnly': False}, 200)
         for device, name in (('my-tablet', 'my-tablet'), ('', 'Enter the Mac password')):  # Any other host is taken at its word.
             PasswordHandler.device = device
             cdp.call('Page.reload', session_id=session)
-            wait(f"document.title.startsWith('{name}') && document.getElementById('viewOnly').hidden === {'false' if device else 'true'}")
+            wait(f"document.title.startsWith('{name}') && document.getElementById('viewOnly').hidden && document.getElementById('deviceKeys').hidden === {'false' if device else 'true'}")
+        # What keeps the device from being seen is there to read while the page tries again, and at once where only its user can help.
+        PasswordHandler.device = 'my-tablet'
+        PasswordHandler.first[0]['codecs'] = ['H264']
+        PasswordHandler.offer = ({'error': 'my-tablet does not answer.'}, 502, 0)
+        reason = (f"{title}?.textContent === 'Connecting to my-tablet…' && document.getElementById('connectionSub').checkVisibility() && "
+                  "document.getElementById('connectionSub').textContent === 'my-tablet does not answer.'")
+        cdp.call('Page.reload', session_id=session)
+        wait(reason)
+        PasswordHandler.offer = ({'error': 'Enter the Mac password', 'code': 'not-shared'}, 409, 5)
+        PasswordHandler.offers = 0
+        wait(lambda: PasswordHandler.offers)
+        time.sleep(4.5)  # After four seconds the page says how far a slow connection has come.
+        assert cdp.evaluate(reason, session), 'The reason was gone while the device was slow to answer'
+        wait(f"{title}.textContent === 'The screen is not shared. Open CokacRemote Host on the device and start sharing again.' && "
+             "document.getElementById('reconnect').checkVisibility() && !document.getElementById('connectionSub').checkVisibility()")
         with diag.lock:
-            unexpected = [e for e in diag.http_errors if not e.startswith((f'HTTP 401 {url}api/', f'HTTP 502 {url}api/'))]
+            unexpected = [e for e in diag.http_errors if not e.startswith((f'HTTP 401 {url}api/', f'HTTP 502 {url}api/', f'HTTP 409 {url}api/offer'))]
             assert not (diag.console_errors or diag.page_errors or unexpected), (
                 diag.console_errors, diag.page_errors, unexpected)
         print('web_smoke.py: password card focus, rejection, login, session header, reload PASS')

@@ -24,8 +24,8 @@ internal interface Screen {
     fun sound(grant: Long, id: String, request: JSONObject): JSONObject
 }
 
-/** Answers with this status and says why. */
-internal class Refusal(val status: Int, message: String) : RuntimeException(message)
+/** Answers with this status and says why. With a [code] the page says it in the language of the user. */
+internal class Refusal(val status: Int, message: String, val code: String? = null) : RuntimeException(message)
 
 /**
  * Decides who gets what. The order matters: first where the request came from, then the password,
@@ -41,7 +41,7 @@ internal class HostRoutes(
     fun answer(request: Request): Response = try {
         checked(request)
     } catch (e: Refusal) {
-        json(e.status, JSONObject().put("error", e.message))
+        json(e.status, JSONObject().put("error", e.message).putOpt("code", e.code))
     }
 
     private fun checked(request: Request): Response {

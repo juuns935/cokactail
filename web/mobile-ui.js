@@ -22,6 +22,7 @@ export function installMobileUI({
   const mouseDock = $('mouseDock');
   const dockKeyboard = $('dockKeyboard');
   const mouseButton = $('mouseButton');
+  const deviceKeys = $('deviceKeys');
   const keyBar = $('keyBar');
   const softKeyboard = $('softKeyboard');
 
@@ -42,7 +43,9 @@ export function installMobileUI({
 
   function refreshTouchMode() {
     const viewOnly = Boolean(getHost()?.viewOnly);
-    mouseButton.hidden = viewOnly;
+    const android = getHost()?.platform === 'android';
+    mouseButton.hidden = viewOnly || android;
+    deviceKeys.hidden = viewOnly || !android;
     if (!touchViewer || viewOnly) {
       mouseDock.hidden = true;
       if (dockKeyboard) dockKeyboard.hidden = true;
@@ -51,14 +54,14 @@ export function installMobileUI({
     }
     const prefs = getPrefs();
     if (!prefs) return;
-    const mouseOn = prefs.touch !== 'direct';
+    const mouseOn = prefs.touch !== 'direct' && !android;
     const kbOpen = !keyBar.hidden;
     if (draggingCount === 0) {
       mouseDock.style.transition = '';
       mouseDock.style.transform = '';
     }
     setDockHidden(mouseDock, !mouseOn || kbOpen);
-    mouseDock.hidden = false;
+    mouseDock.hidden = android;
     if (dockKeyboard) {
       setClass(dockKeyboard, 'dock-solo', !mouseOn);
       setDockHidden(dockKeyboard, kbOpen);
@@ -83,6 +86,13 @@ export function installMobileUI({
     refreshTouchMode();
     restoreStageFocus?.(mouseButton);
   };
+
+  for (const button of deviceKeys.querySelectorAll('button')) {
+    button.onclick = () => {
+      input.keyTap(button.dataset.code);
+      restoreStageFocus?.(button);
+    };
+  }
 
   for (const btn of mouseDock.querySelectorAll('[data-mouse-btn]')) {
     const code = Number(btn.dataset.mouseBtn);
@@ -381,7 +391,10 @@ export function installMobileUI({
     const platform = getHost()?.platform;
     const isWin = platform === 'windows';
     const isLinux = platform === 'linux';
-    const mods = isWin
+    const isAndroid = platform === 'android';
+    const mods = isAndroid
+      ? []
+      : isWin
       ? [
           ['ControlLeft', 'Ctrl'],
           ['MetaLeft', 'Win'],
@@ -402,7 +415,9 @@ export function installMobileUI({
             ['ShiftLeft', '⇧'],
           ];
     const quickCombos =
-      isWin || isLinux
+      isAndroid
+        ? []
+        : isWin || isLinux
         ? [
             ['ControlLeft', 'KeyC', '^C'],
             ['ControlLeft', 'KeyV', '^V'],
@@ -417,9 +432,10 @@ export function installMobileUI({
       btn.addEventListener('mousedown', (e) => e.preventDefault());
     };
 
-    const addTap = (row, code, label) => {
+    const addTap = (row, code, label, name) => {
       const b = el('button', label);
       b.type = 'button';
+      if (name) b.setAttribute('aria-label', name);
       preventBlur(b);
       b.onclick = () => input.keyTap(code);
       row.append(b);
@@ -436,7 +452,7 @@ export function installMobileUI({
     };
 
     const topRow = el('div', null, 'keyBarRow');
-    addTap(topRow, 'Escape', 'Esc');
+    if (!isAndroid) addTap(topRow, 'Escape', 'Esc');
     addTap(topRow, 'Tab', 'Tab');
     const arrowGroup = el('div', null, 'keyBarArrows');
     for (const [code, label] of [
@@ -451,6 +467,11 @@ export function installMobileUI({
     addTap(topRow, 'Delete', 'Del');
 
     const botRow = el('div', null, 'keyBarRow');
+    if (isAndroid) {
+      addTap(botRow, 'BrowserBack', '◁', t('device.back'));
+      addTap(botRow, 'BrowserHome', '○', t('device.home'));
+      addTap(botRow, 'AppSwitch', '▢', t('device.recents'));
+    }
     for (const [code, label] of mods) addMod(botRow, code, label);
     for (const [modCode, keyCode, label] of quickCombos) {
       const b = el('button', label);

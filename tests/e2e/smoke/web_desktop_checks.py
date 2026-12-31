@@ -301,7 +301,7 @@ DIRECT_TOUCH_INIT_SCRIPT = """(() => {
                 ? new Uint8Array(data)
                 : null;
           if (u8 && u8.length >= 1 && u8[0] >= 1 && u8[0] <= 7) {
-            window.__directInputEvents.push({ op: u8[0], button: u8.length >= 3 ? u8[2] : 0 });
+            window.__directInputEvents.push({ op: u8[0], button: u8.length >= 3 ? u8[2] : 0, bytes: [...u8] });
           }
         },
       });

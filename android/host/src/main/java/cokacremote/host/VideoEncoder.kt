@@ -79,7 +79,15 @@ internal class VideoEncoder(
 
     fun setBitrate(bitrate: Int) = set(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitrate)
 
-    private fun set(key: String, value: Int) = codec.setParameters(Bundle().apply { putInt(key, value) })
+    private fun set(key: String, value: Int) { alive { codec.setParameters(Bundle().apply { putInt(key, value) }) } }
+
+    /** A codec that has failed, as when its process ends, refuses everything before it says so to [Output]. */
+    private inline fun <T> alive(use: () -> T): T? = try {
+        use()
+    } catch (_: IllegalStateException) {
+        if (!closed) onError()
+        null
+    }
 
     override fun close() {
         closed = true
@@ -93,7 +101,7 @@ internal class VideoEncoder(
 
         override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
             if (closed) return // It was on its way when the encoder was closed.
-            val buffer = codec.getOutputBuffer(index) ?: return
+            val buffer = alive { codec.getOutputBuffer(index) } ?: return
             val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
             buffer.position(info.offset).limit(info.offset + info.size)
             when {
@@ -104,7 +112,7 @@ internal class VideoEncoder(
                 }
                 info.size > 0 -> onFrame(buffer, info.offset, info.size, info.presentationTimeUs, false)
             }
-            if (!closed) codec.releaseOutputBuffer(index, false)
+            if (!closed) alive { codec.releaseOutputBuffer(index, false) }
         }
 
         override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {

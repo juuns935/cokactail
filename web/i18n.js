@@ -1,4 +1,4 @@
-export const I18N_VERSION = 'e5f921367fd6';
+export const I18N_VERSION = '4931991a1dcc';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -43,6 +43,9 @@ const EN_DICT = {
   "mouse.right.aria": "Right click or hold to drag",
   "keys.special": "Special keys",
   "keys.hide": "Hide keyboard",
+  "device.back": "Back",
+  "device.home": "Home",
+  "device.recents": "Recent apps",
   "conn.connecting": "Connecting to your desktop…",
   "conn.connectingTo": "Connecting to {name}…",
   "conn.authPrompt": "Enter access code to connect",
@@ -77,6 +80,7 @@ const EN_DICT = {
   "unlock.failed": "Could not unlock. Try again.",
   "unlock.unavailable": "Unlock this desktop on the host.",
   "conn.sessionLocked": "The host is locked. Unlock it on the host, then reconnect.",
+  "conn.notShared": "The screen is not shared. Open CokacRemote Host on the device and start sharing again.",
   "conn.reverseControl": "{name} is controlling this device. Switching will disconnect its remote desktop sessions with this device.",
   "conn.kept": "Existing connection kept.",
   "toolbar.aria": "Desktop controls",
@@ -445,6 +449,7 @@ export function localizeError(raw, code, status) {
   if (code === 'session-locked') {
     return t('conn.sessionLocked');
   }
+  if (code === 'not-shared') return t('conn.notShared');
   const msg = typeof raw === 'string' ? raw.trim() : '';
   if (/^could not identify physical monitor\.?$/i.test(msg)) {
     return t('mode.noPhysicalMonitor');

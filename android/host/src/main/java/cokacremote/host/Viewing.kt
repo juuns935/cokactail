@@ -27,6 +27,7 @@ private const val DEFAULT_MBIT = 25
 private const val FIRST_BITRATE = 4 * MBIT
 private const val KEY_GAP_MS = 300L
 private const val CONNECT_MS = 15_000L
+private const val SILENT_MS = 4000L
 private const val LONGEST_MS = 12 * 3600 * 1000L // A sign-in ends then at the latest.
 
 /**
@@ -39,6 +40,7 @@ internal class Viewing(
     private val auth: Auth,
     private val log: AccessLog,
     private val link: () -> Link?,
+    private val mayControl: () -> Boolean,
     private val onChange: () -> Unit,
 ) : Screen {
     private val displays = context.getSystemService(DisplayManager::class.java)
@@ -47,6 +49,7 @@ internal class Viewing(
     private var capture: ScreenCapture? = null
     private var viewer: Viewer? = null
     private var screenOn = isOn()
+    private var controls = mayControl()
 
     /** The address of who watches now. */
     @Volatile var watchedBy: String? = null
@@ -64,13 +67,13 @@ internal class Viewing(
                 screenOn = !screenOn
                 viewer?.tellScreen()
             }
-            viewer?.fit()
+            viewer?.turn()
         }
     }
 
     private val watch = object : Runnable {
         override fun run() {
-            viewer?.check()
+            check()
             log.flush()
             handler.postDelayed(this, 1000)
         }
@@ -82,16 +85,38 @@ internal class Viewing(
     }
 
     /** Begins to share the screen, as the user has just allowed. */
-    fun share(projection: MediaProjection) {
+    fun share(consent: () -> MediaProjection?) {
+        leave("sharing stopped")
         capture?.end()
-        capture = ScreenCapture(projection, handler) {
-            capture = null
-            sharing = false
-            leave("sharing stopped")
-            onChange()
+        capture = try {
+            ScreenCapture(checkNotNull(consent()), handler, screenSize(), density()) { unshare("sharing stopped") }
+        } catch (e: RuntimeException) { // Android has several for a consent that it no longer takes.
+            log.add("sharing-failed", "error" to e.javaClass.simpleName)
+            null
         }
-        sharing = true
+        sharing = capture != null
         onChange()
+    }
+
+    /** The user has to start the sharing again: the app and whoever wants to watch say so. */
+    private fun unshare(reason: String) {
+        capture = null
+        sharing = false
+        leave(reason)
+        onChange()
+    }
+
+    /** Ends the session if the sign-in no longer holds. */
+    fun check() {
+        viewer?.check()
+    }
+
+    /** After the user has allowed viewers to control the device, or no longer does. */
+    fun controlChanged() {
+        if (controls == mayControl()) return
+        controls = !controls
+        log.add(if (controls) "control-on" else "control-off")
+        viewer?.controlChanged()
     }
 
     /** Ends the session, if there is one. */
@@ -113,7 +138,7 @@ internal class Viewing(
         JSONObject()
             .put("name", Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL)
             .put("platform", "android")
-            .put("viewOnly", true)
+            .put("viewOnly", !mayControl())
             .put("sameDevice", false)
             .put("screenRecording", sharing)
             .put("audio", mayHear())
@@ -137,7 +162,7 @@ internal class Viewing(
         val sdp = request.optString("sdp").ifEmpty { throw Refusal(400, "Invalid offer payload.") }
         val wish = Wish(request.optInt("fps"), Size(0, 0), DEFAULT_MBIT * MBIT).changed(request)
         if (request.optString("displayID", DISPLAY_ID) != DISPLAY_ID) throw Refusal(404, "This display is unavailable.")
-        val screen = capture ?: throw Refusal(409, "The screen is not shared. Open CokacRemote Host on the device and start sharing.")
+        val screen = capture ?: throw Refusal(409, "The screen is not shared. Open CokacRemote Host on the device and start sharing again.", "not-shared")
         val tailscale = link() ?: throw Refusal(503, "Tailscale is reconnecting...")
         val codec = request.optString("codec").ifEmpty { "auto" }.let { if (it == "auto") request.optString("preferredCodec") else it }
         val next = try {
@@ -212,6 +237,8 @@ internal class Viewing(
     @Suppress("DEPRECATION") // What takes its place wants a window, and there is none.
     private fun screenSize() = Point().also(display::getRealSize).let { Size(it.x, it.y) }
 
+    private fun density() = context.resources.configuration.densityDpi
+
     /** What the viewer asked for. */
     private class Wish(val fps: Int, val most: Size, val bitrate: Int) {
         fun changed(request: JSONObject): Wish {
@@ -228,9 +255,10 @@ internal class Viewing(
     private inner class Viewer(
         val grant: Long, val peer: String, private val screen: ScreenCapture, tailscale: Link,
         var wish: Wish, h265: Boolean, request: JSONObject,
-    ) {
+    ) : Native.Listener {
         val id = UUID.randomUUID().toString()
-        val rtc = Rtc(::onEvent, tailscale, h265, request.optInt("hevcMaxDeltaBytes").coerceAtLeast(0), wish.bitrate)
+        private val control = Control(context, handler, screenSize()) { viewer === this && !ended && mayControl() && auth.live(grant) }
+        val rtc = Rtc(this, tailscale, h265, request.optInt("hevcMaxDeltaBytes").coerceAtLeast(0), wish.bitrate)
         private val h265Level = request.optInt("hevcLevel")
         private val since = SystemClock.elapsedRealtime()
         private var encoder: VideoEncoder? = null
@@ -239,8 +267,12 @@ internal class Viewing(
         private var sound: AudioCapture? = null
         private var bitrate = FIRST_BITRATE
         private var connected = false
-        private var ended = false
+        @Volatile private var ended = false
         private var encoded = 0
+
+        // When the viewer last said anything.
+        private var heard = 0L
+        private var heardAt = 0L
 
         // When a picture was drawn last, and what is still to be drawn.
         private var drawnAt = 0L
@@ -253,13 +285,14 @@ internal class Viewing(
             viewer = this
             watchedBy = peer
             awake.acquire(LONGEST_MS)
-            log.add("session-start", "id" to id.take(8), "peer" to peer)
+            log.add("session-start", "id" to id.take(8), "peer" to peer, "control" to mayControl())
             onChange()
         }
 
         fun end(reason: String) {
             if (ended) return
             ended = true
+            control.letGo()
             handler.removeCallbacks(settle)
             sound?.close()
             encoder?.close()
@@ -274,12 +307,33 @@ internal class Viewing(
         }
 
         fun check() {
-            if (!auth.live(grant)) end("sign-in ended")
-            else if (!connected && SystemClock.elapsedRealtime() - since > CONNECT_MS) end("never connected")
+            val now = SystemClock.elapsedRealtime()
+            if (!auth.live(grant)) return end("sign-in ended")
+            if (!connected && now - since > CONNECT_MS) return end("never connected")
+            val all = rtc.stats.reports + control.taken
+            if (all != heard) {
+                heard = all
+                heardAt = now
+            } else if (now - heardAt > SILENT_MS) {
+                control.letGo() // The session may come back, but nobody knows when a finger that is down would be lifted.
+            }
         }
 
+        fun controlChanged() {
+            if (!mayControl()) control.letGo()
+            rtc.text("status-changed")
+        }
+
+        /** The screen has another size, or may have. */
+        fun turn() {
+            control.resize(screenSize())
+            fit()
+        }
+
+        override fun onInput(message: ByteArray) = control.take(message)
+
         // Comes from a thread of tailrtc, which end() waits for: so it is only handed on.
-        private fun onEvent(event: Int, value: Int) {
+        override fun onEvent(event: Int, value: Int) {
             handler.post {
                 if (ended) return@post
                 when (event) {
@@ -290,7 +344,10 @@ internal class Viewing(
                     }
                     Native.DISCONNECTED -> end("disconnected")
                     Native.KEY_FRAME -> key()
-                    Native.CHANNEL_OPEN -> tellScreen()
+                    Native.CHANNEL_OPEN -> {
+                        tellScreen()
+                        rtc.text("status-changed") // It may have, since the page asked.
+                    }
                     Native.BITRATE -> {
                         // Room for the bursts of the encoder, as on a Mac.
                         bitrate = maxOf(value / 5 * 4, MBIT / 4)
@@ -317,12 +374,17 @@ internal class Viewing(
             h265 = stats.h265
             try {
                 encoder = VideoEncoder(h265, stats.h264Profile, next, wish.fps, bitrate, handler, ::onFrame) { end("encoder failed") }
-            } catch (e: RuntimeException) { // MediaCodec has several for a size or a rate it cannot do.
+            } catch (e: Exception) { // MediaCodec has several for a size or a rate it cannot do, and one when it is not there.
                 return end("encoder failed: ${e.javaClass.simpleName}")
             }
-            screen.show(next, context.resources.configuration.densityDpi) {
-                again = 0
-                due()
+            try {
+                screen.show(next, density()) {
+                    again = 0
+                    due()
+                }
+            } catch (e: RuntimeException) {
+                screen.end()
+                return unshare("sharing failed: ${e.javaClass.simpleName}")
             }
             key()
         }

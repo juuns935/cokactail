@@ -37,6 +37,28 @@
             android:layout_height="wrap_content"
             android:accessibilityLiveRegion="polite" />
 
+        <Switch
+            android:id="@+id/control"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:minHeight="48dp"
+            android:saveEnabled="false"
+            android:text="@string/control" />
+
+        <TextView
+            android:id="@+id/control_note"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite" />
+
+        <Button
+            android:id="@+id/control_settings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/control_settings"
+            android:visibility="gone" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -44,13 +66,22 @@
             android:labelFor="@id/password"
             android:text="@string/password_label" />
 
+        <!-- Android blacks out the window in every shared picture of the screen while this can be seen. -->
         <EditText
             android:id="@+id/password"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:importantForAutofill="no"
             android:inputType="textPassword"
-            android:minHeight="48dp" />
+            android:minHeight="48dp"
+            android:saveEnabled="false"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/change_password"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/change_password" />
 
         <TextView
             android:layout_width="match_parent"

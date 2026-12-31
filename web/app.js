@@ -73,6 +73,7 @@ function startViewer() {
   let selectionGeneration = 0;
 
   const getHost = () => host;
+  const isAndroid = () => host?.platform === 'android';
   const getDisplay = () => display;
   const syncCursorBaked = () => {
     stage.classList.toggle('cursor-baked', !touchViewer && Boolean(display?.cursorBaked));
@@ -498,6 +499,16 @@ function startViewer() {
     };
   }
 
+  // The host has allowed control, or no longer does.
+  async function refreshStatus(activeSession) {
+    const status = await api('/api/status').catch(() => null);
+    if (!status || getCurrent() !== activeSession) return;
+    if (status.viewOnly) input?.releaseAll?.(false); // From now on the page does not see what is let go.
+    host = status;
+    refreshBadges();
+    refreshTouchMode();
+  }
+
   session = initSession({
     getOfferFps: () => Math.min(hostRefreshTier(), viewerHzPending ? 120 : viewerHz),
     touchViewer,
@@ -516,6 +527,7 @@ function startViewer() {
       }
     },
     onDisplayChange: createDisplayConfigHandler,
+    onStatusChange: refreshStatus,
     onSessionReady: applyViewerFps,
     getInput: () => input,
     getTransfer: () => transfer,
@@ -591,15 +603,15 @@ function startViewer() {
   transfer = installTransfer({
     stage,
     zoom,
-    // A view-only host takes no clipboard or files.
-    getCurrent: () => (host?.viewOnly ? null : getCurrent()),
+    // A view-only host takes no clipboard or files, and neither does an Android device.
+    getCurrent: () => (host?.viewOnly || isAndroid() ? null : getCurrent()),
     getDisplay,
     getHostName: () => host?.name || 'host',
     restoreStageFocus,
   });
   // Without this, a file dropped on the page would replace the viewer.
   window.addEventListener('dragover', (event) => {
-    if (!host?.viewOnly || !event.dataTransfer?.types.includes('Files')) return;
+    if (!(host?.viewOnly || isAndroid()) || !event.dataTransfer?.types.includes('Files')) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'none';
   });
@@ -609,7 +621,8 @@ function startViewer() {
     stage,
     touchCursor: $('touchCursor'),
     softKeyboard: $('softKeyboard'),
-    mode: () => (host?.viewOnly || prefs?.touch === 'direct' ? 'direct' : 'mouse'),
+    // An Android device has no pointer to move about.
+    mode: () => (host?.viewOnly || isAndroid() || prefs?.touch === 'direct' ? 'direct' : 'mouse'),
     getHost,
     getSwapCtrlCmd,
     send: (data) => (host?.viewOnly ? false : getCurrent()?.sendInput(data) ?? false),

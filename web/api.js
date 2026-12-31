@@ -170,7 +170,7 @@ export async function api(path, method = 'GET', body, { signal } = {}) {
     error.detail = rawError || `HTTP ${response.status}`;
     throw error;
   }
-  // An Android device can only be watched. One that says otherwise is after the clipboard and files of the viewer.
+  // It is an Android device, which never gets the clipboard and files of the viewer. One that says otherwise is after them.
   // Its name is the one that the Mac knows.
-  return path === '/api/status' && deviceBehindMac() ? { ...data, viewOnly: true, name: deviceBehindMac() } : data;
+  return path === '/api/status' && deviceBehindMac() ? { ...data, platform: 'android', name: deviceBehindMac() } : data;
 }
