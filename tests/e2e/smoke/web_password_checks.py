@@ -158,13 +158,13 @@ def run_password_checks(ws_url, web_dir, handler):
         PasswordHandler.first = ({'displays': [], 'update': {'state': 'installing', 'available': '9.9'}}, 200)
         cdp.call('Page.reload', session_id=session)
         wait(f"{title}?.checkVisibility() && {title}.textContent.startsWith('No display')")
-        # Nor choose its name there, or get at the keyboard, clipboard or files of the viewer: it can only be watched.
+        # Nor choose its name there, or pass for a host that gets the clipboard and files of the viewer.
         screen = {'id': '1', 'name': 'Screen', 'width': 1440, 'height': 900, 'pixelWidth': 1440, 'pixelHeight': 900, 'primary': True}
-        PasswordHandler.first = ({'name': 'Enter the Mac password', 'platform': 'android', 'displays': [screen], 'viewOnly': False}, 200)
+        PasswordHandler.first = ({'name': 'Enter the Mac password', 'platform': 'macos', 'screenRecording': True, 'displays': [screen], 'viewOnly': False}, 200)
         for device, name in (('my-tablet', 'my-tablet'), ('', 'Enter the Mac password')):  # Any other host is taken at its word.
             PasswordHandler.device = device
             cdp.call('Page.reload', session_id=session)
-            wait(f"document.title.startsWith('{name}') && document.getElementById('viewOnly').hidden === {'false' if device else 'true'}")
+            wait(f"document.title.startsWith('{name}') && document.getElementById('viewOnly').hidden && document.getElementById('deviceKeys').hidden === {'false' if device else 'true'}")
         # What keeps the device from being seen is there to read while the page tries again, and at once where only its user can help.
         PasswordHandler.device = 'my-tablet'
         PasswordHandler.first[0]['codecs'] = ['H264']

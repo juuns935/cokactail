@@ -31,6 +31,7 @@ export function initSession({
   scheduleHide,
   onFirstFrame,
   onDisplayChange,
+  onStatusChange,
   onSessionReady,
   getInput,
   getTransfer,
@@ -359,6 +360,10 @@ export function initSession({
         }
         if (data === 'display-configuration-changed') {
           await onDisplayConfigChanged();
+          return;
+        }
+        if (data === 'status-changed') {
+          await onStatusChange(session);
           return;
         }
         if (data === 'screen-off' || data === 'screen-on') {

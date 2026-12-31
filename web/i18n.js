@@ -1,4 +1,4 @@
-export const I18N_VERSION = '4c980583e379';
+export const I18N_VERSION = '4931991a1dcc';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -43,6 +43,9 @@ const EN_DICT = {
   "mouse.right.aria": "Right click or hold to drag",
   "keys.special": "Special keys",
   "keys.hide": "Hide keyboard",
+  "device.back": "Back",
+  "device.home": "Home",
+  "device.recents": "Recent apps",
   "conn.connecting": "Connecting to your desktop…",
   "conn.connectingTo": "Connecting to {name}…",
   "conn.authPrompt": "Enter access code to connect",

@@ -452,6 +452,10 @@ body.view-mode {
   padding: 0 11px;
   border-radius: 999px;
 }
+#deviceKeys {
+  display: flex;
+  gap: inherit;
+}
 #toolbar [hidden] {
   display: none;
 }

@@ -1,5 +1,5 @@
 import { setReliableChannelCloseHandler } from './input-sender.js';
-import { canSwapCtrlCmd, createKeyCodeResolver, isAndroidTouchDevice, isClipboardShortcut, isMetaCode, modifierBits, swapCodes, swapModBits } from './input-soft-keyboard.js';
+import { canSwapCtrlCmd, createKeyCodeResolver, isAndroidTouchDevice, isClipboardShortcut, isMetaCode, isTextKey, modifierBits, swapCodes, swapModBits } from './input-soft-keyboard.js';
 import { installTouchInput } from './input-touch.js';
 import { extractClipboardData } from './transfer-clipboard.js';
 
@@ -197,6 +197,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   const metaChordKeys = new Set();
   const pendingModReleases = new Map();
   const { latched } = state;
+  // An Android host takes text, not the places of keys. The hidden field makes it, with the input method of the viewer.
+  const typesText = () => getHost?.()?.platform === 'android' && (isAndroidTouch || !touchViewer);
   const swapEnabled = () => Boolean(getSwapCtrlCmd?.() && canSwapCtrlCmd(getHost?.()?.platform, touchViewer));
   const mapWireCode = (code) => (swapEnabled() ? (swapCodes[code] || code) : code);
   const hasPhysicalMeta = () => held.has('MetaLeft') || held.has('MetaRight');
@@ -480,6 +482,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   function hardwareKey(event) {
     // Leave the browser its own shortcuts when the host takes no keys.
     if (getHost?.()?.viewOnly) return;
+    if (event.type === 'keydown' && typesText() && isTextKey(event)) return;
     const down = event.type === 'keydown';
     const code = keyResolver.resolveEvent(event, (prev) => {
       if (held.delete(prev)) {
@@ -506,7 +509,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
         metaChordKeys.add(code);
       }
     }
-    const clipAction = down && !event.repeat ? isClipboardShortcut(code, rawMods) : null;
+    const clipAction = down && !event.repeat && getHost?.()?.platform !== 'android' ? isClipboardShortcut(code, rawMods) : null;
     if (clipAction === 'paste' && onBeforePaste) {
       const isNativePaste = isMacClient
         ? (event.metaKey && !event.ctrlKey && !event.shiftKey)
@@ -590,6 +593,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   window.addEventListener('keydown', fallbackHardwareKey);
   window.addEventListener('keyup', fallbackHardwareKey);
   window.addEventListener('paste', (event) => {
+    // An Android device does not get the clipboard of the viewer, not from the menu of the browser either.
+    if (getHost?.()?.platform === 'android' && event.target === softKeyboard) return event.preventDefault();
     if (!onBeforePaste || !pendingPaste) return;
     const active = document.activeElement;
     if (active !== stage && !stage.contains(active) && !(isAndroidTouch && active === softKeyboard)) return;
@@ -636,6 +641,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     onBeforePaste,
     onRemoteClipboardAction,
     onHardwareKey: hardwareKey,
+    typesText,
     onProxyBlur: () => releaseAll(),
     isCapturingPaste: () => capturingPaste,
   });
@@ -685,7 +691,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   window.addEventListener('blur', () => releaseAll());
   stage.addEventListener('blur', (event) => {
     const target = event?.relatedTarget || document.activeElement;
-    if (capturingPaste || (isAndroidTouch && (target === softKeyboard || target === stage || stage.contains?.(target)))) return;
+    if (capturingPaste || ((isAndroidTouch || typesText()) && (target === softKeyboard || target === stage || stage.contains?.(target)))) return;
     flushPendingTap();
     const surviving = queuedTaps.splice(0);
     releaseAll();
