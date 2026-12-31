@@ -468,7 +468,8 @@ class HostTest {
         fun isAway() = inFront().let { it.isNotEmpty() && "HostActivity" !in it }
         shell("am start -f 0x10008000 -a android.settings.SETTINGS") // Anew: Back would go through pages left open.
         waitFor("the settings", ::inFront) { isAway() }
-        SystemClock.sleep(1500) // Until they are there to be left.
+        waitFor("the settings to take keys") { shell("dumpsys window").lines().any { "mCurrentFocus" in it && "settings" in it } } // Android drops a key that comes before.
+        SystemClock.sleep(500)
         press(0)
         waitFor("the app again", ::inFront) { isInFront() }
         for (button in listOf(1, 2)) {
@@ -747,9 +748,12 @@ class HostTest {
         return page
     }
 
+    /** Asked from here, a view can answer with the place of another one that Android is just working out. */
+    private fun place(view: View) = IntArray(2).also { InstrumentationRegistry.getInstrumentation().runOnMainSync { view.getLocationOnScreen(it) } }
+
     /** The middle of a view, as a share of the screen. */
     private fun middle(view: View): Pair<Double, Double> {
-        val at = IntArray(2).also(view::getLocationOnScreen)
+        val at = place(view)
         @Suppress("DEPRECATION")
         val screen = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).run { Point().also(::getRealSize) }
         return Pair((at[0] + view.width / 2.0) / screen.x, (at[1] + view.height / 2.0) / screen.y)
@@ -759,7 +763,7 @@ class HostTest {
 
     /** One pixel of the page is more than one of the screen here. */
     private fun assertNear(what: String, view: View, spot: Spot) {
-        val at = IntArray(2).also(view::getLocationOnScreen)
+        val at = place(view)
         assertTrue("$what: $spot", abs(at[0] + view.width / 2 - spot.x) <= 2 && abs(at[1] + view.height / 2 - spot.y) <= 2)
     }
 
